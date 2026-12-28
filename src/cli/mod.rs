@@ -108,9 +108,10 @@ impl From<ApplyError> for CliError {
     fn from(err: ApplyError) -> Self {
         match err {
             ApplyError::State(err) => err.into(),
-            ApplyError::AlreadyUsed { .. } | ApplyError::TooOld { .. } => {
-                Self::Usage(err.to_string())
-            }
+            ApplyError::AlreadyUsed { .. }
+            | ApplyError::TooOld { .. }
+            | ApplyError::Declined { .. }
+            | ApplyError::NotAsShown { .. } => Self::Usage(err.to_string()),
             ApplyError::Busy { .. } => Self::Failed(err.to_string()),
             ApplyError::NeedsYes { ref plan, .. } => Self::NeedsYes(format!(
                 "{err}; run `cclean apply {plan}` in a terminal without --json"

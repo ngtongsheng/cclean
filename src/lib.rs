@@ -1,5 +1,6 @@
 pub mod apply;
 mod apply_models;
+pub mod approve;
 pub mod big;
 pub mod clean;
 pub mod disk;
@@ -13,6 +14,9 @@ pub mod target;
 
 pub use apply::{ApplyError, Consent, apply, check_usable};
 pub use apply_models::preview_models;
+pub use approve::{
+    Place, QuestionState, Ticket, decline, make_ticket, question_state, take_ticket, waiting_plans,
+};
 pub use big::{BigFile, BigReport, ParseSizeError, find_big_files, parse_size};
 pub use clean::ProtectedPaths;
 pub use disk::{Disk, disk_of};
@@ -21,7 +25,7 @@ pub use models::{
     LauncherUpdate, ModelClean, ModelCleanReport, ModelError, ModelFailure, ModelFile,
     ModelsReport, ProcessError, ProcessList, delete_models, list_models, running_model_paths,
 };
-pub use plan::{Plan, read_plan, save_plan};
+pub use plan::{Plan, PlanHash, plan_hash, read_plan, save_plan};
 pub use roots::{MissingEnvVar, Roots};
 pub use scan::{Findings, Progress, find_items};
 pub use state::{StateError, StateFolder};

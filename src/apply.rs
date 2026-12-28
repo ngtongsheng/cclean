@@ -9,7 +9,7 @@ use crate::history::{
     ItemResult, Run, RunItem, RunState, close_interrupted, running_run, save_run,
 };
 use crate::models::{ACTIVE_ERROR, active_model_paths};
-use crate::plan::{Plan, mark_used, read_plan};
+use crate::plan::{Plan, PlanHash, mark_used, plan_hash, read_plan};
 use crate::roots::Roots;
 use crate::scan::find_items;
 use crate::state::{RUNS, StateError, StateFolder, unix_ms};
@@ -20,8 +20,8 @@ use crate::target::{AI_MODELS, Approval, Item, Source, Target, approval, source,
 pub enum Consent {
     /// Nobody was asked, so a plan with an ask item is refused.
     FreeOnly,
-    /// A person saw the plan and said yes.
-    Person,
+    /// A person saw the plan with this hash and said yes to it.
+    Person(PlanHash),
 }
 
 #[derive(Debug)]
@@ -36,6 +36,14 @@ pub enum ApplyError {
         run: String,
     },
     TooOld {
+        plan: String,
+    },
+    /// A person said no to it.
+    Declined {
+        plan: String,
+    },
+    /// The saved plan is not the one that the person saw.
+    NotAsShown {
         plan: String,
     },
     NeedsYes {
@@ -67,6 +75,13 @@ impl fmt::Display for ApplyError {
             Self::TooOld { plan } => write!(
                 f,
                 "plan {plan} was not made in the last 24 hours; make a new plan"
+            ),
+            Self::Declined { plan } => {
+                write!(f, "a person said no to plan {plan}; make a new plan")
+            }
+            Self::NotAsShown { plan } => write!(
+                f,
+                "plan {plan} was changed after it was shown; make a new plan"
             ),
             Self::NeedsYes { plan, items } => write!(
                 f,
@@ -187,6 +202,18 @@ pub fn check_usable(
         return Err(ApplyError::AlreadyUsed {
             plan: plan.plan.clone(),
             run: run.clone(),
+        });
+    }
+    if plan.declined {
+        return Err(ApplyError::Declined {
+            plan: plan.plan.clone(),
+        });
+    }
+    if let Consent::Person(shown) = consent
+        && plan_hash(plan)? != shown
+    {
+        return Err(ApplyError::NotAsShown {
+            plan: plan.plan.clone(),
         });
     }
     let made = plan

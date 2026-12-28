@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use cclean::{
     Consent, ItemResult, ProtectedPaths, Roots, Run, RunItem, RunState, StateFolder, apply,
-    find_items, save_plan,
+    find_items, plan_hash, save_plan,
 };
 use tempfile::TempDir;
 
@@ -66,7 +66,7 @@ fn clean(roots: &Roots, home: &Path, ids: &[&str]) -> Run {
         roots,
         &ProtectedPaths::from_roots(roots, &[]),
         &plan.plan,
-        Consent::Person,
+        Consent::Person(plan_hash(&plan).unwrap()),
         SystemTime::now(),
         |_| {},
     )

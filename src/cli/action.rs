@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use cclean::{Approval, Consent, Item, preview_models, save_plan};
+use cclean::{Approval, Consent, Item, plan_hash, preview_models, save_plan};
 use clap::Args;
 
 use super::CliError;
@@ -30,7 +30,8 @@ pub fn run(args: &CleanArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let made = SystemTime::now();
     let selection = selection::items(args, &session, made, json)?;
 
-    let consent = if prompt::can_ask(json) {
+    let said_yes = prompt::can_ask(json);
+    if said_yes {
         if selection.items.is_empty() {
             return output::line("Nothing to clean.");
         }
@@ -45,12 +46,16 @@ pub fn run(args: &CleanArgs, json: bool, paths: bool) -> Result<(), CliError> {
         if !prompt::confirm(&text)? {
             return output::line("Nothing was changed.");
         }
-        Consent::Person
     } else {
         refuse_asks(args, &selection.items)?;
+    }
+    let plan = save_plan(&session.state, selection.items, selection.repoint_to, made)?;
+    // The plan holds the items that were shown, whatever is in its file by now.
+    let consent = if said_yes {
+        Consent::Person(plan_hash(&plan)?)
+    } else {
         Consent::FreeOnly
     };
-    let plan = save_plan(&session.state, selection.items, selection.repoint_to, made)?;
     apply::execute(&session, &plan.plan, consent, json, paths)
 }
 

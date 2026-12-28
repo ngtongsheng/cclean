@@ -24,6 +24,7 @@ impl Home {
         let user_profile = dir.path().join("UserProfile");
         fs::create_dir_all(&local_appdata).unwrap();
         fs::create_dir_all(&user_profile).unwrap();
+        fs::create_dir_all(dir.path().join("AppData")).unwrap();
         Self {
             dir,
             local_appdata,
@@ -55,7 +56,7 @@ impl Home {
     }
 
     pub fn state(&self) -> PathBuf {
-        self.dir.path().join("cclean-home").join("state")
+        self.dir.path().join("state")
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
@@ -65,7 +66,8 @@ impl Home {
             .env("LOCALAPPDATA", &self.local_appdata)
             .env("USERPROFILE", &self.user_profile)
             .env("APPDATA", self.dir.path().join("AppData"))
-            .env("CCLEAN_HOME", self.dir.path().join("cclean-home"));
+            // Around the fake profile, or cclean does not take it for a test home.
+            .env("CCLEAN_HOME", self.dir.path());
         command
     }
 

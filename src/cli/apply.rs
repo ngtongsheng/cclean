@@ -1,6 +1,8 @@
 use std::time::SystemTime;
 
-use cclean::{Consent, RunState, apply, check_usable, preview_models, read_plan};
+use cclean::{
+    Consent, PlanHash, RunState, apply, check_usable, plan_hash, preview_models, read_plan,
+};
 use clap::Args;
 
 use super::CliError;
@@ -19,22 +21,23 @@ pub struct ApplyArgs {
 pub fn run(args: &ApplyArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let session = Session::from_env()?;
     let consent = if prompt::can_ask(json) {
-        let text = question(&session, &args.plan, paths)?;
+        let (text, shown) = question(&session, &args.plan, paths)?;
         if !prompt::confirm(&text)? {
             return output::line("Nothing was changed.");
         }
-        Consent::Person
+        Consent::Person(shown)
     } else {
         Consent::FreeOnly
     };
     execute(&session, &args.plan, consent, json, paths)
 }
 
-/// What a person is asked to say yes to.
-fn question(session: &Session, plan: &str, paths: bool) -> Result<String, CliError> {
+/// What a person is asked to say yes to, and the hash that their yes is for.
+fn question(session: &Session, plan: &str, paths: bool) -> Result<(String, PlanHash), CliError> {
     let plan = read_plan(&session.state, plan)?;
+    let shown = plan_hash(&plan)?;
     // A used or old plan is refused before anybody is asked about it.
-    check_usable(&plan, Consent::Person, SystemTime::now())?;
+    check_usable(&plan, Consent::Person(shown), SystemTime::now())?;
     // A preview that fails would hide what happens to launchers, so nobody is asked then.
     let preview = preview_models(
         &session.roots,
@@ -43,12 +46,8 @@ fn question(session: &Session, plan: &str, paths: bool) -> Result<String, CliErr
         plan.repoint_to.as_deref(),
     )
     .map_err(|err| CliError::Failed(format!("{err}; nothing was changed, make a new plan")))?;
-    Ok(report::preview(
-        &plan.items,
-        preview.as_ref(),
-        paths,
-        Paint::stderr(),
-    ))
+    let text = report::preview(&plan.items, preview.as_ref(), paths, Paint::stderr());
+    Ok((text, shown))
 }
 
 /// Applies a saved plan and prints the run. A failed item is exit 1 with the report on stdout.

@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use cclean::{
     Consent, ItemResult, Plan, ProcessError, ProtectedPaths, Roots, Run, RunItem, RunState,
-    StateFolder, apply, find_items, preview_models, read_run, save_plan,
+    StateFolder, apply, find_items, plan_hash, preview_models, read_run, save_plan,
 };
 use tempfile::TempDir;
 
@@ -69,7 +69,7 @@ impl Home {
             &self.roots,
             &protected,
             &plan.plan,
-            Consent::Person,
+            Consent::Person(plan_hash(plan).unwrap()),
             SystemTime::now(),
             |_| {},
         )

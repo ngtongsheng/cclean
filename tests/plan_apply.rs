@@ -8,7 +8,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use cclean::{
     ApplyError, Approval, Consent, Item, ItemResult, Plan, ProtectedPaths, Roots, Run, RunItem,
-    RunState, StateError, StateFolder, apply, find_items, history, read_plan, read_run, save_plan,
+    RunState, StateError, StateFolder, apply, find_items, history, plan_hash, read_plan, read_run,
+    save_plan,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -72,6 +73,12 @@ impl Home {
     fn apply(&self, plan: &Plan, consent: Consent) -> Run {
         self.apply_at(&plan.plan, consent, SystemTime::now())
             .unwrap()
+    }
+
+    /// The yes of a person who sees the plan as it is saved now.
+    fn yes(&self, plan: &Plan) -> Consent {
+        let plan = read_plan(&self.state, &plan.plan).unwrap();
+        Consent::Person(plan_hash(&plan).unwrap())
     }
 
     fn plan_file(&self, plan: &Plan) -> PathBuf {
@@ -225,7 +232,7 @@ fn build_output_with_a_newer_file_stays_whole() {
     home.profile("projects/free/target/debug/new.o");
     fs::write(&ask, "new content").unwrap();
 
-    let run = home.apply(&plan, Consent::Person);
+    let run = home.apply(&plan, home.yes(&plan));
 
     assert_eq!(run.state, RunState::Done);
     assert_eq!(run.freed_bytes, 0);
@@ -304,7 +311,7 @@ fn an_edited_plan_deletes_nothing_elsewhere() {
             .collect();
     });
 
-    let run = home.apply(&plan, Consent::Person);
+    let run = home.apply(&plan, home.yes(&plan));
 
     for file in [&note, &document, &source, &sibling, &unrelated] {
         assert!(file.exists(), "{} is gone", file.display());
@@ -345,7 +352,7 @@ fn a_plan_works_for_24_hours() {
     let made = SystemTime::UNIX_EPOCH + Duration::from_millis(plan.made_at_ms);
 
     for now in [made + DAY + Duration::from_millis(1), made - DAY] {
-        let result = home.apply_at(&plan.plan, Consent::Person, now);
+        let result = home.apply_at(&plan.plan, home.yes(&plan), now);
         assert!(
             matches!(result, Err(ApplyError::TooOld { .. })),
             "{result:?}"
@@ -376,7 +383,7 @@ fn an_ask_item_needs_a_person() {
     assert!(history(&home.state).unwrap().runs.is_empty());
 
     // The refusal did not use up the plan.
-    let run = home.apply(&plan, Consent::Person);
+    let run = home.apply(&plan, home.yes(&plan));
     assert_eq!(run.state, RunState::Done);
     assert!(!temp.exists() && !model.exists());
 }
@@ -410,8 +417,9 @@ fn an_unknown_plan_is_refused() {
     let home = Home::new();
     let file = home.local("Temp/a.tmp");
     let plan = home.plan(&["temp"]);
+    let yes = home.yes(&plan);
     let refusal = |id: &str| {
-        home.apply_at(id, Consent::Person, SystemTime::now())
+        home.apply_at(id, yes, SystemTime::now())
             .unwrap_err()
             .to_string()
     };
@@ -621,12 +629,12 @@ mod in_use {
         let one = home.plan(&["torch"]);
         let _held = hold(&open);
 
-        let run = home.apply(&both, Consent::Person);
+        let run = home.apply(&both, home.yes(&both));
         assert_eq!(run.state, RunState::Partial);
         assert_eq!(entry(&run, &open).result, ItemResult::Failed);
         assert!(open.exists() && !closed.exists());
 
-        let run = home.apply(&one, Consent::Person);
+        let run = home.apply(&one, home.yes(&one));
         assert_eq!(run.state, RunState::Failed);
         assert_eq!(run.items[0].result, ItemResult::Failed);
     }

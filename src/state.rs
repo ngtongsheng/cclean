@@ -13,6 +13,7 @@ use crate::roots::Roots;
 
 const FORMAT_VERSION: u64 = 1;
 const LOCK_FILE: &str = "change.lock";
+const TICKET_LOCK_FILE: &str = "tickets.lock";
 
 /// Another program, such as a virus scanner or a second cclean, can hold a file for a moment.
 const ATTEMPTS: u32 = 10;
@@ -31,6 +32,8 @@ pub(crate) struct RecordKind {
     letter: char,
     /// How many of the newest are kept.
     keep: usize,
+    /// Records with the same numbers that go when one of these goes.
+    attached: Option<&'static RecordKind>,
 }
 
 pub(crate) const PLANS: RecordKind = RecordKind {
@@ -38,6 +41,16 @@ pub(crate) const PLANS: RecordKind = RecordKind {
     folder: "plans",
     letter: 'p',
     keep: 50,
+    attached: Some(&TICKETS),
+};
+
+/// One for each plan that a person was asked about, with the number of the plan.
+pub(crate) const TICKETS: RecordKind = RecordKind {
+    word: "ticket",
+    folder: "tickets",
+    letter: 'p',
+    keep: 50,
+    attached: None,
 };
 
 pub(crate) const RUNS: RecordKind = RecordKind {
@@ -45,11 +58,12 @@ pub(crate) const RUNS: RecordKind = RecordKind {
     folder: "runs",
     letter: 'r',
     keep: 200,
+    attached: None,
 };
 
 /// Held while cclean changes something. Windows lets go of it when the process ends, however
 /// it ends.
-pub(crate) struct ChangeLock {
+pub(crate) struct Lock {
     _file: File,
 }
 
@@ -80,7 +94,7 @@ impl fmt::Display for StateError {
 
 impl std::error::Error for StateError {}
 
-fn io_error(path: &Path) -> impl FnOnce(io::Error) -> StateError {
+pub(crate) fn io_error(path: &Path) -> impl FnOnce(io::Error) -> StateError {
     let path = path.to_path_buf();
     move |error| StateError::Io { path, error }
 }
@@ -126,8 +140,8 @@ impl StateFolder {
 
     /// In `CCLEAN_HOME`, else in `%LOCALAPPDATA%\cclean`.
     pub fn from_env(roots: &Roots) -> Self {
-        match env::var_os("CCLEAN_HOME").filter(|home| !home.is_empty()) {
-            Some(home) => Self::new(Path::new(&home)),
+        match cclean_home() {
+            Some(home) => Self::new(&home),
             None => Self::new(&roots.local_appdata.join("cclean")),
         }
     }
@@ -136,7 +150,7 @@ impl StateFolder {
         &self.path
     }
 
-    fn file(&self, kind: &RecordKind, id: &str) -> PathBuf {
+    pub(crate) fn file(&self, kind: &RecordKind, id: &str) -> PathBuf {
         self.path.join(kind.folder).join(format!("{id}.json"))
     }
 
@@ -164,10 +178,21 @@ impl StateFolder {
 
         let surplus = (numbers.len() + 1).saturating_sub(kind.keep);
         for old in &numbers[..surplus] {
+            let id = kind.id(*old);
             // An old record that cannot be removed now is tried again with the next new one.
-            let _ = fs::remove_file(self.file(kind, &kind.id(*old)));
+            if kind.attached.is_none_or(|kind| self.remove(kind, &id)) {
+                self.remove(kind, &id);
+            }
         }
         Ok(record)
+    }
+
+    /// Whether the record is gone afterwards.
+    fn remove(&self, kind: &RecordKind, id: &str) -> bool {
+        match fs::remove_file(self.file(kind, id)) {
+            Ok(()) => true,
+            Err(err) => err.kind() == ErrorKind::NotFound,
+        }
     }
 
     /// Replaces a record in one step, so that a reader or a crash never meets half of it.
@@ -177,6 +202,8 @@ impl StateFolder {
         id: &str,
         record: &T,
     ) -> Result<(), StateError> {
+        let folder = self.path.join(kind.folder);
+        fs::create_dir_all(&folder).map_err(io_error(&folder))?;
         let path = self.file(kind, id);
         let unfinished = path.with_extension("json.tmp");
         let text = serde_json::to_vec_pretty(&Versioned {
@@ -254,10 +281,28 @@ impl StateFolder {
         Ok(numbers)
     }
 
+    /// Whether `id` was given to a record before, also when that one was removed since.
+    pub(crate) fn was_made(&self, kind: &RecordKind, id: &str) -> Result<bool, StateError> {
+        let newest = self.numbers(kind)?.last().copied();
+        Ok(kind.number(id).is_some_and(|n| n > 0 && Some(n) <= newest))
+    }
+
     /// `None` when another process is changing something.
-    pub(crate) fn lock_for_change(&self) -> Result<Option<ChangeLock>, StateError> {
+    pub(crate) fn lock_for_change(&self) -> Result<Option<Lock>, StateError> {
+        self.lock(LOCK_FILE)
+    }
+
+    /// Held only for a moment, and not the change lock: a ticket is also made and used while a
+    /// run goes on.
+    pub(crate) fn lock_tickets(&self) -> Result<Lock, StateError> {
+        self.lock(TICKET_LOCK_FILE)?.ok_or_else(|| {
+            io_error(&self.path.join(TICKET_LOCK_FILE))(ErrorKind::WouldBlock.into())
+        })
+    }
+
+    fn lock(&self, name: &str) -> Result<Option<Lock>, StateError> {
         fs::create_dir_all(&self.path).map_err(io_error(&self.path))?;
-        let path = self.path.join(LOCK_FILE);
+        let path = self.path.join(name);
         let file = OpenOptions::new()
             .write(true)
             .create(true)
@@ -266,7 +311,7 @@ impl StateFolder {
             .map_err(io_error(&path))?;
         for attempt in 1..=ATTEMPTS {
             match file.try_lock() {
-                Ok(()) => return Ok(Some(ChangeLock { _file: file })),
+                Ok(()) => return Ok(Some(Lock { _file: file })),
                 // It may only be `is_changing` that looks.
                 Err(TryLockError::WouldBlock) if attempt < ATTEMPTS => {
                     thread::sleep(ATTEMPT_PAUSE);
@@ -291,6 +336,13 @@ impl StateFolder {
             Err(TryLockError::Error(err)) => Err(io_error(&path)(err)),
         }
     }
+}
+
+/// The folder that `CCLEAN_HOME` names.
+pub(crate) fn cclean_home() -> Option<PathBuf> {
+    env::var_os("CCLEAN_HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Whether Windows refused because a program uses the file (access denied, sharing violation).

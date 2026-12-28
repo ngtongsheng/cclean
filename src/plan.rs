@@ -1,7 +1,10 @@
+use std::fmt;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::state::{PLANS, StateError, StateFolder, unix_ms};
 use crate::target::Item;
@@ -16,10 +19,44 @@ pub struct Plan {
     pub made_at_ms: u64,
     /// The run that used this plan. A plan works once.
     pub used_by: Option<String>,
+    /// A person said no. Files from before this was known do not have it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declined: bool,
     pub items: Vec<Item>,
     /// Where launchers of a deleted model are to point, when the caller chose it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repoint_to: Option<PathBuf>,
+}
+
+/// The fields that change after a person saw the plan. Every other saved field is part of what
+/// they agree to.
+const NOT_IN_HASH: [&str; 2] = ["used_by", "declined"];
+
+/// Stands for the exact content of one plan. Only `plan_hash` makes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanHash([u8; 32]);
+
+impl fmt::Display for PlanHash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+/// The SHA-256 of what is saved of `plan`, without what changes later. An error means that the
+/// plan cannot be saved either.
+pub fn plan_hash(plan: &Plan) -> Result<PlanHash, StateError> {
+    let broken = |err: serde_json::Error| StateError::Broken {
+        path: PathBuf::from(&plan.plan),
+        detail: err.to_string(),
+    };
+    let mut saved = serde_json::to_value(plan).map_err(broken)?;
+    if let Value::Object(fields) = &mut saved {
+        for name in NOT_IN_HASH {
+            fields.remove(name);
+        }
+    }
+    let text = serde_json::to_vec(&saved).map_err(broken)?;
+    Ok(PlanHash(Sha256::digest(text).into()))
 }
 
 impl Plan {
@@ -48,6 +85,7 @@ pub fn save_plan(
         plan,
         made_at_ms: unix_ms(made),
         used_by: None,
+        declined: false,
         items,
         repoint_to,
     })
@@ -64,5 +102,10 @@ pub fn read_plan(state: &StateFolder, id: &str) -> Result<Plan, StateError> {
 
 pub(crate) fn mark_used(state: &StateFolder, plan: &mut Plan, run: &str) -> Result<(), StateError> {
     plan.used_by = Some(run.to_owned());
+    state.write(&PLANS, &plan.plan, plan)
+}
+
+pub(crate) fn mark_declined(state: &StateFolder, plan: &mut Plan) -> Result<(), StateError> {
+    plan.declined = true;
     state.write(&PLANS, &plan.plan, plan)
 }

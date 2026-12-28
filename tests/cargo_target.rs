@@ -3,7 +3,9 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
-use cclean::{Consent, ProtectedPaths, Roots, RunState, StateFolder, apply, find_items, save_plan};
+use cclean::{
+    Consent, ProtectedPaths, Roots, RunState, StateFolder, apply, find_items, plan_hash, save_plan,
+};
 
 fn write_file(base: &Path, relative: &str, bytes: usize) {
     let path = base.join(relative);
@@ -40,7 +42,7 @@ fn only_cargo_output_counts_as_a_target_dir() {
         &roots,
         &protected,
         &plan.plan,
-        Consent::Person,
+        Consent::Person(plan_hash(&plan).unwrap()),
         SystemTime::now(),
         |_| {},
     )
