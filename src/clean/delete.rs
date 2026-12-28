@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::categories::{Category, Roots, Source, source};
 use crate::clean::CleanFailure;
 use crate::clean::protect::{ProtectedPaths, normalize_path};
-use crate::scan::is_link;
+use crate::scan::{is_link, is_skip_child_dir};
 
 const PROTECTED_MESSAGE: &str = "protected path";
 
@@ -40,6 +40,22 @@ fn delete_root_children(
     protected: &ProtectedPaths,
     failures: &mut Vec<CleanFailure>,
 ) {
+    let metadata = match fs::symlink_metadata(root) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == ErrorKind::NotFound => return,
+        Err(err) => {
+            push_failure(failures, root, err.to_string());
+            return;
+        }
+    };
+    if is_link(&metadata) {
+        push_failure(failures, root, "root is a link");
+        return;
+    }
+    if !metadata.is_dir() {
+        push_failure(failures, root, "root is not a directory");
+        return;
+    }
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(err) if err.kind() == ErrorKind::NotFound => return,
@@ -57,11 +73,7 @@ fn delete_root_children(
             }
         };
         let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
-        if is_dir
-            && skip_child_dirs
-                .iter()
-                .any(|name| entry.file_name() == OsStr::new(name))
-        {
+        if is_dir && is_skip_child_dir(&entry.file_name(), skip_child_dirs) {
             continue;
         }
         delete_path(&entry.path(), protected, failures);
@@ -89,6 +101,7 @@ fn delete_nested(
     }
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return,
         Err(err) => {
             push_failure(failures, path, err.to_string());
             return;

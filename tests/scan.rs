@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cclean::{CategorySize, Roots, ScanReport, scan};
+use cclean::{CategorySize, Roots, ScanReport, scan, scan_selected};
 use tempfile::TempDir;
 
 struct Fixture {
@@ -162,6 +162,66 @@ fn nested_dev_dirs_found_at_depth_two() {
             fixture.roots.user_profile.join("worktrees/w/node_modules"),
         ]
     );
+}
+
+#[test]
+fn overlapping_nested_categories_counted_once_outermost_owns_subtree() {
+    let fixture = Fixture::new();
+    fixture.write_profile("projects/app/target/node_modules/pkg/index.js", 300);
+    fixture.write_profile("projects/app/node_modules/target/out.bin", 500);
+    fixture.write_profile("projects/plain/target/out", 70);
+    fixture.write_profile("projects/plain/node_modules/pkg/a.js", 90);
+
+    let report = fixture.scan();
+    let cargo_target = category(&report, "cargo-target");
+    assert_eq!(cargo_target.bytes, 370);
+    assert_eq!(
+        cargo_target.paths,
+        vec![
+            fixture.roots.user_profile.join("projects/app/target"),
+            fixture.roots.user_profile.join("projects/plain/target"),
+        ]
+    );
+
+    let node_modules = category(&report, "node-modules");
+    assert_eq!(node_modules.bytes, 590);
+    assert_eq!(
+        node_modules.paths,
+        vec![
+            fixture.roots.user_profile.join("projects/app/node_modules"),
+            fixture
+                .roots
+                .user_profile
+                .join("projects/plain/node_modules"),
+        ]
+    );
+    assert_eq!(report.total_bytes, 960);
+}
+
+#[test]
+fn scan_selected_measures_only_requested_categories() {
+    let fixture = Fixture::new();
+    fixture.write_local("Temp/a.tmp", 100);
+    fixture.write_local("CrashDumps/b.dmp", 200);
+    fixture.write_profile("projects/app/target/out", 300);
+
+    let report = scan_selected(&fixture.roots, &["temp"]);
+    assert_eq!(report.categories.len(), 1);
+    assert_eq!(report.categories[0].id, "temp");
+    assert_eq!(report.categories[0].bytes, 100);
+    assert_eq!(report.total_bytes, 100);
+}
+
+#[cfg(windows)]
+#[test]
+fn temp_skips_uppercase_claude_and_opencode_dirs() {
+    let fixture = Fixture::new();
+    fixture.write_local("Temp/keep.bin", 10);
+    fixture.write_local("Temp/CLAUDE/state.json", 1000);
+    fixture.write_local("Temp/OpenCode/cache.bin", 2000);
+
+    let report = fixture.scan();
+    assert_eq!(category(&report, "temp").bytes, 10);
 }
 
 #[test]

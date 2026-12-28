@@ -72,7 +72,7 @@ pub fn clean(
         }
     }
 
-    let before = scan::scan(roots);
+    let before = scan::scan_selected(roots, ids);
     let selected = |size: &&CategorySize| ids.contains(&size.id);
     let mut categories: Vec<CategoryClean> = before
         .categories
@@ -92,7 +92,7 @@ pub fn clean(
             delete::delete_category(category, roots, protected, &size.paths, &mut failures);
         }
 
-        let after = scan::scan(roots);
+        let after = scan::scan_selected(roots, ids);
         let mut freed_bytes = 0;
         for category in &mut categories {
             let remaining = after

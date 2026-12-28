@@ -26,9 +26,15 @@ pub struct ScanReport {
 }
 
 pub fn scan(roots: &Roots) -> ScanReport {
+    let ids: Vec<&str> = CATEGORIES.iter().map(|category| category.id).collect();
+    scan_selected(roots, &ids)
+}
+
+pub fn scan_selected(roots: &Roots, ids: &[&str]) -> ScanReport {
     let mut skipped_dirs = 0;
     let categories: Vec<CategorySize> = CATEGORIES
         .iter()
+        .filter(|category| ids.contains(&category.id))
         .map(|category| measure(category, roots, &mut skipped_dirs))
         .collect();
     let total_bytes = categories.iter().map(|category| category.bytes).sum();
@@ -37,6 +43,17 @@ pub fn scan(roots: &Roots) -> ScanReport {
         skipped_dirs,
         categories,
     }
+}
+
+fn other_nested_dir_names(category: &Category, roots: &Roots) -> Vec<String> {
+    CATEGORIES
+        .iter()
+        .filter(|other| other.id != category.id)
+        .filter_map(|other| match source(other, roots) {
+            Some(Source::Nested { dir_name, .. }) => Some(dir_name.to_owned()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn measure(category: &Category, roots: &Roots, skipped_dirs: &mut u64) -> CategorySize {
@@ -61,8 +78,9 @@ fn measure(category: &Category, roots: &Roots, skipped_dirs: &mut u64) -> Catego
             roots: search_roots,
             dir_name,
         }) => {
+            let other_dir_names = other_nested_dir_names(category, roots);
             for search_root in search_roots {
-                let found = discover(&search_root, dir_name, skipped_dirs);
+                let found = discover(&search_root, dir_name, &other_dir_names, skipped_dirs);
                 for dir in found {
                     bytes += sum_dir(&dir, &[], skipped_dirs);
                     paths.push(dir);
@@ -82,7 +100,12 @@ fn measure(category: &Category, roots: &Roots, skipped_dirs: &mut u64) -> Catego
     }
 }
 
-fn discover(root: &Path, dir_name: &str, skipped_dirs: &mut u64) -> Vec<PathBuf> {
+fn discover(
+    root: &Path,
+    dir_name: &str,
+    other_dir_names: &[String],
+    skipped_dirs: &mut u64,
+) -> Vec<PathBuf> {
     match fs::symlink_metadata(root) {
         Ok(meta) => {
             if is_link(&meta) || !meta.is_dir() {
@@ -99,6 +122,7 @@ fn discover(root: &Path, dir_name: &str, skipped_dirs: &mut u64) -> Vec<PathBuf>
     let found = Arc::new(Mutex::new(Vec::new()));
     let found_in_walk = Arc::clone(&found);
     let needle = dir_name.to_owned();
+    let others = other_dir_names.to_vec();
     let walker = WalkDir::new(root)
         .skip_hidden(false)
         .follow_links(false)
@@ -110,11 +134,20 @@ fn discover(root: &Path, dir_name: &str, skipped_dirs: &mut u64) -> Vec<PathBuf>
                 if is_link_entry(entry) {
                     return false;
                 }
-                if entry.file_type().is_dir() && entry.file_name() == OsStr::new(needle.as_str()) {
-                    if let Ok(mut dirs) = found_in_walk.lock() {
-                        dirs.push(entry.path());
+                if entry.file_type().is_dir() {
+                    let name = entry.file_name();
+                    if name == OsStr::new(needle.as_str()) {
+                        if let Ok(mut dirs) = found_in_walk.lock() {
+                            dirs.push(entry.path());
+                        }
+                        return false;
                     }
-                    return false;
+                    if others
+                        .iter()
+                        .any(|other| name == OsStr::new(other.as_str()))
+                    {
+                        return false;
+                    }
                 }
                 true
             });
@@ -161,9 +194,7 @@ fn sum_dir(dir: &Path, skip_child_dirs: &'static [&'static str], skipped_dirs: &
                 };
                 if root_children
                     && entry.file_type().is_dir()
-                    && skip_child_dirs
-                        .iter()
-                        .any(|name| entry.file_name() == OsStr::new(name))
+                    && is_skip_child_dir(entry.file_name(), skip_child_dirs)
                 {
                     return false;
                 }
@@ -196,6 +227,20 @@ fn sum_dir(dir: &Path, skip_child_dirs: &'static [&'static str], skipped_dirs: &
         }
     }
     bytes
+}
+
+pub(crate) fn is_skip_child_dir(name: &OsStr, skip_child_dirs: &[&str]) -> bool {
+    #[cfg(windows)]
+    {
+        let name = name.to_string_lossy();
+        skip_child_dirs
+            .iter()
+            .any(|skip| name.eq_ignore_ascii_case(skip))
+    }
+    #[cfg(not(windows))]
+    {
+        skip_child_dirs.iter().any(|skip| name == OsStr::new(skip))
+    }
 }
 
 pub(crate) fn is_link_entry(entry: &DirEntry<((), ())>) -> bool {

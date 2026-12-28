@@ -300,6 +300,126 @@ fn unknown_category_id_names_the_id() {
 
 #[cfg(windows)]
 #[test]
+fn apply_overlapping_nested_categories_deletes_once_without_failures() {
+    let fixture = Fixture::new();
+    let target = fixture.write_profile("projects/a/target/node_modules/pkg/index.js", 300);
+    let modules = fixture.write_profile("projects/b/node_modules/target/out.bin", 500);
+
+    let report = fixture.clean(&["cargo-target", "node-modules"], true);
+
+    assert!(report.applied);
+    assert_eq!(report.total_bytes, 800);
+    assert_eq!(report.freed_bytes, 800);
+    assert!(report.failed.is_empty(), "failed: {:?}", report.failed);
+    assert_eq!(category(&report, "cargo-target").bytes, 300);
+    assert_eq!(category(&report, "cargo-target").freed_bytes, 300);
+    assert_eq!(category(&report, "node-modules").bytes, 500);
+    assert_eq!(category(&report, "node-modules").freed_bytes, 500);
+    assert!(!target.exists());
+    assert!(!modules.exists());
+    assert!(
+        !fixture
+            .roots
+            .user_profile
+            .join("projects/a/target")
+            .exists()
+    );
+    assert!(
+        !fixture
+            .roots
+            .user_profile
+            .join("projects/b/node_modules")
+            .exists()
+    );
+}
+
+#[test]
+fn apply_temp_rescans_selected_categories_and_keeps_unselected_files() {
+    let fixture = Fixture::new();
+    let temp = fixture.write_local("Temp/a.tmp", 100);
+    let crash = fixture.write_local("CrashDumps/b.dmp", 200);
+    let target = fixture.write_profile("projects/app/target/out", 300);
+
+    let report = fixture.clean(&["temp"], true);
+
+    assert!(report.applied);
+    let ids: Vec<&str> = report
+        .categories
+        .iter()
+        .map(|category| category.id)
+        .collect();
+    assert_eq!(ids, ["temp"]);
+    assert_eq!(report.total_bytes, 100);
+    assert_eq!(report.freed_bytes, 100);
+    assert!(report.failed.is_empty());
+    assert!(!temp.exists());
+    assert!(crash.exists());
+    assert!(target.exists());
+}
+
+#[cfg(windows)]
+fn create_junction(link: &Path, target: &Path) {
+    use std::os::windows::process::CommandExt;
+
+    let output = std::process::Command::new("cmd")
+        .raw_arg(format!(
+            "/C mklink /J \"{}\" \"{}\"",
+            link.display(),
+            target.display()
+        ))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "mklink /J failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn junction_root_is_not_traversed_and_fails() {
+    let fixture = Fixture::new();
+    let victim = fixture.write_profile("vault/keep.txt", 500);
+    let temp_link = fixture.roots.local_appdata.join("Temp");
+    create_junction(&temp_link, &fixture.roots.user_profile.join("vault"));
+
+    let report = fixture.clean(&["temp"], true);
+
+    assert!(report.applied);
+    assert_eq!(report.total_bytes, 0);
+    assert_eq!(report.freed_bytes, 0);
+    assert_eq!(category(&report, "temp").freed_bytes, 0);
+    assert_eq!(report.failed.len(), 1, "failed: {:?}", report.failed);
+    assert_eq!(report.failed[0].path, temp_link);
+    assert!(report.failed[0].error.contains("link"));
+    assert!(victim.exists());
+    assert_eq!(victim.metadata().unwrap().len(), 500);
+
+    fs::remove_dir(&temp_link).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn apply_temp_skips_uppercase_claude_and_opencode_dirs() {
+    let fixture = Fixture::new();
+    let a = fixture.write_local("Temp/a.tmp", 100);
+    let claude = fixture.write_local("Temp/CLAUDE/keep.bin", 1000);
+    let opencode = fixture.write_local("Temp/OpenCode/cache.bin", 2000);
+
+    let report = fixture.clean(&["temp"], true);
+
+    assert!(report.applied);
+    assert_eq!(report.total_bytes, 100);
+    assert_eq!(report.freed_bytes, 100);
+    assert!(report.failed.is_empty());
+    assert!(!a.exists());
+    assert!(claude.exists());
+    assert!(opencode.exists());
+}
+
+#[cfg(windows)]
+#[test]
 fn locked_file_fails_and_sibling_is_deleted() {
     use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
