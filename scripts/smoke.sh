@@ -86,3 +86,59 @@ has '"freed_bytes":3072' "clean apply frees safe categories"
 echo "pass  clean apply deletes target files"
 [ -f "$home_unix/AppData/Local/Temp/claude/keep.bin" ] && [ -f "$home_unix/vault/keep.bin" ] || { echo "FAIL  clean apply deleted protected or claude file" >&2; exit 1; }
 echo "pass  clean apply keeps Temp/claude and vault files"
+
+# Models fixtures come after the clean checks so the existing scan/big byte counts stay the same.
+mkdir -p "$home_unix/ai/models" "$home_unix/ai/engine"
+dd if=/dev/zero of="$home_unix/ai/models/keep.gguf" bs=1024 count=1 2>/dev/null
+dd if=/dev/zero of="$home_unix/ai/models/drop.gguf" bs=1024 count=2 2>/dev/null
+dd if=/dev/zero of="$home_unix/ai/engine/tool.exe" bs=1024 count=1 2>/dev/null
+printf '%s\r\n' "@echo off" "tool --model \"$home/ai/models/drop.gguf\" --port 8080" > "$home_unix/ai/start.bat"
+
+# has_fixed <text> <what>: the last stdout must contain the literal text.
+has_fixed() {
+  if printf '%s' "$out" | grep -Fq -- "$1"; then
+    echo "pass  $2"
+    return
+  fi
+  echo "FAIL  $2: stdout was: $out" >&2
+  exit 1
+}
+
+expect 0 --json models
+has_fixed '"total_bytes":3072' "models JSON total"
+has_fixed 'keep.gguf' "models lists keep.gguf"
+has_fixed 'drop.gguf' "models lists drop.gguf"
+has_fixed 'start.bat' "models lists launcher"
+if printf '%s' "$out" | grep -Fq 'tool.exe'; then echo "FAIL  models listed .exe file" >&2; exit 1; fi
+echo "pass  models omits .exe"
+
+drop="$home/ai/models/drop.gguf"
+expect 0 --json models delete "$drop"
+has_fixed '"applied":false' "models delete dry run is not applied"
+has_fixed '"freed_bytes":0' "models delete dry run frees nothing"
+has_fixed '"launcher_updates"' "models delete dry run plans launcher update"
+if [ ! -f "$home_unix/ai/models/drop.gguf" ] || ! grep -Fq 'drop.gguf' "$home_unix/ai/start.bat"; then
+  echo "FAIL  models delete dry run changed files" >&2
+  exit 1
+fi
+echo "pass  models delete dry run keeps drop.gguf and launcher"
+
+expect 0 --json models delete "$drop" --apply
+has_fixed '"applied":true' "models delete apply is applied"
+has_fixed '"freed_bytes":2048' "models delete apply frees drop.gguf"
+has_fixed 'start.bat.bak' "models delete apply reports backup"
+if [ -e "$home_unix/ai/models/drop.gguf" ] || [ ! -f "$home_unix/ai/models/keep.gguf" ] || [ ! -f "$home_unix/ai/engine/tool.exe" ]; then
+  echo "FAIL  models delete apply removed keep.gguf or .exe, or kept drop.gguf" >&2
+  exit 1
+fi
+echo "pass  models delete apply deletes drop.gguf and keeps keep.gguf and .exe"
+if ! grep -Fq 'keep.gguf' "$home_unix/ai/start.bat" || grep -Fq 'drop.gguf' "$home_unix/ai/start.bat"; then
+  echo "FAIL  models delete apply did not repoint start.bat to keep.gguf" >&2
+  exit 1
+fi
+echo "pass  models delete apply repoints start.bat to keep.gguf"
+if [ ! -f "$home_unix/ai/start.bat.bak" ] || ! grep -Fq 'drop.gguf' "$home_unix/ai/start.bat.bak" || grep -Fq 'keep.gguf' "$home_unix/ai/start.bat.bak"; then
+  echo "FAIL  models delete apply did not save original start.bat.bak" >&2
+  exit 1
+fi
+echo "pass  models delete apply saves start.bat.bak"
