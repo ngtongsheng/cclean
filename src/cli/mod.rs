@@ -1,5 +1,6 @@
 mod action;
 mod apply;
+mod ask;
 mod big;
 mod check;
 mod choose;
@@ -14,6 +15,7 @@ mod report;
 mod selection;
 mod session;
 mod style;
+mod wrap;
 
 use std::ffi::OsStr;
 use std::io::{self, Write};
@@ -51,6 +53,9 @@ pub enum Command {
     Plan(plan::PlanArgs),
     /// Do what a saved plan says
     Apply(apply::ApplyArgs),
+    /// What the yes window runs; it needs the ticket that only cclean gives it
+    #[command(hide = true)]
+    Ask(ask::AskArgs),
     /// Show what earlier runs did
     History(history::HistoryArgs),
     /// List the targets without looking for files
@@ -147,6 +152,7 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Clean(ref args) => action::run(args, cli.json, cli.paths),
         Command::Plan(ref args) => plan::run(args, cli.json, cli.paths),
         Command::Apply(ref args) => apply::run(args, cli.json, cli.paths),
+        Command::Ask(ref args) => ask::run(args, cli.json),
         Command::History(ref args) => history::run(args, cli.json, cli.paths),
         Command::List => list::run(cli.json),
         Command::Big(ref args) => big::run(args, cli.json),

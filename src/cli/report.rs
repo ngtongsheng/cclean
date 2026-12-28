@@ -3,13 +3,14 @@
 use std::path::Path;
 
 use cclean::{
-    AI_MODELS, Approval, Item, ItemResult, LauncherUpdate, ModelCleanReport, ProtectedPaths, Run,
-    RunItem, RunState, targets,
+    AI_MODELS, Approval, Effect, Item, ItemResult, LauncherUpdate, ModelCleanReport, Plan,
+    ProtectedPaths, Run, RunItem, RunState, Target, targets,
 };
 
 use super::layout::{self, Block, Row};
 use super::output::human_bytes;
 use super::style::Paint;
+use super::wrap::one_line;
 
 /// Which rows list what is in them.
 #[derive(Debug, Clone, Copy)]
@@ -132,6 +133,69 @@ pub fn preview(
             text.push_str(&format!("{}\n", paint.bad(&line)));
         }
     }
+    text
+}
+
+/// A plan as the yes window shows it: each item with its reason, then what all of it means.
+pub fn question(plan: &Plan, models: Option<&ModelCleanReport>) -> String {
+    let mut text = format!("cclean asks: may it delete this? (plan {})\n\n", plan.plan);
+    for item in &plan.items {
+        let reason = match &item.approval {
+            Approval::Free => "This is safe to clean.",
+            Approval::Ask { reason } => reason,
+        };
+        text.push_str(&format!(
+            "{}\n  Path: {}\n  Size: {}\n  Why it asks: {}\n\n",
+            one_line(title(&item.target)),
+            one_line(&item.path.to_string_lossy()),
+            human_bytes(item.bytes),
+            one_line(reason)
+        ));
+    }
+    if let Some(models) = models {
+        for update in &models.launcher_updates {
+            text.push_str(&format!(
+                "The launcher {} will use {} instead. Its old text is kept in {}.\n",
+                one_line(&update.launcher.to_string_lossy()),
+                one_line(&update.to.to_string_lossy()),
+                one_line(&update.backup.to_string_lossy())
+            ));
+        }
+        for failure in &models.failed {
+            text.push_str(&format!(
+                "Will fail: {}: {}\n",
+                one_line(&failure.path.to_string_lossy()),
+                one_line(&failure.error)
+            ));
+        }
+    }
+    let titles = |fits: fn(&Target) -> bool| {
+        let titles: Vec<&str> = targets()
+            .filter(|target| fits(target) && plan.items.iter().any(|i| i.target == target.id))
+            .map(|target| target.title)
+            .collect();
+        titles.join(", ")
+    };
+    let gone = titles(|target| target.effect == Effect::CannotUndo);
+    if models.is_some_and(|models| !models.launcher_updates.is_empty() || !models.failed.is_empty())
+    {
+        text.push('\n');
+    }
+    if !gone.is_empty() {
+        text.push_str(&format!("Cannot be brought back: {gone}.\n"));
+    }
+    let admin = titles(|target| target.admin);
+    if !admin.is_empty() {
+        text.push_str(&format!(
+            "After your yes Windows asks for admin rights: {admin}.\n"
+        ));
+    }
+    let bytes = counted(&plan.items).iter().map(|item| item.bytes).sum();
+    let count = match plan.items.len() {
+        1 => "1 item".to_owned(),
+        count => format!("{count} items"),
+    };
+    text.push_str(&format!("Total: {count}, {}.\n", human_bytes(bytes)));
     text
 }
 

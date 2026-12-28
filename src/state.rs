@@ -14,6 +14,8 @@ use crate::roots::Roots;
 const FORMAT_VERSION: u64 = 1;
 const LOCK_FILE: &str = "change.lock";
 const TICKET_LOCK_FILE: &str = "tickets.lock";
+const WINDOW_LOCK_FILE: &str = "window.lock";
+const OPENING_LOCK_FILE: &str = "opening.lock";
 
 /// Another program, such as a virus scanner or a second cclean, can hold a file for a moment.
 const ATTEMPTS: u32 = 10;
@@ -300,6 +302,16 @@ impl StateFolder {
         })
     }
 
+    /// For the yes window. `None` when there is one already.
+    pub(crate) fn lock_window(&self) -> Result<Option<Lock>, StateError> {
+        self.lock(WINDOW_LOCK_FILE)
+    }
+
+    /// For the one that opens the yes window. `None` when another process is opening one.
+    pub(crate) fn lock_opening(&self) -> Result<Option<Lock>, StateError> {
+        self.lock(OPENING_LOCK_FILE)
+    }
+
     fn lock(&self, name: &str) -> Result<Option<Lock>, StateError> {
         fs::create_dir_all(&self.path).map_err(io_error(&self.path))?;
         let path = self.path.join(name);
@@ -312,7 +324,7 @@ impl StateFolder {
         for attempt in 1..=ATTEMPTS {
             match file.try_lock() {
                 Ok(()) => return Ok(Some(Lock { _file: file })),
-                // It may only be `is_changing` that looks.
+                // It may only be `is_locked` that looks.
                 Err(TryLockError::WouldBlock) if attempt < ATTEMPTS => {
                     thread::sleep(ATTEMPT_PAUSE);
                 }
@@ -324,7 +336,15 @@ impl StateFolder {
     }
 
     pub(crate) fn is_changing(&self) -> Result<bool, StateError> {
-        let path = self.path.join(LOCK_FILE);
+        self.is_locked(LOCK_FILE)
+    }
+
+    pub(crate) fn is_window_open(&self) -> Result<bool, StateError> {
+        self.is_locked(WINDOW_LOCK_FILE)
+    }
+
+    fn is_locked(&self, name: &str) -> Result<bool, StateError> {
+        let path = self.path.join(name);
         let file = match File::open(&path) {
             Ok(file) => file,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),

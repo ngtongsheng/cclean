@@ -1,4 +1,4 @@
-use cclean::{ProtectedPaths, Roots, StateFolder};
+use cclean::{Place, ProtectedPaths, Roots, StateFolder};
 
 use super::CliError;
 
@@ -7,6 +7,7 @@ pub struct Session {
     pub roots: Roots,
     pub protected: ProtectedPaths,
     pub state: StateFolder,
+    pub place: Place,
 }
 
 impl Session {
@@ -15,6 +16,7 @@ impl Session {
         Ok(Self {
             protected: ProtectedPaths::from_env(&roots),
             state: StateFolder::from_env(&roots),
+            place: Place::from_env(&roots),
             roots,
         })
     }

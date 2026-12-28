@@ -15,7 +15,8 @@ pub mod target;
 pub use apply::{ApplyError, Consent, apply, check_usable};
 pub use apply_models::preview_models;
 pub use approve::{
-    Place, QuestionState, Ticket, decline, make_ticket, question_state, take_ticket, waiting_plans,
+    Place, QuestionState, TICKET_VARIABLE, Ticket, Window, WindowLock, decline, hold_window,
+    make_ticket, open_window, question_state, take_ticket, waiting_plans,
 };
 pub use big::{BigFile, BigReport, ParseSizeError, find_big_files, parse_size};
 pub use clean::ProtectedPaths;

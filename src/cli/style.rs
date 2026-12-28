@@ -17,6 +17,10 @@ impl Paint {
         Self::of(io::stderr().is_terminal())
     }
 
+    pub fn none() -> Self {
+        Self { on: false }
+    }
+
     fn of(terminal: bool) -> Self {
         let set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
         // An old Windows console prints the codes as text. Windows Terminal and the shells

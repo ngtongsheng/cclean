@@ -1,7 +1,9 @@
 //! Questions to a person. A question is a plan that waits for a yes; it has no record of its own.
 
+mod launch;
 mod test_home;
 mod ticket;
+mod window;
 
 use std::time::SystemTime;
 
@@ -13,6 +15,7 @@ use crate::target::Approval;
 
 pub use test_home::Place;
 pub use ticket::{Ticket, make_ticket, take_ticket};
+pub use window::{TICKET_VARIABLE, Window, WindowLock, hold_window, open_window};
 
 /// What became of the question about a plan.
 #[derive(Debug, Clone, PartialEq, Eq)]

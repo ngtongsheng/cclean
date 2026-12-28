@@ -1,7 +1,8 @@
 use std::time::SystemTime;
 
 use cclean::{
-    Consent, PlanHash, RunState, apply, check_usable, plan_hash, preview_models, read_plan,
+    ApplyError, Consent, ModelCleanReport, Plan, PlanHash, Run, RunState, apply, check_usable,
+    plan_hash, preview_models, read_plan,
 };
 use clap::Args;
 
@@ -35,9 +36,20 @@ pub fn run(args: &ApplyArgs, json: bool, paths: bool) -> Result<(), CliError> {
 /// What a person is asked to say yes to, and the hash that their yes is for.
 fn question(session: &Session, plan: &str, paths: bool) -> Result<(String, PlanHash), CliError> {
     let plan = read_plan(&session.state, plan)?;
-    let shown = plan_hash(&plan)?;
+    let (shown, preview) = look_at(session, &plan)?;
+    let text = report::preview(&plan.items, preview.as_ref(), paths, Paint::stderr());
+    Ok((text, shown))
+}
+
+/// What has to be known before a person is asked about a plan: its hash, and what happens to
+/// launchers.
+pub fn look_at(
+    session: &Session,
+    plan: &Plan,
+) -> Result<(PlanHash, Option<ModelCleanReport>), CliError> {
+    let shown = plan_hash(plan)?;
     // A used or old plan is refused before anybody is asked about it.
-    check_usable(&plan, Consent::Person(shown), SystemTime::now())?;
+    check_usable(plan, Consent::Person(shown), SystemTime::now())?;
     // A preview that fails would hide what happens to launchers, so nobody is asked then.
     let preview = preview_models(
         &session.roots,
@@ -46,8 +58,7 @@ fn question(session: &Session, plan: &str, paths: bool) -> Result<(String, PlanH
         plan.repoint_to.as_deref(),
     )
     .map_err(|err| CliError::Failed(format!("{err}; nothing was changed, make a new plan")))?;
-    let text = report::preview(&plan.items, preview.as_ref(), paths, Paint::stderr());
-    Ok((text, shown))
+    Ok((shown, preview))
 }
 
 /// Applies a saved plan and prints the run. A failed item is exit 1 with the report on stdout.
@@ -58,25 +69,38 @@ pub fn execute(
     json: bool,
     paths: bool,
 ) -> Result<(), CliError> {
-    let run = {
-        let mut line = ProgressLine::new(json);
-        apply(
-            &session.state,
-            &session.roots,
-            &session.protected,
-            plan,
-            consent,
-            SystemTime::now(),
-            |run| {
-                line.show(&format!("Cleaning: {} freed", human_bytes(run.freed_bytes)));
-            },
-        )?
-    };
+    let run = with_progress(session, plan, consent, json)?;
     if json {
         output::json(&run)?;
     } else {
         output::line(report::run(&run, paths, Paint::stdout()).trim_end())?;
     }
+    outcome(&run)
+}
+
+/// Applies a saved plan and shows how far it is.
+pub fn with_progress(
+    session: &Session,
+    plan: &str,
+    consent: Consent,
+    json: bool,
+) -> Result<Run, ApplyError> {
+    let mut line = ProgressLine::new(json);
+    apply(
+        &session.state,
+        &session.roots,
+        &session.protected,
+        plan,
+        consent,
+        SystemTime::now(),
+        |run| {
+            line.show(&format!("Cleaning: {} freed", human_bytes(run.freed_bytes)));
+        },
+    )
+}
+
+/// An error when an item failed. The run was printed already.
+pub fn outcome(run: &Run) -> Result<(), CliError> {
     match run.state {
         RunState::Partial | RunState::Failed => Err(CliError::ReportedFailure),
         RunState::Running | RunState::Done | RunState::Interrupted => Ok(()),
@@ -88,7 +112,7 @@ mod tests {
     use std::fs;
     use std::time::SystemTime;
 
-    use cclean::{ProtectedPaths, Roots, StateFolder, find_items, save_plan};
+    use cclean::{Place, ProtectedPaths, Roots, StateFolder, find_items, save_plan};
 
     use super::{CliError, Session, question};
 
@@ -107,6 +131,7 @@ mod tests {
         let session = Session {
             protected: ProtectedPaths::from_roots(&roots, &[]),
             state: StateFolder::new(&dir.path().join("cclean")),
+            place: Place::MovedState,
             roots,
         };
         let now = SystemTime::now();
