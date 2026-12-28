@@ -1,0 +1,18 @@
+# Written by Copier. Do not edit by hand; change an answer with `copier update -d name=value`.
+_commit: v1.4.0
+_src_path: gh:ngtongsheng/project-template
+audience: others
+ci_os: windows-latest
+ci_tag_os: []
+command: cclean
+copyright_holder: cclean contributors
+copyright_year: 2026
+default_branch: dev
+languages:
+- rust
+licence: mit-or-apache
+project_name: cclean
+rust_dir: .
+summary: Finds and clears the files that fill a Windows drive, such as caches, build
+    output and big files.
+visibility: public
