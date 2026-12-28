@@ -1,0 +1,124 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize, Serializer};
+
+use crate::state::{RUNS, StateError, StateFolder};
+
+/// What one `apply` did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run {
+    pub run: String,
+    pub plan: String,
+    pub state: RunState,
+    /// Milliseconds since 1970.
+    pub started_at_ms: u64,
+    pub ended_at_ms: Option<u64>,
+    /// Size of the files that are really gone.
+    pub freed_bytes: u64,
+    /// One entry for each item of the plan. After it comes one for each file in the item that
+    /// was skipped or failed.
+    pub items: Vec<RunItem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Running,
+    Done,
+    /// Something failed and something was deleted.
+    Partial,
+    /// Something failed and nothing was deleted.
+    Failed,
+    /// Its process ended before the run did.
+    Interrupted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunItem {
+    pub target: String,
+    #[serde(serialize_with = "any_path")]
+    pub path: PathBuf,
+    pub result: ItemResult,
+    pub freed_bytes: u64,
+    /// Why it was skipped or failed.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemResult {
+    Done,
+    Skipped,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct History {
+    /// Newest first.
+    pub runs: Vec<Run>,
+    /// Files of runs that are damaged or have an unknown format version.
+    pub unreadable: Vec<PathBuf>,
+}
+
+/// Serde refuses a path that is not valid Unicode. One such file must not stop the record of a
+/// run that already deleted others.
+fn any_path<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&path.to_string_lossy())
+}
+
+pub fn history(state: &StateFolder) -> Result<History, StateError> {
+    let mut history = History {
+        runs: Vec::new(),
+        unreadable: Vec::new(),
+    };
+    for id in state.newest_first(&RUNS)? {
+        match read_run(state, &id) {
+            Ok(run) => history.runs.push(run),
+            // It was removed as too old, or its first save has not happened.
+            Err(StateError::NotFound { .. }) => {}
+            Err(StateError::Broken { path, .. } | StateError::UnknownVersion { path, .. }) => {
+                history.unreadable.push(path);
+            }
+            Err(err @ StateError::Io { .. }) => return Err(err),
+        }
+    }
+    Ok(history)
+}
+
+pub fn read_run(state: &StateFolder, id: &str) -> Result<Run, StateError> {
+    let run: Run = state.read(&RUNS, id)?;
+    if run.state != RunState::Running || state.is_changing()? {
+        return Ok(run);
+    }
+    // The run may have ended normally between the two looks.
+    let mut run: Run = state.read(&RUNS, id)?;
+    if run.state == RunState::Running {
+        run.state = RunState::Interrupted;
+    }
+    Ok(run)
+}
+
+/// The run that goes on now, if its first save has happened.
+pub(crate) fn running_run(state: &StateFolder) -> Result<Option<String>, StateError> {
+    let runs = history(state)?.runs;
+    Ok(runs
+        .into_iter()
+        .find(|run| run.state == RunState::Running)
+        .map(|run| run.run))
+}
+
+/// Writes down that older runs were cut off. Only for the holder of the change lock: while it
+/// is held, a run without an end looks like it is still going on.
+pub(crate) fn close_interrupted(state: &StateFolder) -> Result<(), StateError> {
+    for mut run in history(state)?.runs {
+        if run.state == RunState::Running {
+            run.state = RunState::Interrupted;
+            save_run(state, &run)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn save_run(state: &StateFolder, run: &Run) -> Result<(), StateError> {
+    state.write(&RUNS, &run.run, run)
+}

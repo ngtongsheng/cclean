@@ -1,66 +1,156 @@
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-use crate::clean::CleanFailure;
+use crate::clean::inspect::{is_created_after, is_newer};
 use crate::clean::protect::{ProtectedPaths, normalize_path};
 use crate::roots::Roots;
 use crate::scan::{is_link, is_skip_child_dir};
+use crate::state::is_in_use;
 use crate::target::{Source, Target, is_nested_match, source};
 
-const PROTECTED_MESSAGE: &str = "protected path";
+pub(super) const PROTECTED_MESSAGE: &str = "protected path";
+
+/// What may be deleted, and what came of it.
+pub(crate) struct Deletion<'a> {
+    protected: &'a ProtectedPaths,
+    /// The files of cclean itself. They stay and are not reported.
+    own_state: Option<&'a ProtectedPaths>,
+    /// Files that are newer stay, and so does what was created later.
+    unchanged_since: Option<SystemTime>,
+    /// What should have gone but is still there. New files and the state of cclean are not in it.
+    pub left: Vec<Left>,
+    /// Size of the files that are really gone.
+    pub freed_bytes: u64,
+    pub deleted_something: bool,
+}
+
+pub(crate) struct Left {
+    pub path: PathBuf,
+    pub reason: LeftReason,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeftReason {
+    /// Changed after the plan was made.
+    Changed,
+    /// Windows says that a program uses it.
+    InUse,
+    /// Protected, a link, or a delete that failed for another reason.
+    Refused,
+}
+
+impl Left {
+    pub(super) fn changed(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            reason: LeftReason::Changed,
+            message: "changed after the plan was made".to_owned(),
+        }
+    }
+
+    pub(super) fn refused(path: &Path, message: impl Into<String>) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            reason: LeftReason::Refused,
+            message: message.into(),
+        }
+    }
+
+    pub(super) fn from_error(path: &Path, err: &io::Error) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            reason: if is_in_use(err) {
+                LeftReason::InUse
+            } else {
+                LeftReason::Refused
+            },
+            message: err.to_string(),
+        }
+    }
+}
+
+impl<'a> Deletion<'a> {
+    pub(crate) fn new(protected: &'a ProtectedPaths) -> Self {
+        Self {
+            protected,
+            own_state: None,
+            unchanged_since: None,
+            left: Vec::new(),
+            freed_bytes: 0,
+            deleted_something: false,
+        }
+    }
+
+    /// For a saved plan made at `made`.
+    pub(crate) fn of_plan(
+        protected: &'a ProtectedPaths,
+        own_state: &'a ProtectedPaths,
+        made: SystemTime,
+    ) -> Self {
+        Self {
+            own_state: Some(own_state),
+            unchanged_since: Some(made),
+            ..Self::new(protected)
+        }
+    }
+
+    fn refuse(&mut self, path: &Path, message: &str) {
+        self.left.push(Left::refused(path, message));
+    }
+
+    fn fail(&mut self, path: &Path, err: &io::Error) {
+        self.left.push(Left::from_error(path, err));
+    }
+}
 
 pub(crate) fn delete_target(
     target: &Target,
     roots: &Roots,
-    protected: &ProtectedPaths,
     planned_paths: &[PathBuf],
-    failures: &mut Vec<CleanFailure>,
+    deletion: &mut Deletion<'_>,
 ) {
     match source(target, roots) {
         Some(Source::Root {
             path,
             skip_child_dirs,
-        }) => delete_root_children(&path, skip_child_dirs, protected, failures),
+        }) => delete_root_children(&path, skip_child_dirs, deletion),
         Some(Source::Nested {
             roots: search_roots,
             dir_name,
         }) => {
             for path in planned_paths {
-                delete_nested(path, &search_roots, dir_name, protected, failures);
+                delete_nested(path, &search_roots, dir_name, deletion);
             }
         }
         None => {}
     }
 }
 
-fn delete_root_children(
-    root: &Path,
-    skip_child_dirs: &[&str],
-    protected: &ProtectedPaths,
-    failures: &mut Vec<CleanFailure>,
-) {
+fn delete_root_children(root: &Path, skip_child_dirs: &[&str], deletion: &mut Deletion<'_>) {
     let metadata = match fs::symlink_metadata(root) {
         Ok(metadata) => metadata,
         Err(err) if err.kind() == ErrorKind::NotFound => return,
         Err(err) => {
-            push_failure(failures, root, err.to_string());
+            deletion.fail(root, &err);
             return;
         }
     };
     if is_link(&metadata) {
-        push_failure(failures, root, "root is a link");
+        deletion.refuse(root, "root is a link");
         return;
     }
     if !metadata.is_dir() {
-        push_failure(failures, root, "root is not a directory");
+        deletion.refuse(root, "root is not a directory");
         return;
     }
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(err) if err.kind() == ErrorKind::NotFound => return,
         Err(err) => {
-            push_failure(failures, root, err.to_string());
+            deletion.fail(root, &err);
             return;
         }
     };
@@ -68,7 +158,7 @@ fn delete_root_children(
         let entry = match entry {
             Ok(entry) => entry,
             Err(err) => {
-                push_failure(failures, root, err.to_string());
+                deletion.fail(root, &err);
                 continue;
             }
         };
@@ -76,7 +166,7 @@ fn delete_root_children(
         if is_dir && is_skip_child_dir(&entry.file_name(), skip_child_dirs) {
             continue;
         }
-        delete_path(&entry.path(), protected, failures);
+        delete_path(&entry.path(), deletion);
     }
 }
 
@@ -84,11 +174,10 @@ fn delete_nested(
     path: &Path,
     search_roots: &[PathBuf],
     dir_name: &str,
-    protected: &ProtectedPaths,
-    failures: &mut Vec<CleanFailure>,
+    deletion: &mut Deletion<'_>,
 ) {
-    if protected.protects(path) {
-        push_failure(failures, path, PROTECTED_MESSAGE);
+    if deletion.protected.protects(path) {
+        deletion.refuse(path, PROTECTED_MESSAGE);
         return;
     }
     let normalized = normalize_path(path);
@@ -96,54 +185,72 @@ fn delete_nested(
         .iter()
         .any(|root| normalized.starts_with(normalize_path(root)));
     if !under_search_root {
-        push_failure(failures, path, "path is outside the search roots");
+        deletion.refuse(path, "path is outside the search roots");
         return;
     }
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == ErrorKind::NotFound => return,
         Err(err) => {
-            push_failure(failures, path, err.to_string());
+            deletion.fail(path, &err);
             return;
         }
     };
     if is_link(&meta) {
-        push_failure(failures, path, "path is a link");
+        deletion.refuse(path, "path is a link");
         return;
     }
     if !meta.is_dir() {
-        push_failure(failures, path, "path is not a directory");
+        deletion.refuse(path, "path is not a directory");
         return;
     }
     if !is_nested_match(dir_name, path) {
-        push_failure(failures, path, "directory does not match the category");
+        deletion.refuse(path, "directory does not match the category");
         return;
     }
-    delete_path(path, protected, failures);
+    delete_path(path, deletion);
 }
 
-fn delete_path(path: &Path, protected: &ProtectedPaths, failures: &mut Vec<CleanFailure>) -> bool {
-    if protected.protects(path) {
-        push_failure(failures, path, PROTECTED_MESSAGE);
+fn delete_path(path: &Path, deletion: &mut Deletion<'_>) -> bool {
+    if deletion.own_state.is_some_and(|own| own.protects(path)) {
+        return false;
+    }
+    if deletion.protected.protects(path) {
+        deletion.refuse(path, PROTECTED_MESSAGE);
         return false;
     }
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == ErrorKind::NotFound => return true,
         Err(err) => {
-            push_failure(failures, path, err.to_string());
+            deletion.fail(path, &err);
             return false;
         }
     };
     if is_link(&meta) {
         return false;
     }
+    if let Some(since) = deletion.unchanged_since {
+        if is_created_after(&meta, since) {
+            return false;
+        }
+        if meta.is_file() && is_newer(&meta, since) {
+            deletion.left.push(Left::changed(path));
+            return false;
+        }
+    }
     if meta.is_file() {
         return match fs::remove_file(path) {
-            Ok(()) => true,
+            Ok(()) => {
+                deletion.deleted_something = true;
+                if is_gone(path) {
+                    deletion.freed_bytes += meta.len();
+                }
+                true
+            }
             Err(err) if err.kind() == ErrorKind::NotFound => true,
             Err(err) => {
-                push_failure(failures, path, err.to_string());
+                deletion.fail(path, &err);
                 false
             }
         };
@@ -153,7 +260,7 @@ fn delete_path(path: &Path, protected: &ProtectedPaths, failures: &mut Vec<Clean
             Ok(entries) => entries,
             Err(err) if err.kind() == ErrorKind::NotFound => return true,
             Err(err) => {
-                push_failure(failures, path, err.to_string());
+                deletion.fail(path, &err);
                 return false;
             }
         };
@@ -161,12 +268,12 @@ fn delete_path(path: &Path, protected: &ProtectedPaths, failures: &mut Vec<Clean
         for entry in entries {
             match entry {
                 Ok(entry) => {
-                    if !delete_path(&entry.path(), protected, failures) {
+                    if !delete_path(&entry.path(), deletion) {
                         all_removed = false;
                     }
                 }
                 Err(err) => {
-                    push_failure(failures, path, err.to_string());
+                    deletion.fail(path, &err);
                     all_removed = false;
                 }
             }
@@ -175,21 +282,28 @@ fn delete_path(path: &Path, protected: &ProtectedPaths, failures: &mut Vec<Clean
             return false;
         }
         return match fs::remove_dir(path) {
-            Ok(()) => true,
+            Ok(()) => {
+                deletion.deleted_something = true;
+                true
+            }
             Err(err) if err.kind() == ErrorKind::NotFound => true,
+            // Somebody put a new file in it just now, and new files stay.
+            Err(err)
+                if err.kind() == ErrorKind::DirectoryNotEmpty
+                    && deletion.unchanged_since.is_some() =>
+            {
+                false
+            }
             Err(err) => {
-                push_failure(failures, path, err.to_string());
+                deletion.fail(path, &err);
                 false
             }
         };
     }
-    push_failure(failures, path, "unsupported file type");
+    deletion.refuse(path, "unsupported file type");
     false
 }
 
-fn push_failure(failures: &mut Vec<CleanFailure>, path: &Path, error: impl Into<String>) {
-    failures.push(CleanFailure {
-        path: path.to_path_buf(),
-        error: error.into(),
-    });
+fn is_gone(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|err| err.kind() == ErrorKind::NotFound)
 }

@@ -1,0 +1,349 @@
+use std::fmt;
+use std::fs;
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use crate::clean::{Deletion, Left, LeftReason, ProtectedPaths, delete_target, inspect_unused};
+use crate::history::{
+    ItemResult, Run, RunItem, RunState, close_interrupted, running_run, save_run,
+};
+use crate::plan::{Plan, mark_used, read_plan};
+use crate::roots::Roots;
+use crate::scan::find_items;
+use crate::state::{RUNS, StateError, StateFolder, unix_ms};
+use crate::target::{Approval, Item, Source, Target, approval, source, targets};
+
+/// Who agreed to the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Consent {
+    /// Nobody was asked, so a plan with an ask item is refused.
+    FreeOnly,
+    /// A person saw the plan and said yes.
+    Person,
+}
+
+#[derive(Debug)]
+pub enum ApplyError {
+    State(StateError),
+    /// Another cclean is changing something. The run is unknown while that one is starting.
+    Busy {
+        run: Option<String>,
+    },
+    AlreadyUsed {
+        plan: String,
+        run: String,
+    },
+    TooOld {
+        plan: String,
+    },
+    NeedsYes {
+        plan: String,
+        items: Vec<Item>,
+    },
+}
+
+impl fmt::Display for ApplyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::State(err) => err.fmt(f),
+            Self::Busy { run: Some(run) } => {
+                write!(
+                    f,
+                    "run {run} is still going on; try again when it has ended"
+                )
+            }
+            Self::Busy { run: None } => {
+                write!(
+                    f,
+                    "another cclean is starting a run; try again when it has ended"
+                )
+            }
+            Self::AlreadyUsed { plan, run } => write!(
+                f,
+                "plan {plan} was already used by run {run}; make a new plan"
+            ),
+            Self::TooOld { plan } => write!(
+                f,
+                "plan {plan} was not made in the last 24 hours; make a new plan"
+            ),
+            Self::NeedsYes { plan, items } => write!(
+                f,
+                "plan {plan} needs a person to say yes to {} of its items",
+                items.len()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ApplyError {}
+
+impl From<StateError> for ApplyError {
+    fn from(err: StateError) -> Self {
+        Self::State(err)
+    }
+}
+
+/// Does what a saved plan says, once. Each item is looked for again, and only what still
+/// qualifies and did not change since the plan was made is deleted. An error means that
+/// nothing was changed, except when saving the run itself fails on the way.
+///
+/// `on_saved` gets the run each time it was saved: before the first change, after each item
+/// and at the end.
+pub fn apply(
+    state: &StateFolder,
+    roots: &Roots,
+    protected: &ProtectedPaths,
+    plan_id: &str,
+    consent: Consent,
+    now: SystemTime,
+    mut on_saved: impl FnMut(&Run),
+) -> Result<Run, ApplyError> {
+    let Some(_lock) = state.lock_for_change()? else {
+        return Err(ApplyError::Busy {
+            run: running_run(state)?,
+        });
+    };
+    let mut plan = read_plan(state, plan_id)?;
+    let made = check_usable(&plan, consent, now)?;
+    close_interrupted(state)?;
+
+    let mut run = state.create(&RUNS, |run| Run {
+        run,
+        plan: plan.plan.clone(),
+        state: RunState::Running,
+        started_at_ms: unix_ms(now),
+        ended_at_ms: None,
+        freed_bytes: 0,
+        items: Vec::new(),
+    })?;
+    mark_used(state, &mut plan, &run.run)?;
+    on_saved(&run);
+
+    let ids: Vec<&str> = plan.items.iter().map(|item| item.target.as_str()).collect();
+    let current = find_items(roots, &ids, now, |_| {}).items;
+    let changes = Changes {
+        roots,
+        protected,
+        own_state: own_state(state, &current)?,
+        current,
+        made,
+        now,
+    };
+    let mut deleted_something = false;
+    for planned in &plan.items {
+        let outcome = changes.apply_item(planned);
+        deleted_something |= outcome.deleted_something;
+        run.freed_bytes += outcome.entries.iter().map(|e| e.freed_bytes).sum::<u64>();
+        run.items.extend(outcome.entries);
+        save_run(state, &run)?;
+        on_saved(&run);
+    }
+
+    let failed = run.items.iter().any(|i| i.result == ItemResult::Failed);
+    run.state = match (failed, deleted_something) {
+        (false, _) => RunState::Done,
+        (true, true) => RunState::Partial,
+        (true, false) => RunState::Failed,
+    };
+    run.ended_at_ms = Some(unix_ms(SystemTime::now()));
+    save_run(state, &run)?;
+    on_saved(&run);
+    Ok(run)
+}
+
+/// Returns the time the plan was made.
+fn check_usable(plan: &Plan, consent: Consent, now: SystemTime) -> Result<SystemTime, ApplyError> {
+    if let Some(run) = &plan.used_by {
+        return Err(ApplyError::AlreadyUsed {
+            plan: plan.plan.clone(),
+            run: run.clone(),
+        });
+    }
+    let made = plan
+        .made_at()
+        .filter(|_| plan.is_valid_at(now))
+        .ok_or_else(|| ApplyError::TooOld {
+            plan: plan.plan.clone(),
+        })?;
+    if consent == Consent::FreeOnly {
+        let asks: Vec<Item> = plan
+            .items
+            .iter()
+            .filter(|item| item.approval != Approval::Free)
+            .cloned()
+            .collect();
+        if !asks.is_empty() {
+            return Err(ApplyError::NeedsYes {
+                plan: plan.plan.clone(),
+                items: asks,
+            });
+        }
+    }
+    Ok(made)
+}
+
+/// The state folder, also in the spelling it has when it is reached through an item:
+/// `CCLEAN_HOME` may lie in Temp and be written with a short name.
+fn own_state(state: &StateFolder, items: &[Item]) -> Result<Vec<PathBuf>, StateError> {
+    let real_state = fs::canonicalize(state.path()).map_err(|error| StateError::Io {
+        path: state.path().to_path_buf(),
+        error,
+    })?;
+    let mut paths = vec![state.path().to_path_buf()];
+    for item in items {
+        // An item that cannot be resolved is gone or refused later.
+        if let Ok(real_item) = fs::canonicalize(&item.path)
+            && let Ok(inside) = real_state.strip_prefix(&real_item)
+        {
+            paths.push(item.path.join(inside));
+        }
+    }
+    Ok(paths)
+}
+
+struct Changes<'a> {
+    roots: &'a Roots,
+    protected: &'a ProtectedPaths,
+    own_state: Vec<PathBuf>,
+    /// What a scan finds now for the targets of the plan.
+    current: Vec<Item>,
+    made: SystemTime,
+    now: SystemTime,
+}
+
+struct Outcome {
+    entries: Vec<RunItem>,
+    deleted_something: bool,
+}
+
+impl Changes<'_> {
+    fn apply_item(&self, planned: &Item) -> Outcome {
+        if self.protected.protects(&planned.path) {
+            return untouched(planned, ItemResult::Failed, "protected path");
+        }
+        let current = self
+            .current
+            .iter()
+            .find(|item| item.target == planned.target && item.path == planned.path);
+        let target = targets().find(|target| target.id == planned.target);
+        let (Some(current), Some(target)) = (current, target) else {
+            return untouched(
+                planned,
+                ItemResult::Skipped,
+                "It is gone, or it is not something this target may clean.",
+            );
+        };
+        if let Some(reason) = no_longer_free(planned, &current.approval) {
+            return untouched(planned, ItemResult::Skipped, reason);
+        }
+        let is_free = current.approval == Approval::Free;
+
+        // Half of a build folder is of no use, so it goes as a whole or not at all.
+        if let Some(Source::Nested { .. }) = source(target, self.roots) {
+            if self
+                .own_state
+                .iter()
+                .any(|own| own.starts_with(&planned.path))
+            {
+                return untouched(
+                    planned,
+                    ItemResult::Skipped,
+                    "cclean keeps its own plans and runs in it.",
+                );
+            }
+            match inspect_unused(&planned.path, self.made, self.protected) {
+                Ok(newest) => {
+                    let approval = approval(target, newest, self.now);
+                    if let Some(reason) = no_longer_free(planned, &approval) {
+                        return untouched(planned, ItemResult::Skipped, reason);
+                    }
+                }
+                Err(left) => {
+                    let error = format!("{}: {}", left.path.display(), left.message);
+                    return untouched(planned, result_of(&left, is_free), error);
+                }
+            }
+        }
+        self.delete(target, planned, is_free)
+    }
+
+    fn delete(&self, target: &Target, planned: &Item, is_free: bool) -> Outcome {
+        let own_state = ProtectedPaths::new(self.own_state.clone());
+        let mut deletion = Deletion::of_plan(self.protected, &own_state, self.made);
+        delete_target(
+            target,
+            self.roots,
+            std::slice::from_ref(&planned.path),
+            &mut deletion,
+        );
+
+        let mut whole = RunItem {
+            target: planned.target.clone(),
+            path: planned.path.clone(),
+            result: ItemResult::Done,
+            freed_bytes: deletion.freed_bytes,
+            error: None,
+        };
+        let mut files = Vec::new();
+        for left in deletion.left {
+            let result = result_of(&left, is_free);
+            if left.path == planned.path {
+                whole.result = result;
+                whole.error = Some(left.message);
+                continue;
+            }
+            files.push(RunItem {
+                target: planned.target.clone(),
+                path: left.path,
+                result,
+                freed_bytes: 0,
+                error: Some(left.message),
+            });
+        }
+        if whole.error.is_none() && !deletion.deleted_something && !files.is_empty() {
+            let failed = files.iter().any(|file| file.result == ItemResult::Failed);
+            whole.result = if failed {
+                ItemResult::Failed
+            } else {
+                ItemResult::Skipped
+            };
+            whole.error = Some("Nothing in it could be deleted.".to_owned());
+        }
+        files.insert(0, whole);
+        Outcome {
+            entries: files,
+            deleted_something: deletion.deleted_something,
+        }
+    }
+}
+
+fn no_longer_free(planned: &Item, current: &Approval) -> Option<String> {
+    match (&planned.approval, current) {
+        (Approval::Free, Approval::Ask { reason }) => {
+            Some(format!("It is no longer free to clean. {reason}"))
+        }
+        _ => None,
+    }
+}
+
+/// Files in use are normal in a cache and no reason to call a run failed.
+fn result_of(left: &Left, is_free: bool) -> ItemResult {
+    match left.reason {
+        LeftReason::Changed => ItemResult::Skipped,
+        LeftReason::InUse if is_free => ItemResult::Skipped,
+        LeftReason::InUse | LeftReason::Refused => ItemResult::Failed,
+    }
+}
+
+fn untouched(planned: &Item, result: ItemResult, error: impl Into<String>) -> Outcome {
+    Outcome {
+        entries: vec![RunItem {
+            target: planned.target.clone(),
+            path: planned.path.clone(),
+            result,
+            freed_bytes: 0,
+            error: Some(error.into()),
+        }],
+        deleted_something: false,
+    }
+}

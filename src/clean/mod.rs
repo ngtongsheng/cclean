@@ -1,4 +1,5 @@
 mod delete;
+mod inspect;
 mod protect;
 
 use std::fmt;
@@ -10,6 +11,8 @@ use crate::roots::Roots;
 use crate::scan::{self, CategorySize, Kind};
 use crate::target::targets;
 
+pub(crate) use delete::{Deletion, Left, LeftReason, delete_target};
+pub(crate) use inspect::inspect_unused;
 pub use protect::ProtectedPaths;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -89,7 +92,12 @@ pub fn clean(
             let target = targets()
                 .find(|target| target.id == size.id)
                 .expect("scanned category is a target");
-            delete::delete_target(target, roots, protected, &size.paths, &mut failures);
+            let mut deletion = Deletion::new(protected);
+            delete_target(target, roots, &size.paths, &mut deletion);
+            failures.extend(deletion.left.into_iter().map(|left| CleanFailure {
+                path: left.path,
+                error: left.message,
+            }));
         }
 
         let after = scan::scan_selected(roots, ids);
