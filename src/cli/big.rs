@@ -3,7 +3,6 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 
 use clap::Args;
-use comfy_table::{ColumnConstraint, ContentArrangement, Table, Width, presets::ASCII_FULL};
 
 use cclean::{BigFile, BigReport, find_big_files};
 
@@ -12,8 +11,6 @@ use super::output::human_bytes;
 
 const DEFAULT_MIN_SIZE: &str = "100M";
 const DEFAULT_LIMIT: usize = 50;
-const PATH_MIN_WIDTH: u16 = 24;
-const SIZE_MIN_WIDTH: u16 = 10;
 
 #[derive(Debug, Args)]
 pub struct BigArgs {
@@ -89,25 +86,15 @@ fn render_text(report: &BigReport) -> String {
         out.push_str(&format!(" (showing {})", report.files.len()));
     }
     out.push('\n');
-    out.push_str(&render_table(&report.files));
+    out.push_str(&render_files(&report.files));
     out.push_str("Nothing was deleted.\n");
     out
 }
 
-fn render_table(files: &[BigFile]) -> String {
-    let mut table = Table::new();
-    table.load_style(ASCII_FULL);
-    table.set_content_arrangement(ContentArrangement::Dynamic);
-    table.set_header(vec!["Path", "Size"]);
-    for file in files {
-        table.add_row(vec![
-            file.path.display().to_string(),
-            human_bytes(file.bytes),
-        ]);
-    }
-    table.set_constraints(vec![
-        ColumnConstraint::LowerBoundary(Width::Fixed(PATH_MIN_WIDTH)),
-        ColumnConstraint::LowerBoundary(Width::Fixed(SIZE_MIN_WIDTH)),
-    ]);
-    format!("{table}\n")
+/// Biggest first, as the report has them.
+fn render_files(files: &[BigFile]) -> String {
+    files
+        .iter()
+        .map(|file| format!("{:>10}  {}\n", human_bytes(file.bytes), file.path.display()))
+        .collect()
 }

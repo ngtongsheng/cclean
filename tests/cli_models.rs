@@ -63,17 +63,14 @@ fn check_shows_the_models_as_text() {
     let text = text(&output);
 
     for wanted in [
-        "Size",
-        "Active",
-        "Model",
-        "Launchers",
+        "AI models",
         "100 B",
         &arg(&name),
-        &arg(&launcher),
+        &format!("used by {}", arg(&launcher)),
     ] {
         assert!(text.contains(wanted), "missing {wanted:?} in:\n{text}");
     }
-    assert!(!text.contains("temp"), "{text}");
+    assert!(!text.contains("Temp files"), "{text}");
 }
 
 #[test]

@@ -37,16 +37,51 @@ fn check_json_has_targets_items_totals_and_disk() {
 }
 
 #[test]
-fn check_text_says_nothing_was_changed() {
+fn check_text_has_one_line_per_target_biggest_first() {
     let home = Home::filled();
 
     let output = home.run(&["check"]);
 
     expect(&output, 0);
     let text = text(&output);
-    for part in ["temp", "100 B", "600 B", "Nothing was changed."] {
+    for part in [
+        "free of",
+        "Free to clean",
+        "Temp files",
+        "Needs your yes",
+        "Torch cache",
+        "Clean the free part: cclean run",
+    ] {
         assert!(text.contains(part), "missing {part:?} in:\n{text}");
     }
+    // Nothing for targets without files, and no paths.
+    assert!(!text.contains("Crash dumps"), "{text}");
+    assert!(!text.contains("model.pt"), "{text}");
+    assert!(!text.contains('\x1b'), "no colour in a pipe: {text}");
+}
+
+#[test]
+fn many_build_folders_stay_short_unless_paths_are_asked() {
+    let home = Home::new();
+    for number in 0..300 {
+        home.profile(&format!("projects/app{number}/node_modules/a.js"), 10);
+    }
+
+    let output = home.run(&["check"]);
+    expect(&output, 0);
+    let short = text(&output);
+    assert!(short.lines().count() < 30, "{short}");
+    assert!(short.contains("300 folders"), "{short}");
+    assert!(!short.contains("app299"), "{short}");
+
+    let output = home.run(&["check", "--paths"]);
+    expect(&output, 0);
+    let long = text(&output);
+    assert_eq!(long.matches("node_modules").count(), 301, "{long}");
+    assert!(long.contains("app299"), "{long}");
+
+    // Stderr is empty: no progress in the one JSON document of a script.
+    json(&home.run(&["check", "--json"]), 0);
 }
 
 #[test]

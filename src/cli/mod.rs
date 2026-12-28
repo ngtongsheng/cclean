@@ -4,13 +4,16 @@ mod big;
 mod check;
 mod choose;
 mod history;
+mod layout;
 mod list;
 mod output;
 mod plan;
+mod progress;
 mod prompt;
 mod report;
 mod selection;
 mod session;
+mod style;
 
 use std::ffi::OsStr;
 use std::io::{self, Write};
@@ -27,6 +30,10 @@ pub struct Cli {
     /// Print one JSON document on stdout
     #[arg(long, global = true)]
     pub json: bool,
+
+    /// List the paths behind each line of text output
+    #[arg(id = "show-paths", long = "paths", global = true)]
+    pub paths: bool,
 
     #[command(subcommand)]
     pub command: Command,
@@ -134,12 +141,12 @@ pub fn json_requested(args: &[impl AsRef<OsStr>]) -> bool {
 
 pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
     match cli.command {
-        Command::Check(ref args) => check::run(args, cli.json),
-        Command::Run => action::run(&action::CleanArgs::default(), cli.json),
-        Command::Clean(ref args) => action::run(args, cli.json),
-        Command::Plan(ref args) => plan::run(args, cli.json),
-        Command::Apply(ref args) => apply::run(args, cli.json),
-        Command::History(ref args) => history::run(args, cli.json),
+        Command::Check(ref args) => check::run(args, cli.json, cli.paths),
+        Command::Run => action::run(&action::CleanArgs::default(), cli.json, cli.paths),
+        Command::Clean(ref args) => action::run(args, cli.json, cli.paths),
+        Command::Plan(ref args) => plan::run(args, cli.json, cli.paths),
+        Command::Apply(ref args) => apply::run(args, cli.json, cli.paths),
+        Command::History(ref args) => history::run(args, cli.json, cli.paths),
         Command::List => list::run(cli.json),
         Command::Big(ref args) => big::run(args, cli.json),
     }

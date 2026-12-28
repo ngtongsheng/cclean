@@ -2,7 +2,7 @@ use cclean::{Target, targets};
 use serde::Serialize;
 
 use super::CliError;
-use super::{output, report};
+use super::output;
 
 #[derive(Serialize)]
 struct List {
@@ -16,9 +16,8 @@ pub fn run(json: bool) -> Result<(), CliError> {
     if json {
         return output::json(&list);
     }
-    let mut table = report::table(&["Target", "Title", "What it is"]);
     for target in list.targets {
-        table.add_row(vec![target.id, target.title, target.why]);
+        output::line(&format!("{:<15}{}", target.id, target.title))?;
     }
-    output::line(&table.to_string())
+    Ok(())
 }

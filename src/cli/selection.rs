@@ -8,6 +8,8 @@ use cclean::{
 
 use super::CliError;
 use super::action::CleanArgs;
+use super::output::human_bytes;
+use super::progress::ProgressLine;
 use super::session::Session;
 use super::{choose, prompt};
 
@@ -46,7 +48,17 @@ pub fn items(
         ));
     }
 
-    let mut items = find_items(&session.roots, &ids, made, |_| {}).items;
+    let mut items = {
+        let mut line = ProgressLine::new(json);
+        find_items(&session.roots, &ids, made, |progress| {
+            line.show(&format!(
+                "Looking: {} done, {} found",
+                progress.finished.title,
+                human_bytes(progress.bytes)
+            ));
+        })
+        .items
+    };
     if names.is_empty() {
         items.retain(|item| item.approval == Approval::Free);
     }

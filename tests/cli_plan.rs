@@ -43,7 +43,11 @@ fn plan_and_apply_print_text() {
 
     let output = home.run(&["apply", "p1"]);
     expect(&output, 0);
-    assert!(text(&output).contains("Freed: 100 B."));
+    let report = text(&output);
+    assert!(
+        report.starts_with("Freed") && report.contains("100 B"),
+        "{report}"
+    );
 }
 
 #[test]

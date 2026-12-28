@@ -292,8 +292,6 @@ fn text_table_names_threshold_count_and_footer() {
     let text = stdout(&output);
     for expected in [
         "Files at or above 1.0 KB: 1 match",
-        "Path",
-        "Size",
         "1.0 MB",
         &path_string(&file),
         "Nothing was deleted.",

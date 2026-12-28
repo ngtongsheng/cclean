@@ -16,8 +16,9 @@
 - `src/cli/session.rs`: roots, protected paths and state folder from the environment.
 - `src/cli/prompt.rs`: whether a person can be asked (stdin and stderr are terminals, no `--json`) and the `[y/N]` question on stderr. Only that answer gives `Consent::Person`.
 - `src/cli/output.rs`: JSON and text writing, error documents and byte sizes.
-- `src/cli/report.rs`: text tables of items and runs.
-- `src/cli/big.rs`: `big` command; CLI arguments (`PATH...`, `--min-size`, `--limit`), default roots from `USERPROFILE`, text table or `BigReport` JSON.
+- `src/cli/report.rs`: text of what was found, plans and runs; `layout.rs` aligns it, `style.rs` colours it.
+- `src/cli/progress.rs`: the line on stderr while scanning and cleaning, only in a terminal without `--json`.
+- `src/cli/big.rs`: `big` command; CLI arguments (`PATH...`, `--min-size`, `--limit`), default roots from `USERPROFILE`, one line per file or `BigReport` JSON.
 - `src/cli/choose.rs`: the numbered choice of models that nothing uses, when a person named none.
 - `src/apply_models.rs`: applies the `ai-models` items of a plan in one step before the folders, against a fresh catalog, and previews launcher changes.
 - `src/models/mod.rs`: report types (`ModelsReport`, `ModelFile`, `ModelCleanReport`, `ModelClean`, `ModelFailure`, `LauncherUpdate`) and `ModelError`.

@@ -6,6 +6,7 @@ use clap::Args;
 
 use super::CliError;
 use super::session::Session;
+use super::style::Paint;
 use super::{apply, output, prompt, report, selection};
 
 #[derive(Debug, Default, Args)]
@@ -24,7 +25,7 @@ pub struct CleanArgs {
 }
 
 /// `clean`, and `run` when no target is named.
-pub fn run(args: &CleanArgs, json: bool) -> Result<(), CliError> {
+pub fn run(args: &CleanArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let session = Session::from_env()?;
     let made = SystemTime::now();
     let selection = selection::items(args, &session, made, json)?;
@@ -40,7 +41,7 @@ pub fn run(args: &CleanArgs, json: bool) -> Result<(), CliError> {
             selection.repoint_to.as_deref(),
         )
         .map_err(|err| CliError::Usage(err.to_string()))?;
-        let text = report::preview(&selection.items, preview.as_ref());
+        let text = report::preview(&selection.items, preview.as_ref(), paths, Paint::stderr());
         if !prompt::confirm(&text)? {
             return output::line("Nothing was changed.");
         }
@@ -50,7 +51,7 @@ pub fn run(args: &CleanArgs, json: bool) -> Result<(), CliError> {
         Consent::FreeOnly
     };
     let plan = save_plan(&session.state, selection.items, selection.repoint_to, made)?;
-    apply::execute(&session, &plan.plan, consent, json)
+    apply::execute(&session, &plan.plan, consent, json, paths)
 }
 
 /// Without a person nothing at all is done when one item needs a yes.

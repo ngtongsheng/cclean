@@ -1,15 +1,17 @@
+use std::path::{Component, Path};
 use std::time::SystemTime;
 
-use cclean::{
-    AI_MODELS, Approval, Disk, Group, Item, ProtectedPaths, Target, disk_of, find_items, targets,
-};
+use cclean::{AI_MODELS, Approval, Disk, Group, Item, Target, disk_of, find_items, targets};
 use clap::Args;
 use serde::Serialize;
 
 use super::CliError;
 use super::output::{self, human_bytes};
+use super::progress::ProgressLine;
+use super::report::{self, Show};
+use super::selection;
 use super::session::Session;
-use super::{report, selection};
+use super::style::Paint;
 
 #[derive(Debug, Args)]
 pub struct CheckArgs {
@@ -36,10 +38,19 @@ struct Checked {
     items: Vec<Item>,
 }
 
-pub fn run(args: &CheckArgs, json: bool) -> Result<(), CliError> {
+pub fn run(args: &CheckArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let ids = selection::target_ids(&args.targets)?;
     let session = Session::from_env()?;
-    let findings = find_items(&session.roots, &ids, SystemTime::now(), |_| {});
+    let findings = {
+        let mut line = ProgressLine::new(json);
+        find_items(&session.roots, &ids, SystemTime::now(), |progress| {
+            line.show(&format!(
+                "Looking: {} done, {} found",
+                progress.finished.title,
+                human_bytes(progress.bytes)
+            ));
+        })
+    };
     let checked: Vec<Checked> = targets()
         .filter(|target| ids.contains(&target.id))
         .map(|target| Checked {
@@ -66,38 +77,13 @@ pub fn run(args: &CheckArgs, json: bool) -> Result<(), CliError> {
     if json {
         return output::json(&check);
     }
-    let mut text = String::new();
-    // Named targets are few enough to list what is in them.
-    if !args.targets.is_empty() {
-        for checked in &check.targets {
-            if checked.items.is_empty() {
-                continue;
-            }
-            if checked.target.id == AI_MODELS {
-                text.push_str(&report::models(&checked.items));
-            } else {
-                text.push_str(&report::items(&checked.items));
-            }
-        }
-    }
-    text.push_str(&render(&check));
-    output::line(text.trim_end())
+    let drive = drive(&session.roots.user_profile);
+    output::line(render(&check, &args.targets, &drive, paths).trim_end())
 }
 
-/// Each file once: a model inside a cache folder that is checked too counts with the folder.
+/// Each file once, see `report::counted`.
 fn total_bytes(items: &[Item]) -> u64 {
-    let caches = ProtectedPaths::new(
-        items
-            .iter()
-            .filter(|item| matches!(item.target.as_str(), "huggingface" | "torch"))
-            .map(|item| item.path.clone())
-            .collect(),
-    );
-    items
-        .iter()
-        .filter(|item| item.target != AI_MODELS || !caches.protects(&item.path))
-        .map(|item| item.bytes)
-        .sum()
+    report::counted(items).iter().map(|item| item.bytes).sum()
 }
 
 fn bytes(items: &[Item], free: bool) -> u64 {
@@ -108,27 +94,38 @@ fn bytes(items: &[Item], free: bool) -> u64 {
         .sum()
 }
 
-fn render(check: &Check) -> String {
-    let mut table = report::table(&["Target", "Title", "Free", "Needs yes"]);
-    for checked in &check.targets {
-        table.add_row(vec![
-            checked.target.id.to_owned(),
-            checked.target.title.to_owned(),
-            human_bytes(bytes(&checked.items, true)),
-            human_bytes(bytes(&checked.items, false)),
-        ]);
+/// `C:` of the user profile.
+fn drive(path: &Path) -> String {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => prefix.as_os_str().to_string_lossy().into_owned(),
+        _ => "Disk:".to_owned(),
     }
-    let mut text = format!(
-        "{table}\nTotal: {}. `cclean run` would clean {}.\n",
-        human_bytes(check.total_bytes),
-        human_bytes(check.free_bytes)
-    );
+}
+
+fn render(check: &Check, named: &[String], drive: &str, paths: bool) -> String {
+    let mut text = String::new();
     if let Some(disk) = check.disk {
         text.push_str(&format!(
-            "Disk: {} free of {}.\n",
+            "{drive} {} free of {}\n\n",
             human_bytes(disk.available),
             human_bytes(disk.total)
         ));
+    }
+    let items: Vec<Item> = check
+        .targets
+        .iter()
+        .flat_map(|checked| checked.items.iter().cloned())
+        .collect();
+    let show = Show {
+        paths,
+        models: named.iter().any(|name| name == AI_MODELS),
+    };
+    let found = report::items(&items, show, Paint::stdout());
+    if found.is_empty() {
+        text.push_str("Nothing that takes space.\n");
+    } else {
+        text.push_str(&found);
+        text.push('\n');
     }
     if check.skipped_dirs > 0 {
         text.push_str(&format!(
@@ -136,6 +133,15 @@ fn render(check: &Check) -> String {
             check.skipped_dirs
         ));
     }
-    text.push_str("Nothing was changed.\n");
+    if found.is_empty() {
+        return text;
+    }
+    if show.models {
+        text.push_str("Delete a model: cclean clean ai-models --item <path>\n");
+    } else if !named.is_empty() {
+        text.push_str(&format!("Clean these: cclean clean {}\n", named.join(" ")));
+    } else if check.free_bytes > 0 {
+        text.push_str("Clean the free part: cclean run\n");
+    }
     text
 }

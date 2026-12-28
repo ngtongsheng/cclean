@@ -6,6 +6,7 @@ use clap::{Args, Subcommand};
 use super::CliError;
 use super::action::CleanArgs;
 use super::session::Session;
+use super::style::Paint;
 use super::{output, report, selection};
 
 #[derive(Debug, Args)]
@@ -22,7 +23,7 @@ pub enum PlanAction {
     Clean(CleanArgs),
 }
 
-pub fn run(args: &PlanArgs, json: bool) -> Result<(), CliError> {
+pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let all_free = CleanArgs::default();
     let wanted = match &args.action {
         PlanAction::Run => &all_free,
@@ -44,7 +45,7 @@ pub fn run(args: &PlanArgs, json: bool) -> Result<(), CliError> {
     }
     output::line(&format!(
         "{}Plan {} is saved and nothing was changed. `cclean apply {}` does it.",
-        report::preview(&plan.items, preview.as_ref()),
+        report::preview(&plan.items, preview.as_ref(), paths, Paint::stdout()),
         plan.plan,
         plan.plan
     ))

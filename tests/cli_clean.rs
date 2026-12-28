@@ -31,7 +31,7 @@ fn clean_without_a_target_prints_the_run_as_text() {
     let output = home.run(&["clean"]);
 
     expect(&output, 0);
-    assert!(text(&output).contains("Freed: 100 B."));
+    assert!(text(&output).contains("Temp files"));
     assert!(!home.local_appdata.join("Temp/a.tmp").exists());
 }
 
@@ -115,4 +115,31 @@ fn a_file_in_use_is_skipped_and_the_run_is_done() {
             .iter()
             .any(|item| item["result"] == "skipped")
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn files_in_use_are_counted_in_one_line() {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let home = Home::new();
+    let handles: Vec<_> = ["Temp/one.bin", "Temp/two.bin"]
+        .map(|name| {
+            let locked = home.local(name, 100);
+            OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(locked)
+                .unwrap()
+        })
+        .into();
+
+    let output = home.run(&["run"]);
+
+    expect(&output, 0);
+    let text = text(&output);
+    assert!(text.contains("2 files in use were left"), "{text}");
+    assert!(!text.contains("one.bin"), "{text}");
+    drop(handles);
 }
