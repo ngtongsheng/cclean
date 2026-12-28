@@ -6,48 +6,56 @@ Scanning uses a multithreaded directory walk with `jwalk`, not an NTFS master fi
 
 Why: works without admin rights, keeps the core OS-neutral and reuses one walk path for both commands.
 Rejected: NTFS MFT scan (needs admin, Windows-only, more code).
+Replaced by: 2026-12-29 · Scan reads sizes and times from the directory listing (for `check`; `big` keeps `jwalk`, and no scan elevates).
 
 ## 2026-12-28 · Fixed category set with stable ids
 `scan` measures ten categories with stable lowercase ids: `temp`, `crashdumps`, `dxcache`, `npm-cache`, `agent-browser` (kind `safe`); `huggingface`, `torch` (kind `ask`); `cargo-target`, `node-modules`, `pnpm-store` (kind `dev`). Paths resolve from `LOCALAPPDATA` and `USERPROFILE` through a `Roots` struct; `temp` skips its `claude` and `opencode` child dirs; dev categories find `target` and `node_modules` under `%USERPROFILE%\projects` and `%USERPROFILE%\worktrees`.
 
 Why: stable contract for later clean, wizard and skill work; tests redirect roots by setting environment variables on a child process.
 Rejected: renaming ids per command; reading known-folder APIs directly.
+Replaced by: 2026-12-29 · One target list, approval per item.
 
 ## 2026-12-28 · JSON contract and read-only scan semantics
 With `--json` (accepted before, after or last) every command prints exactly one JSON document, including errors (`{"error":{"code":"...","message":"..."}}`). Exit codes: `0` success, `1` `failed`, `2` `usage`. `scan --json` returns `total_bytes`, `skipped_dirs` and `categories` (`id`, `title`, `kind`, `bytes`, `paths`); `big --json` returns `roots`, `min_bytes`, `total_matches` and `files` (`path`, `bytes`). Missing roots count 0 bytes and are listed with empty paths; unreadable directories are skipped and counted in `skipped_dirs`; symlinks and junctions count 0 bytes and are never followed. Both commands are read-only and never delete or elevate.
 
 Why: agents parse JSON; one error shape and exit code set across all commands; a locked folder must not fail a whole scan.
 Rejected: failing on unreadable folders; different fields per command; following links.
+Replaced by: 2026-12-29 · An action, then a target (commands and documents; the error document and exit codes `0` to `2` stand).
 
 ## 2026-12-28 · Clean CLI contract and confirmation
 `cclean clean [CATEGORY...] [--apply] [--yes] [--json]`. No ids selects the five `safe` categories; named ids may be any of the ten stable ids, duplicates deduplicated and output ordered by kind, bytes descending, id. Unknown id is a usage error (exit 2) naming the id and valid ids. Dry-run is the default: without `--apply` no deletion and no prompt. With `--apply` an interactive terminal prompts on stderr `Delete these N categories (X)? [y/N] ` (default No, only `y`/`yes` proceeds; anything else exits 0 with `Nothing was deleted.`). `--yes` skips the prompt; non-TTY stdin and `--json` never prompt. No new dependency for prompting yet.
 
 Why: safe default for a cleaner; ask-first and dev groups only when named; scripts stay non-interactive per `docs/cli-rules.md`.
 Rejected: cleaning all categories by default; `--force` instead of `--apply`; prompting in dry-run or with `--json`; a prompt crate now.
+Replaced by: 2026-12-29 · An action, then a target.
 
 ## 2026-12-28 · Clean deletion rules and protected paths
 Deletion is permanent (no Recycle Bin). For root categories `clean` deletes top-level children individually and keeps the root folder; `temp` never deletes or descends into `claude` and `opencode`. For nested categories it deletes only discovered `target`/`node_modules` dirs after confirming each is under a `projects`/`worktrees` search root, has the exact dir name and is not a link. Links and junctions are skipped, never followed. Deletion is per file, one failure is recorded and siblings continue, dirs are removed bottom-up, and after `--apply` the selected categories are re-scanned so a blocked delete is never counted as freed. `ProtectedPaths` is enforced in the library: `vault`, `.ssh`, `Pictures`, `Documents`, `Desktop` under the user profile, and `SystemRoot`, `%SystemDrive%\Windows.old`, `ProgramFiles`, `ProgramFiles(x86)` from the environment; any candidate equal to or inside a protected path is refused and reported in `failed`, never traversed.
 
 Why: the hard safety rules are enforced in code and testable with temporary roots; locked files on Windows must not turn into silent success or a single blanket delete.
 Rejected: docs-only safety rules; `remove_dir_all` on whole roots; deleting links or their targets; Recycle Bin.
+Replaced by: 2026-12-29 · A saved plan is what gets deleted (what is deleted and when; the protected paths stand).
 
 ## 2026-12-28 · Clean JSON and exit code contract
 `clean --json` returns `applied`, `total_bytes`, `freed_bytes`, `failed` (`path`, `error`) and `categories` (`id`, `title`, `kind`, `bytes`, `freed_bytes`, `paths`). `bytes` is measured before cleaning; `freed_bytes` is `0` when not applied and actual re-measured freed bytes after `--apply`; `applied` is true only when `--apply` ran, even with some failed paths; `paths` are the targeted roots or dirs. Exit 0 for success, dry-run or a declined prompt; exit 1 for missing environment or any deletion failure (the report is still printed on stdout, with its `failed` list); exit 2 for usage errors with the standard error document.
 
 Why: stable contract for the skill and wizard; failures stay visible without losing the freed report.
 Rejected: exit 0 on partial failure; an error-only document that hides freed bytes.
+Replaced by: 2026-12-29 · An action, then a target.
 
 ## 2026-12-28 · Model inventory, launchers and active detection
 `cclean models` walks five roots from `USERPROFILE`: `ai`, `.ollama\models`, `.cache\basalt`, `.cache\huggingface` and `.cache\torch`. Model files are regular files ending (case-insensitive) in `.gguf`, `.ggml`, `.basalt`, `.safetensors`, `.bin`, `.pt`, `.pth`, `.ckpt`, `.onnx` or `.h5`, plus weight blobs directly under `.ollama\models\blobs\` (not `.partial`) and files under `.cache\huggingface\hub\blobs\` (not `.refs`, `.metadata` or `.lock`); `.exe`/`.dll`, links and `.venv`/`.git`/`node_modules` are excluded, unreadable dirs are counted in `skipped_dirs`, and models sort by bytes descending then path. Launchers are `.bat`, `.cmd` and `.ps1` files under `%USERPROFILE%\ai` whose text contains a model file name (case-insensitive on Windows). Active detection reads running process command lines and cwds with `sysinfo`, parses `--model PATH`, `--model=PATH`, `-m PATH` and `-m=PATH`, normalizes relative paths against the process cwd, and matches case-insensitively on Windows; names, docs, task scheduler and launcher files are never used. `models --json` returns `total_bytes`, `skipped_dirs` and `models` (`path`, `bytes`, `active`, `launchers`).
 
 Why: local AI model folders hold most of the space this tool targets; tests redirect `USERPROFILE` to a temporary home; active means loaded in a live server.
 Rejected: inferring the active model from names or docs; scanning the whole profile for launchers; following links; treating every cache file as a model.
+Replaced by: 2026-12-29 · Models are a clean target (the command; roots, launchers and active detection stand).
 
 ## 2026-12-28 · Guarded model delete and launcher repoint
 `cclean models delete [PATH...] [--apply] [--yes] [--repoint-to MODEL] [--json]` plans deletion by default and deletes only with `--apply`. Paths must match discovered model files; an unknown path, directory or `.exe`/`.dll` file is a usage error (exit 2). With no paths on a TTY without `--json`, numbered non-active models are shown and a comma- or space-separated selection is read (empty cancels with `Nothing was deleted.` and exit 0; bad number is usage error); otherwise missing paths is a usage error. `--apply` prompts `Delete N models (X)? [y/N] ` on stderr only when stdin is a TTY and neither `--json` nor `--yes` is set; a decline prints `Nothing was deleted.` and exits 0. Active models, protected paths, links, non-files and engine files are refused in `failed`, never deleted. A model referenced by a launcher is repointed to `--repoint-to` (must be a discovered non-selected model, else exit 2) or to the unique remaining discovered model; zero or several kept models fail that model with a message naming the launcher and suggesting `--repoint-to`, and it is not deleted. The exact pre-edit launcher bytes are written once per launcher per delete call to `<launcher>.bak` (overwriting an older backup), then each quoted or whitespace-delimited token containing the deleted file name is repointed to the kept model's absolute path, preserving quoting (single quotes only in `.ps1`), non-path prefix such as `--model=` or `MODEL=`, encoding and line endings; non-UTF-8 launchers or backup/write failures skip that model's deletion. Active state is refreshed immediately before apply so a model that became active while waiting for input is refused. Deletion is per file with `remove_file`, re-measures each target, counts only bytes that disappeared, and reports failures without stopping siblings. Delete JSON returns `applied`, `total_bytes`, `freed_bytes`, `failed` (`path`, `error`), `models` (`path`, `bytes`, `freed_bytes`) and `launcher_updates` (`launcher`, `backup`, `from`, `to`); `launcher_updates` are planned in dry-run and completed in apply, and `applied` is true only when `--apply` ran. Any refusal or failure keeps the report on stdout and exits 1; missing environment exits 1; success 0.
 
 Why: mirrors the `clean` contract and the hard safety rules in code; launchers must stay working after a model is removed; `.bat` CRLF content and old backups stay recoverable.
 Rejected: deleting all models by default; guessing an active model or a kept model; overwriting launchers without backup; replacing only the file name; whole-directory removal.
+Replaced by: 2026-12-29 · Models are a clean target (the command; the guards and the launcher repoint stand).
 
 ## 2026-12-29 · A target dir needs proof that Cargo made it
 `cargo-target` takes a `target` dir only when its parent has a `Cargo.toml` or the dir holds `CACHEDIR.TAG` or `.rustc_info.json`. Other `target` dirs are walked like any folder.
@@ -79,3 +87,21 @@ Rejected: trusting the paths and approvals in the plan file; a process id as sig
 
 Why: one way to delete, with one confirmation and one run record.
 Rejected: keeping the command beside the target.
+
+## 2026-12-29 · An action, then a target
+The commands are `check`, `list`, `run`, `clean [target...]`, `plan`, `apply`, `history` and `big`. The old scan and models commands and the flags that applied or confirmed a clean are gone, with no aliases. Exit 3, code `needs-yes`, means a person has to say yes and nothing was changed. The JSON documents are in `docs/contract.md`.
+
+Why: one grammar for agents and people, and later actions fit it.
+Rejected: keeping the old names; a flag that makes each command delete.
+
+## 2026-12-29 · Without a person only free items are done
+With `--json` or without a terminal, `run`, `clean` and `apply` do free items at once, and do nothing at all when one item needs a yes. A plan can hold ask items. In a terminal one `[y/N]` covers both kinds. A yes window comes later. This guards against mistakes, not against a hostile program of the same user.
+
+Why: unattended automations must work, and risky changes stay closed.
+Rejected: letting agents through until there is a window; a dry run by default for every caller.
+
+## 2026-12-29 · A file in use in a free item is not a failure
+In a free item a file that Windows will not let go (errors 5 and 32) is `skipped` and the run is `done`, exit 0. Any `failed` item gives exit 1 with the run report on stdout.
+
+Why: Temp always holds open files, and a nightly clean must not fail on them.
+Rejected: exit 1 for every locked file.
