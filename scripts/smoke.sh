@@ -67,3 +67,22 @@ has '"total_matches":0' "big default threshold skips small files"
 expect 0 --json big --min-size 1K --limit 5
 has '"total_matches":3' "big min-size 1K finds the three files"
 has '"files"' "big min-size JSON files"
+
+mkdir -p "$home_unix/AppData/Local/Temp/claude" "$home_unix/vault"
+dd if=/dev/zero of="$home_unix/AppData/Local/Temp/claude/keep.bin" bs=1024 count=1 2>/dev/null
+dd if=/dev/zero of="$home_unix/vault/keep.bin" bs=1024 count=1 2>/dev/null
+
+expect 0 --json clean
+has '"applied":false' "clean dry run is not applied"
+has '"freed_bytes":0' "clean dry run frees nothing"
+has '"total_bytes":3072' "clean dry run measures safe categories"
+[ -f "$home_unix/AppData/Local/Temp/a.bin" ] && [ -f "$home_unix/AppData/Local/npm-cache/b.bin" ] || { echo "FAIL  clean dry run deleted files" >&2; exit 1; }
+echo "pass  clean dry run keeps files"
+
+expect 0 --json clean --apply
+has '"applied":true' "clean apply is applied"
+has '"freed_bytes":3072' "clean apply frees safe categories"
+[ ! -e "$home_unix/AppData/Local/Temp/a.bin" ] && [ ! -e "$home_unix/AppData/Local/npm-cache/b.bin" ] || { echo "FAIL  clean apply kept target files" >&2; exit 1; }
+echo "pass  clean apply deletes target files"
+[ -f "$home_unix/AppData/Local/Temp/claude/keep.bin" ] && [ -f "$home_unix/vault/keep.bin" ] || { echo "FAIL  clean apply deleted protected or claude file" >&2; exit 1; }
+echo "pass  clean apply keeps Temp/claude and vault files"
