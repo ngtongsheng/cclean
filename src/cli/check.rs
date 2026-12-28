@@ -1,12 +1,22 @@
 use std::time::SystemTime;
 
-use cclean::{Approval, Disk, Group, Item, Target, disk_of, find_items, targets};
+use cclean::{
+    AI_MODELS, Approval, Disk, Group, Item, ProtectedPaths, Target, disk_of, find_items, targets,
+};
+use clap::Args;
 use serde::Serialize;
 
 use super::CliError;
 use super::output::{self, human_bytes};
-use super::report;
 use super::session::Session;
+use super::{report, selection};
+
+#[derive(Debug, Args)]
+pub struct CheckArgs {
+    /// Targets from cclean list (default: all)
+    #[arg(value_name = "TARGET")]
+    pub targets: Vec<String>,
+}
 
 #[derive(Serialize)]
 struct Check {
@@ -26,11 +36,12 @@ struct Checked {
     items: Vec<Item>,
 }
 
-pub fn run(json: bool) -> Result<(), CliError> {
+pub fn run(args: &CheckArgs, json: bool) -> Result<(), CliError> {
+    let ids = selection::target_ids(&args.targets)?;
     let session = Session::from_env()?;
-    let ids: Vec<&str> = targets().map(|target| target.id).collect();
     let findings = find_items(&session.roots, &ids, SystemTime::now(), |_| {});
     let checked: Vec<Checked> = targets()
+        .filter(|target| ids.contains(&target.id))
         .map(|target| Checked {
             target,
             items: findings
@@ -42,7 +53,7 @@ pub fn run(json: bool) -> Result<(), CliError> {
         })
         .collect();
     let check = Check {
-        total_bytes: findings.items.iter().map(|item| item.bytes).sum(),
+        total_bytes: total_bytes(&findings.items),
         free_bytes: checked
             .iter()
             .filter(|checked| checked.target.group == Group::Clean)
@@ -55,7 +66,38 @@ pub fn run(json: bool) -> Result<(), CliError> {
     if json {
         return output::json(&check);
     }
-    output::line(render(&check).trim_end())
+    let mut text = String::new();
+    // Named targets are few enough to list what is in them.
+    if !args.targets.is_empty() {
+        for checked in &check.targets {
+            if checked.items.is_empty() {
+                continue;
+            }
+            if checked.target.id == AI_MODELS {
+                text.push_str(&report::models(&checked.items));
+            } else {
+                text.push_str(&report::items(&checked.items));
+            }
+        }
+    }
+    text.push_str(&render(&check));
+    output::line(text.trim_end())
+}
+
+/// Each file once: a model inside a cache folder that is checked too counts with the folder.
+fn total_bytes(items: &[Item]) -> u64 {
+    let caches = ProtectedPaths::new(
+        items
+            .iter()
+            .filter(|item| matches!(item.target.as_str(), "huggingface" | "torch"))
+            .map(|item| item.path.clone())
+            .collect(),
+    );
+    items
+        .iter()
+        .filter(|item| item.target != AI_MODELS || !caches.protects(&item.path))
+        .map(|item| item.bytes)
+        .sum()
 }
 
 fn bytes(items: &[Item], free: bool) -> u64 {

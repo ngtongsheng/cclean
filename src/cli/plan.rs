@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use cclean::save_plan;
+use cclean::{preview_models, save_plan};
 use clap::{Args, Subcommand};
 
 use super::CliError;
@@ -23,20 +23,28 @@ pub enum PlanAction {
 }
 
 pub fn run(args: &PlanArgs, json: bool) -> Result<(), CliError> {
-    let names: &[String] = match &args.action {
-        PlanAction::Run => &[],
-        PlanAction::Clean(clean) => &clean.targets,
+    let all_free = CleanArgs::default();
+    let wanted = match &args.action {
+        PlanAction::Run => &all_free,
+        PlanAction::Clean(clean) => clean,
     };
     let session = Session::from_env()?;
     let made = SystemTime::now();
-    let items = selection::items(names, &session.roots, made)?;
-    let plan = save_plan(&session.state, items, made)?;
+    let selection = selection::items(wanted, &session, made, json)?;
+    let preview = preview_models(
+        &session.roots,
+        &session.protected,
+        &selection.items,
+        selection.repoint_to.as_deref(),
+    )
+    .map_err(|err| CliError::Usage(err.to_string()))?;
+    let plan = save_plan(&session.state, selection.items, selection.repoint_to, made)?;
     if json {
         return output::json(&plan);
     }
     output::line(&format!(
         "{}Plan {} is saved and nothing was changed. `cclean apply {}` does it.",
-        report::items(&plan.items),
+        report::preview(&plan.items, preview.as_ref()),
         plan.plan,
         plan.plan
     ))

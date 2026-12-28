@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 pub use approval::{Approval, approval};
+pub use clean::AI_MODELS;
 pub(crate) use clean::is_nested_match;
 pub use clean::{Source, source};
 
@@ -60,6 +61,18 @@ pub struct Item {
     pub newest: Option<SystemTime>,
     #[serde(flatten)]
     pub approval: Approval,
+    /// Only for the items of `ai-models`.
+    #[serde(flatten)]
+    pub model: Option<ModelUse>,
+}
+
+/// Who uses a model file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelUse {
+    /// A running process was started with it.
+    pub active: bool,
+    /// Scripts that name the file.
+    pub launchers: Vec<PathBuf>,
 }
 
 /// Every target, in the order it is listed.

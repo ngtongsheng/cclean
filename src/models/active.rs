@@ -1,8 +1,12 @@
 use std::env;
 use std::ffi::OsString;
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
+
+use crate::models::list_models;
+use crate::roots::Roots;
 
 pub fn running_model_paths() -> Vec<PathBuf> {
     let Ok(system) = System::new_with_specifics(
@@ -26,6 +30,31 @@ pub fn running_model_paths() -> Vec<PathBuf> {
     }
     paths.sort();
     paths
+}
+
+/// Everything that must stay because a process uses it now: the paths as the processes name
+/// them, and the model files these lead to, also through a link.
+pub(crate) fn active_model_paths(roots: &Roots) -> Vec<PathBuf> {
+    let running = running_model_paths();
+    if running.is_empty() {
+        return running;
+    }
+    let mut paths: Vec<PathBuf> = list_models(roots, &running)
+        .models
+        .into_iter()
+        .filter(|model| model.active)
+        .map(|model| model.path)
+        .collect();
+    paths.extend(running);
+    paths
+}
+
+/// The files behind `paths`, for those that exist.
+pub(crate) fn real_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .filter_map(|path| fs::canonicalize(path).ok())
+        .collect()
 }
 
 pub(crate) fn parse_model_args(args: &[OsString], cwd: Option<&Path>) -> Vec<PathBuf> {

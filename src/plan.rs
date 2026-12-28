@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,9 @@ pub struct Plan {
     /// The run that used this plan. A plan works once.
     pub used_by: Option<String>,
     pub items: Vec<Item>,
+    /// Where launchers of a deleted model are to point, when the caller chose it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repoint_to: Option<PathBuf>,
 }
 
 impl Plan {
@@ -37,6 +41,7 @@ impl Plan {
 pub fn save_plan(
     state: &StateFolder,
     items: Vec<Item>,
+    repoint_to: Option<PathBuf>,
     made: SystemTime,
 ) -> Result<Plan, StateError> {
     state.create(&PLANS, |plan| Plan {
@@ -44,6 +49,7 @@ pub fn save_plan(
         made_at_ms: unix_ms(made),
         used_by: None,
         items,
+        repoint_to,
     })
 }
 

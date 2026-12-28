@@ -30,7 +30,7 @@ fn only_cargo_output_counts_as_a_target_dir() {
     let made = SystemTime::now();
     let ids = ["cargo-target", "node-modules"];
     let items = find_items(&roots, &ids, made, |_| {}).items;
-    let plan = save_plan(&state, items, made).unwrap();
+    let plan = save_plan(&state, items, None, made).unwrap();
     // So that the plan is later than the files on any clock.
     sleep(Duration::from_millis(30));
     let protected = ProtectedPaths::from_roots(&roots, &[]);

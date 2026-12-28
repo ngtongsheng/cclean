@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use cclean::{Consent, RunState, apply, check_usable, read_plan};
+use cclean::{Consent, RunState, apply, check_usable, preview_models, read_plan};
 use clap::Args;
 
 use super::CliError;
@@ -19,7 +19,16 @@ pub fn run(args: &ApplyArgs, json: bool) -> Result<(), CliError> {
         let plan = read_plan(&session.state, &args.plan)?;
         // A used or old plan is refused before anybody is asked about it.
         check_usable(&plan, Consent::Person, SystemTime::now())?;
-        if !prompt::confirm(&report::items(&plan.items))? {
+        // A choice that no longer fits shows as failed items in the run.
+        let preview = preview_models(
+            &session.roots,
+            &session.protected,
+            &plan.items,
+            plan.repoint_to.as_deref(),
+        )
+        .ok()
+        .flatten();
+        if !prompt::confirm(&report::preview(&plan.items, preview.as_ref()))? {
             return output::line("Nothing was changed.");
         }
         Consent::Person

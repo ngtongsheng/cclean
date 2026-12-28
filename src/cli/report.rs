@@ -1,6 +1,6 @@
 //! Text for plans and runs.
 
-use cclean::{Approval, Item, ItemResult, Run, RunState};
+use cclean::{Approval, Item, ItemResult, LauncherUpdate, ModelCleanReport, Run, RunState};
 use comfy_table::{Table, presets::ASCII_FULL};
 
 use super::output::human_bytes;
@@ -30,6 +30,55 @@ pub fn items(items: &[Item]) -> String {
     format!("{table}\nTotal: {}\n", human_bytes(total))
 }
 
+/// The items, and for models what happens to the scripts that name them.
+pub fn preview(chosen: &[Item], models: Option<&ModelCleanReport>) -> String {
+    let mut text = items(chosen);
+    if let Some(models) = models {
+        for update in &models.launcher_updates {
+            text.push_str(&launcher_line("Repoint", update));
+        }
+        for failure in &models.failed {
+            text.push_str(&format!(
+                "Will fail: {}: {}\n",
+                failure.path.display(),
+                failure.error
+            ));
+        }
+    }
+    text
+}
+
+/// The models with who uses them.
+pub fn models(items: &[Item]) -> String {
+    let mut table = table(&["Size", "Active", "Model", "Launchers"]);
+    for item in items {
+        let Some(model) = &item.model else {
+            continue;
+        };
+        let launchers: Vec<String> = model
+            .launchers
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        table.add_row(vec![
+            human_bytes(item.bytes),
+            if model.active { "yes" } else { "no" }.to_owned(),
+            item.path.display().to_string(),
+            launchers.join(", "),
+        ]);
+    }
+    format!("{table}\n")
+}
+
+fn launcher_line(word: &str, update: &LauncherUpdate) -> String {
+    format!(
+        "{word}: {} -> {} (backup {})\n",
+        update.launcher.display(),
+        update.to.display(),
+        update.backup.display()
+    )
+}
+
 pub fn run(run: &Run) -> String {
     let mut table = table(&["Target", "Result", "Freed", "Path", "Why not"]);
     for item in &run.items {
@@ -46,8 +95,13 @@ pub fn run(run: &Run) -> String {
             item.error.clone().unwrap_or_default(),
         ]);
     }
+    let launchers: String = run
+        .launcher_updates
+        .iter()
+        .map(|update| launcher_line("Repointed", update))
+        .collect();
     format!(
-        "{table}\nRun {}: {}. Freed: {}.\n",
+        "{table}\n{launchers}Run {}: {}. Freed: {}.\n",
         run.run,
         state(run.state),
         human_bytes(run.freed_bytes)

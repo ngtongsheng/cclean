@@ -50,7 +50,7 @@ impl Home {
     fn plan(&self, ids: &[&str]) -> Plan {
         let made = SystemTime::now();
         let items = find_items(&self.roots, ids, made, |_| {}).items;
-        let plan = save_plan(&self.state, items, made).unwrap();
+        let plan = save_plan(&self.state, items, None, made).unwrap();
         // So that whatever a test does next is later on any clock.
         sleep(Duration::from_millis(30));
         plan
@@ -434,9 +434,10 @@ fn only_the_newest_plans_are_kept() {
         bytes: 1,
         newest: None,
         approval: Approval::Free,
+        model: None,
     };
     for _ in 0..52 {
-        save_plan(&home.state, vec![item.clone()], SystemTime::now()).unwrap();
+        save_plan(&home.state, vec![item.clone()], None, SystemTime::now()).unwrap();
     }
 
     let gone = read_plan(&home.state, "p2");

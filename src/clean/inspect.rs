@@ -55,7 +55,7 @@ pub(crate) fn inspect_unused(
 
 /// Whether it was changed or created after `since`. A copied file keeps its old time of change,
 /// so both count.
-pub(super) fn is_newer(meta: &Metadata, since: SystemTime) -> bool {
+pub(crate) fn is_newer(meta: &Metadata, since: SystemTime) -> bool {
     is_created_after(meta, since) || meta.modified().map_or(true, |modified| modified > since)
 }
 

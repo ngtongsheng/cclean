@@ -49,6 +49,13 @@ impl ProtectedPaths {
         Self::from_roots(roots, &system_paths)
     }
 
+    /// These paths and `more`.
+    pub(crate) fn with(&self, more: &[PathBuf]) -> Self {
+        let mut paths = self.paths.clone();
+        paths.extend(Self::new(more.to_vec()).paths);
+        Self { paths }
+    }
+
     pub fn protects(&self, path: &Path) -> bool {
         let candidate = normalize_path(path);
         self.paths

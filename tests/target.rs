@@ -39,12 +39,13 @@ fn every_target_says_why() {
 }
 
 #[test]
-fn every_clean_target_has_a_folder() {
+fn every_folder_target_has_a_folder() {
     let roots = Roots {
         local_appdata: PathBuf::from("local"),
         user_profile: PathBuf::from("profile"),
     };
-    for target in targets() {
+    // Models are chosen one by one and are not found as a folder.
+    for target in targets().filter(|target| target.id != "ai-models") {
         assert!(source(target, &roots).is_some(), "no folder: {}", target.id);
     }
 }
@@ -68,7 +69,7 @@ fn caches_are_free_at_any_age() {
 
 #[test]
 fn downloaded_models_always_ask() {
-    for id in ["huggingface", "torch"] {
+    for id in ["huggingface", "torch", "ai-models"] {
         let target = target(id);
         assert_eq!(target.effect, Effect::CannotUndo, "{id}");
         assert!(!reason(approval(target, Some(now() - DAY * 400), now())).is_empty());
@@ -130,6 +131,7 @@ fn json_has_the_agreed_fields() {
         bytes: 5,
         newest: None,
         approval: Approval::Free,
+        model: None,
     };
     let ask = Item {
         approval: Approval::Ask {

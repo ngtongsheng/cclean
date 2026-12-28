@@ -8,8 +8,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::SystemTime;
 
+use crate::models::{list_models, running_model_paths};
 use crate::roots::Roots;
-use crate::target::{Item, Source, Target, approval, source, targets};
+use crate::target::{AI_MODELS, Item, ModelUse, Source, Target, approval, source, targets};
 
 pub(crate) use links::{is_link, is_link_entry};
 pub(crate) use walk::is_skip_child_dir;
@@ -42,12 +43,34 @@ enum Search {
         roots: Vec<PathBuf>,
         names: Vec<NestedName>,
     },
+    Models {
+        target: &'static Target,
+        roots: Roots,
+    },
 }
 
 struct SearchResult {
     finished: Vec<&'static Target>,
-    found: Vec<(&'static Target, PathBuf, FolderSize)>,
+    found: Vec<Found>,
     skipped_dirs: u64,
+}
+
+struct Found {
+    target: &'static Target,
+    path: PathBuf,
+    size: FolderSize,
+    model: Option<ModelUse>,
+}
+
+impl Found {
+    fn folder(target: &'static Target, path: PathBuf, size: FolderSize) -> Self {
+        Self {
+            target,
+            path,
+            size,
+            model: None,
+        }
+    }
 }
 
 /// Finds the items of the targets named in `ids` and reads only the folders these need. `now`
@@ -79,8 +102,8 @@ pub fn find_items(
                 bytes += result
                     .found
                     .iter()
-                    .filter(|(target, ..)| target.id == finished.id)
-                    .map(|(.., size)| size.bytes)
+                    .filter(|found| found.target.id == finished.id)
+                    .map(|found| found.size.bytes)
                     .sum::<u64>();
                 on_progress(Progress { finished, bytes });
             }
@@ -94,8 +117,8 @@ pub fn find_items(
         items.extend(
             found
                 .iter()
-                .filter(|(owner, ..)| owner.id == target.id)
-                .map(|(_, path, size)| item(target, path.clone(), size, now)),
+                .filter(|found| found.target.id == target.id)
+                .map(|found| item(found, now)),
         );
         items[start..].sort_by(|a: &Item, b: &Item| a.path.cmp(&b.path));
     }
@@ -105,15 +128,22 @@ pub fn find_items(
     }
 }
 
-fn item(target: &Target, path: PathBuf, size: &FolderSize, now: SystemTime) -> Item {
+fn item(found: &Found, now: SystemTime) -> Item {
+    let Found {
+        target,
+        path,
+        size,
+        model,
+    } = found;
     // A folder that could not be read may hold a newer file.
     let newest = size.newest.filter(|_| size.unreadable_dirs == 0);
     Item {
         target: target.id.to_owned(),
-        path,
+        path: path.clone(),
         bytes: size.bytes,
         newest,
         approval: approval(target, newest, now),
+        model: model.clone(),
     }
 }
 
@@ -123,6 +153,12 @@ fn searches(roots: &Roots, ids: &[&str]) -> Vec<Search> {
     let mut names = Vec::new();
     for target in targets() {
         let chosen = ids.contains(&target.id);
+        if target.id == AI_MODELS && chosen {
+            searches.push(Search::Models {
+                target,
+                roots: roots.clone(),
+            });
+        }
         match source(target, roots) {
             Some(Source::Root {
                 path,
@@ -179,7 +215,10 @@ impl Search {
                 SearchResult {
                     finished: vec![target],
                     skipped_dirs: size.as_ref().map_or(0, |size| size.unreadable_dirs),
-                    found: size.map(|size| (target, path, size)).into_iter().collect(),
+                    found: size
+                        .map(|size| Found::folder(target, path, size))
+                        .into_iter()
+                        .collect(),
                 }
             }
             Self::Nested { roots, names } => {
@@ -196,11 +235,40 @@ impl Search {
                         .collect(),
                     found: folders
                         .into_iter()
-                        .map(|folder| (folder.target, folder.path, folder.size))
+                        .map(|folder| Found::folder(folder.target, folder.path, folder.size))
                         .collect(),
                     skipped_dirs: unreadable_dirs + inside,
                 }
             }
+            Self::Models { target, roots } => models(target, &roots),
         }
+    }
+}
+
+fn models(target: &'static Target, roots: &Roots) -> SearchResult {
+    let report = list_models(roots, &running_model_paths());
+    let found = report
+        .models
+        .into_iter()
+        .map(|model| Found {
+            target,
+            size: FolderSize {
+                bytes: model.bytes,
+                newest: fs::metadata(&model.path)
+                    .and_then(|meta| meta.modified())
+                    .ok(),
+                unreadable_dirs: 0,
+            },
+            path: model.path,
+            model: Some(ModelUse {
+                active: model.active,
+                launchers: model.launchers,
+            }),
+        })
+        .collect();
+    SearchResult {
+        finished: vec![target],
+        found,
+        skipped_dirs: report.skipped_dirs,
     }
 }

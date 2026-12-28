@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::models::LauncherUpdate;
 use crate::state::{RUNS, StateError, StateFolder};
 
 /// What one `apply` did.
@@ -18,6 +19,9 @@ pub struct Run {
     /// One entry for each item of the plan. After it comes one for each file in the item that
     /// was skipped or failed.
     pub items: Vec<RunItem>,
+    /// Scripts that now point at another model, and where the old text of each was saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub launcher_updates: Vec<LauncherUpdate>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

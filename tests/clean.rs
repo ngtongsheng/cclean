@@ -57,7 +57,7 @@ fn clean(roots: &Roots, home: &Path, ids: &[&str]) -> Run {
     let state = StateFolder::new(home);
     let made = SystemTime::now();
     let items = find_items(roots, ids, made, |_| {}).items;
-    let plan = save_plan(&state, items, made).unwrap();
+    let plan = save_plan(&state, items, None, made).unwrap();
     // So that the plan is later than the files on any clock.
     sleep(Duration::from_millis(30));
     apply(
@@ -97,7 +97,7 @@ fn a_plan_touches_no_file() {
     let made = SystemTime::now();
 
     let items = find_items(&fixture.roots, &["crashdumps", "temp"], made, |_| {}).items;
-    let plan = save_plan(&state, items, made).unwrap();
+    let plan = save_plan(&state, items, None, made).unwrap();
 
     assert_eq!(plan.items.iter().map(|item| item.bytes).sum::<u64>(), 300);
     assert_eq!(temp_file.metadata().unwrap().len(), 100);

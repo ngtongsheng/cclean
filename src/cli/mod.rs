@@ -2,9 +2,9 @@ mod action;
 mod apply;
 mod big;
 mod check;
+mod choose;
 mod history;
 mod list;
-mod models;
 mod output;
 mod plan;
 mod prompt;
@@ -34,8 +34,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Look at everything and change nothing
-    Check,
+    /// Look at everything, or at the named targets, and change nothing
+    Check(check::CheckArgs),
     /// Do all free cleaning
     Run,
     /// Clean the named targets, or all that is free
@@ -50,8 +50,6 @@ pub enum Command {
     List,
     /// List files at or above a size threshold without deleting anything
     Big(big::BigArgs),
-    /// List AI model files, or plan and delete them
-    Models(models::ModelsArgs),
 }
 
 #[derive(Debug)]
@@ -136,15 +134,14 @@ pub fn json_requested(args: &[impl AsRef<OsStr>]) -> bool {
 
 pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
     match cli.command {
-        Command::Check => check::run(cli.json),
-        Command::Run => action::run(&[], cli.json),
-        Command::Clean(ref args) => action::run(&args.targets, cli.json),
+        Command::Check(ref args) => check::run(args, cli.json),
+        Command::Run => action::run(&action::CleanArgs::default(), cli.json),
+        Command::Clean(ref args) => action::run(args, cli.json),
         Command::Plan(ref args) => plan::run(args, cli.json),
         Command::Apply(ref args) => apply::run(args, cli.json),
         Command::History(ref args) => history::run(args, cli.json),
         Command::List => list::run(cli.json),
         Command::Big(ref args) => big::run(args, cli.json),
-        Command::Models(ref args) => models::run(args, cli.json),
     }
 }
 

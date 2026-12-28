@@ -11,6 +11,8 @@ fn removed_commands_and_flags_are_usage_errors() {
 
     for args in [
         &["scan"][..],
+        &["models"],
+        &["models", "delete"],
         &["clean", "--apply"],
         &["clean", "--yes"],
         &["run", "--yes"],

@@ -11,7 +11,7 @@ use crate::models::{
 };
 use crate::scan::is_link;
 
-const ACTIVE_ERROR: &str = "model is active; stop the process using it and try again";
+pub(crate) const ACTIVE_ERROR: &str = "model is active; stop the process using it and try again";
 const PROTECTED_ERROR: &str = "protected path";
 
 pub fn delete_models(

@@ -73,3 +73,9 @@ Rejected: `jwalk` with a metadata call per file; a direct `rayon` dependency, be
 
 Why: what the owner agreed to is what is deleted. All of Temp is one item and changes all the time, so an answer per item would never clean it. Half a build folder is of no use.
 Rejected: trusting the paths and approvals in the plan file; a process id as sign of life, because Windows gives numbers out again; a second scan for `freed_bytes`, which counts new files against the clean.
+
+## 2026-12-29 · Models are a clean target
+`ai-models` replaces `cclean models`. Every item is `ask` and is named with `--item`, or picked by a person in a terminal. A plan keeps `--repoint-to`. Apply looks up what is active right before it deletes, also for the files of `huggingface` and `torch`. A model inside those caches counts in their size, not twice.
+
+Why: one way to delete, with one confirmation and one run record.
+Rejected: keeping the command beside the target.

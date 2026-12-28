@@ -3,15 +3,17 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use crate::apply_models::apply_models;
 use crate::clean::{Deletion, Left, LeftReason, ProtectedPaths, delete_target, inspect_unused};
 use crate::history::{
     ItemResult, Run, RunItem, RunState, close_interrupted, running_run, save_run,
 };
+use crate::models::{ACTIVE_ERROR, active_model_paths};
 use crate::plan::{Plan, mark_used, read_plan};
 use crate::roots::Roots;
 use crate::scan::find_items;
 use crate::state::{RUNS, StateError, StateFolder, unix_ms};
-use crate::target::{Approval, Item, Source, Target, approval, source, targets};
+use crate::target::{AI_MODELS, Approval, Item, Source, Target, approval, source, targets};
 
 /// Who agreed to the plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,11 +117,35 @@ pub fn apply(
         ended_at_ms: None,
         freed_bytes: 0,
         items: Vec::new(),
+        launcher_updates: Vec::new(),
     })?;
     mark_used(state, &mut plan, &run.run)?;
     on_saved(&run);
 
-    let ids: Vec<&str> = plan.items.iter().map(|item| item.target.as_str()).collect();
+    let mut deleted_something = false;
+    let (models, folders): (Vec<Item>, Vec<Item>) = plan
+        .items
+        .iter()
+        .cloned()
+        .partition(|item| item.target == AI_MODELS);
+    if !models.is_empty() {
+        // The whole plan, so that no launcher is pointed into a folder that goes next.
+        let outcome = apply_models(
+            roots,
+            protected,
+            &plan.items,
+            plan.repoint_to.as_deref(),
+            made,
+        );
+        deleted_something |= outcome.deleted_something;
+        run.freed_bytes += outcome.entries.iter().map(|e| e.freed_bytes).sum::<u64>();
+        run.items.extend(outcome.entries);
+        run.launcher_updates = outcome.launcher_updates;
+        save_run(state, &run)?;
+        on_saved(&run);
+    }
+
+    let ids: Vec<&str> = folders.iter().map(|item| item.target.as_str()).collect();
     let current = find_items(roots, &ids, now, |_| {}).items;
     let changes = Changes {
         roots,
@@ -129,8 +155,7 @@ pub fn apply(
         made,
         now,
     };
-    let mut deleted_something = false;
-    for planned in &plan.items {
+    for planned in &folders {
         let outcome = changes.apply_item(planned);
         deleted_something |= outcome.deleted_something;
         run.freed_bytes += outcome.entries.iter().map(|e| e.freed_bytes).sum::<u64>();
@@ -274,7 +299,14 @@ impl Changes<'_> {
 
     fn delete(&self, target: &Target, planned: &Item, is_free: bool) -> Outcome {
         let own_state = ProtectedPaths::new(self.own_state.clone());
-        let mut deletion = Deletion::of_plan(self.protected, &own_state, self.made);
+        // These two caches hold models, so what a process uses is looked up right before.
+        let active = if matches!(target.id, "huggingface" | "torch") {
+            active_model_paths(self.roots)
+        } else {
+            Vec::new()
+        };
+        let protected = self.protected.with(&active);
+        let mut deletion = Deletion::of_plan(&protected, &own_state, self.made);
         delete_target(
             target,
             self.roots,
@@ -290,7 +322,11 @@ impl Changes<'_> {
             error: None,
         };
         let mut files = Vec::new();
-        for left in deletion.left {
+        let active = ProtectedPaths::new(active);
+        for mut left in deletion.left {
+            if active.protects(&left.path) {
+                ACTIVE_ERROR.clone_into(&mut left.message);
+            }
             let result = result_of(&left, is_free);
             if left.path == planned.path {
                 whole.result = result;

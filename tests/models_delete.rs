@@ -216,7 +216,7 @@ fn unknown_directory_and_exe_return_model_error() {
     .unwrap_err();
     assert_eq!(error, ModelError::UnknownModel(unknown.clone()));
     assert!(error.to_string().contains("missing.gguf"));
-    assert!(error.to_string().contains("cclean models"));
+    assert!(error.to_string().contains("cclean check ai-models"));
 
     let error = delete_models(
         &report,

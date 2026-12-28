@@ -1,4 +1,5 @@
 pub mod apply;
+mod apply_models;
 pub mod big;
 pub mod clean;
 pub mod disk;
@@ -11,6 +12,7 @@ pub mod state;
 pub mod target;
 
 pub use apply::{ApplyError, Consent, apply, check_usable};
+pub use apply_models::preview_models;
 pub use big::{BigFile, BigReport, ParseSizeError, find_big_files, parse_size};
 pub use clean::ProtectedPaths;
 pub use disk::{Disk, disk_of};
@@ -24,5 +26,6 @@ pub use roots::{MissingEnvVar, Roots};
 pub use scan::{Findings, Progress, find_items};
 pub use state::{StateError, StateFolder};
 pub use target::{
-    Approval, ApprovalRule, Effect, Group, Item, Source, Target, approval, source, targets,
+    AI_MODELS, Approval, ApprovalRule, Effect, Group, Item, ModelUse, Source, Target, approval,
+    source, targets,
 };

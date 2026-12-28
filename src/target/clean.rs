@@ -4,11 +4,14 @@ use std::path::{Path, PathBuf};
 use super::{ApprovalRule, Effect, Group, Target};
 use crate::roots::Roots;
 
+/// The one target whose items are chosen one by one, not found as a folder.
+pub const AI_MODELS: &str = "ai-models";
+
 const CARGO_TARGET_DIR: &str = "target";
 
 const TEMP_SKIP_CHILD_DIRS: &[&str] = &["claude", "opencode"];
 
-pub(super) const TARGETS: [Target; 10] = [
+pub(super) const TARGETS: [Target; 11] = [
     Target {
         id: "temp",
         group: Group::Clean,
@@ -63,7 +66,7 @@ pub(super) const TARGETS: [Target; 10] = [
         id: "huggingface",
         group: Group::Clean,
         title: "HuggingFace cache",
-        why: "These are downloaded AI models and data sets, which can be many gigabytes each.",
+        why: "These are downloaded AI models and data sets, which can be many gigabytes each; models that ai-models lists from here are counted here only.",
         effect: Effect::CannotUndo,
         undo: false,
         admin: false,
@@ -109,7 +112,19 @@ pub(super) const TARGETS: [Target; 10] = [
         admin: false,
         rule: ApprovalRule::Free,
     },
+    Target {
+        id: AI_MODELS,
+        group: Group::Clean,
+        title: "AI models",
+        why: "AI model files on this PC that you pick one by one; those in the HuggingFace and Torch caches are counted there, not twice.",
+        effect: Effect::CannotUndo,
+        undo: false,
+        admin: false,
+        rule: ApprovalRule::Ask(MODEL_GONE),
+    },
 ];
+
+const MODEL_GONE: &str = "A model is deleted for good, and getting it back means a large download.";
 
 const DOWNLOAD_AGAIN: &str =
     "A program may still use these files, and getting them back means a large download.";

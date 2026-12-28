@@ -1,21 +1,120 @@
+use std::path::PathBuf;
 use std::time::SystemTime;
 
-use cclean::{Approval, Group, Item, Roots, Target, find_items, targets};
+use cclean::{
+    AI_MODELS, Approval, Group, Item, ModelFile, ModelsReport, Target, delete_models, find_items,
+    targets,
+};
 
 use super::CliError;
+use super::action::CleanArgs;
+use super::session::Session;
+use super::{choose, prompt};
 
-/// The items an action is about. Without a name these are the free items of the clean group;
-/// a named target brings all its items, those that need a yes too.
-pub fn items(names: &[String], roots: &Roots, made: SystemTime) -> Result<Vec<Item>, CliError> {
-    let ids = target_ids(names)?;
-    let mut items = find_items(roots, &ids, made, |_| {}).items;
+/// What an action is about.
+pub struct Selection {
+    pub items: Vec<Item>,
+    /// The model to point launchers at, spelled as it was found.
+    pub repoint_to: Option<PathBuf>,
+}
+
+/// The items of `args`. Without a name these are the free items of the clean group; a named
+/// target brings all its items, those that need a yes too. Models are only those that `--item`
+/// names, or that a person picks from the list.
+pub fn items(
+    args: &CleanArgs,
+    session: &Session,
+    made: SystemTime,
+    json: bool,
+) -> Result<Selection, CliError> {
+    let names = &args.targets;
+    let mut ids = target_ids(names)?;
+    if names.is_empty() {
+        ids.retain(|id| *id != AI_MODELS);
+    }
+    let with_models = ids.contains(&AI_MODELS);
+    if !with_models && (!args.item.is_empty() || args.repoint_to.is_some()) {
+        return Err(CliError::Usage(
+            "--item and --repoint-to go with the ai-models target".to_owned(),
+        ));
+    }
+    let picks = args.item.is_empty() && with_models;
+    if picks && !prompt::can_ask(json) {
+        return Err(CliError::Usage(
+            "ai-models needs --item <path> for each model; `cclean check ai-models` lists them"
+                .to_owned(),
+        ));
+    }
+
+    let mut items = find_items(&session.roots, &ids, made, |_| {}).items;
     if names.is_empty() {
         items.retain(|item| item.approval == Approval::Free);
     }
-    Ok(items)
+    if !with_models {
+        return Ok(Selection {
+            items,
+            repoint_to: None,
+        });
+    }
+
+    let (found, mut items): (Vec<Item>, Vec<Item>) =
+        items.into_iter().partition(|item| item.target == AI_MODELS);
+    let selected: Vec<PathBuf> = if picks {
+        choose::models(&found)?
+            .into_iter()
+            .map(|item| item.path)
+            .collect()
+    } else {
+        args.item.clone()
+    };
+    // Refuses paths that are no model file, and a wrong --repoint-to. Nothing is changed.
+    let checked = delete_models(
+        &report(&found),
+        &session.protected,
+        &selected,
+        args.repoint_to.as_deref(),
+        false,
+    )
+    .map_err(|err| CliError::Usage(err.to_string()))?;
+    let chosen = |item: &Item| checked.models.iter().any(|model| model.path == item.path);
+    let repoint_to = args.repoint_to.as_deref().and_then(|wanted| {
+        let same = |item: &&Item| {
+            delete_models(
+                &report(std::slice::from_ref(*item)),
+                &session.protected,
+                &[wanted.to_path_buf()],
+                None,
+                false,
+            )
+            .is_ok()
+        };
+        found.iter().find(same).map(|item| item.path.clone())
+    });
+    items.extend(found.iter().filter(|item| chosen(item)).cloned());
+    Ok(Selection { items, repoint_to })
 }
 
-fn target_ids(names: &[String]) -> Result<Vec<&'static str>, CliError> {
+fn report(found: &[Item]) -> ModelsReport {
+    let models: Vec<ModelFile> = found
+        .iter()
+        .filter_map(|item| {
+            let model = item.model.as_ref()?;
+            Some(ModelFile {
+                path: item.path.clone(),
+                bytes: item.bytes,
+                active: model.active,
+                launchers: model.launchers.clone(),
+            })
+        })
+        .collect();
+    ModelsReport {
+        total_bytes: models.iter().map(|model| model.bytes).sum(),
+        skipped_dirs: 0,
+        models,
+    }
+}
+
+pub fn target_ids(names: &[String]) -> Result<Vec<&'static str>, CliError> {
     if names.is_empty() {
         return Ok(targets()
             .filter(|target| target.group == Group::Clean)
