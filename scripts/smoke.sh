@@ -6,11 +6,18 @@ cd "$(dirname "$0")/.."
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-home="$work/home"
-mkdir "$home"
+home_unix="$work/home"
+mkdir -p "$home_unix/AppData/Local/Temp" "$home_unix/AppData/Local/npm-cache" "$home_unix/AppData/Roaming" "$home_unix/projects/app/target"
+dd if=/dev/zero of="$home_unix/AppData/Local/Temp/a.bin" bs=1024 count=1 2>/dev/null
+dd if=/dev/zero of="$home_unix/AppData/Local/npm-cache/b.bin" bs=1024 count=2 2>/dev/null
+dd if=/dev/zero of="$home_unix/projects/app/target/out.bin" bs=1024 count=3 2>/dev/null
 # A Windows program does not understand the paths of git-bash.
-if command -v cygpath >/dev/null 2>&1; then home="$(cygpath -m "$home")"; fi
+home="$home_unix"
+if command -v cygpath >/dev/null 2>&1; then home="$(cygpath -m "$home_unix")"; fi
 export CCLEAN_HOME="$home"
+export LOCALAPPDATA="$home/AppData/Local"
+export USERPROFILE="$home"
+export APPDATA="$home/AppData/Roaming"
 
 (cd "." && cargo build --release --locked)
 target="${CARGO_TARGET_DIR:-./target}"
@@ -47,6 +54,16 @@ has "$usage_error" "usage error, --json first"
 expect 2 --no-such-flag --json
 has "$usage_error" "usage error, --json last"
 
-# The main function, once, with small invented input: `expect 0 --json ...`, then `has` for a field of the result.
-echo "FAIL  main function: scripts/smoke.sh does not run it yet" >&2
-exit 1
+expect 0 --json scan
+has '"categories"' "scan JSON categories"
+has '"total_bytes"' "scan JSON total"
+has '"bytes":1024' "scan finds temp file"
+has '"bytes":2048' "scan finds npm-cache file"
+
+expect 0 --json big
+has '"files"' "big JSON files"
+has '"total_matches":0' "big default threshold skips small files"
+
+expect 0 --json big --min-size 1K --limit 5
+has '"total_matches":3' "big min-size 1K finds the three files"
+has '"files"' "big min-size JSON files"
