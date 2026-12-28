@@ -26,6 +26,7 @@ impl Fixture {
             roots: Roots {
                 local_appdata,
                 user_profile,
+                processes: cclean::running_model_paths,
             },
         }
     }
@@ -249,6 +250,7 @@ fn apply_refuses_candidates_inside_protected_path() {
     let roots = Roots {
         local_appdata: local_appdata.clone(),
         user_profile,
+        processes: cclean::running_model_paths,
     };
     let temp_file = write_file(&local_appdata, "Temp/a.tmp", 100);
     let nested_file = write_file(&local_appdata, "Temp/sub/b.tmp", 50);

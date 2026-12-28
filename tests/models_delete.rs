@@ -24,6 +24,7 @@ impl Fixture {
             roots: Roots {
                 local_appdata,
                 user_profile,
+                processes: cclean::running_model_paths,
             },
         }
     }
@@ -245,13 +246,13 @@ fn unknown_directory_and_exe_return_model_error() {
             ModelFile {
                 path: engine_dir.clone(),
                 bytes: 100,
-                active: false,
+                active: Some(false),
                 launchers: Vec::new(),
             },
             ModelFile {
                 path: exe.clone(),
                 bytes: 100,
-                active: false,
+                active: Some(false),
                 launchers: Vec::new(),
             },
         ],
@@ -686,4 +687,75 @@ fn blocked_launcher_fails_without_deleting() {
     assert_eq!(result.freed_bytes, 0);
     assert!(target.exists());
     assert_eq!(fs::read(&launcher).unwrap(), original);
+}
+
+#[test]
+fn a_longer_file_name_is_not_the_deleted_model() {
+    let fixture = Fixture::new();
+    let target = fixture.write_profile("ai/qwen/model.gguf", 100);
+    let small = fixture.write_profile("ai/qwen/small-model.gguf", 200);
+    let original = b"server -m small-model.gguf\r\nserver -m \"my model.gguf\"\r\n(server -m %~dp0model.gguf)\r\n";
+    let launcher = fixture.write_profile_bytes("ai/qwen/start.bat", original);
+    let other = fixture.write_profile_bytes("ai/qwen/other.bat", b"server -m small-model.gguf\r\n");
+
+    let report = fixture.list(&[]);
+    let launchers = |path: &Path| {
+        let model = report.models.iter().find(|model| model.path == path);
+        model.unwrap().launchers.clone()
+    };
+    assert_eq!(launchers(&target), vec![launcher.clone()]);
+    assert_eq!(launchers(&small), vec![other, launcher.clone()]);
+
+    let result = delete_models(
+        &report,
+        &no_protection(),
+        std::slice::from_ref(&target),
+        None,
+        true,
+    )
+    .unwrap();
+
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    assert_eq!(
+        fs::read_to_string(&launcher).unwrap(),
+        format!(
+            "server -m small-model.gguf\r\nserver -m \"my model.gguf\"\r\n(server -m {})\r\n",
+            normalized_display(&small)
+        )
+    );
+}
+
+/// The file is open without leave to delete it, as a program that has loaded it may hold it.
+#[cfg(windows)]
+#[test]
+fn a_failed_delete_leaves_the_launchers_as_they_were() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const SHARE_READ: u32 = 1;
+    let fixture = Fixture::new();
+    let target = fixture.write_profile("ai/qwen/Name.basalt", 100);
+    fixture.write_profile("ai/bonsai/Kept.gguf", 200);
+    let original = b"server --model Name.basalt\r\n";
+    let launcher = fixture.write_profile_bytes("ai/qwen/start.bat", original);
+    let report = fixture.list(&[]);
+    let _held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_READ)
+        .open(&target)
+        .unwrap();
+
+    let result = delete_models(
+        &report,
+        &no_protection(),
+        std::slice::from_ref(&target),
+        None,
+        true,
+    )
+    .unwrap();
+
+    assert_eq!(result.failed.len(), 1);
+    assert!(result.launcher_updates.is_empty());
+    assert_eq!(result.freed_bytes, 0);
+    assert_eq!(fs::read(&launcher).unwrap(), original);
+    assert!(target.exists());
 }

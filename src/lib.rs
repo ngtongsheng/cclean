@@ -19,7 +19,7 @@ pub use disk::{Disk, disk_of};
 pub use history::{History, ItemResult, Run, RunItem, RunState, history, read_run};
 pub use models::{
     LauncherUpdate, ModelClean, ModelCleanReport, ModelError, ModelFailure, ModelFile,
-    ModelsReport, delete_models, list_models, running_model_paths,
+    ModelsReport, ProcessError, ProcessList, delete_models, list_models, running_model_paths,
 };
 pub use plan::{Plan, read_plan, save_plan};
 pub use roots::{MissingEnvVar, Roots};

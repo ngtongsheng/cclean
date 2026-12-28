@@ -11,7 +11,11 @@ use super::output::{human_bytes, write_error};
 pub fn models(found: &[Item]) -> Result<Vec<Item>, CliError> {
     let candidates: Vec<&Item> = found
         .iter()
-        .filter(|item| item.model.as_ref().is_some_and(|model| !model.active))
+        .filter(|item| {
+            item.model
+                .as_ref()
+                .is_some_and(|model| model.active != Some(true))
+        })
         .collect();
     if candidates.is_empty() {
         return Ok(Vec::new());

@@ -1,5 +1,6 @@
 use std::env;
 use std::ffi::OsString;
+use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -8,16 +9,39 @@ use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
 use crate::models::list_models;
 use crate::roots::Roots;
 
-pub fn running_model_paths() -> Vec<PathBuf> {
-    let Ok(system) = System::new_with_specifics(
+/// Gives the model paths that running processes name, see `running_model_paths`.
+pub type ProcessList = fn() -> Result<Vec<PathBuf>, ProcessError>;
+
+/// The running programs could not be read, so no model is known to be free.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessError(pub String);
+
+impl fmt::Display for ProcessError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the list of running programs could not be read: {}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for ProcessError {}
+
+/// A path is relative when the working folder of its process is unknown.
+pub fn running_model_paths() -> Result<Vec<PathBuf>, ProcessError> {
+    let system = System::new_with_specifics(
         RefreshKind::nothing().with_processes(
             ProcessRefreshKind::nothing()
                 .with_cmd(UpdateKind::Always)
                 .with_cwd(UpdateKind::Always),
         ),
-    ) else {
-        return Vec::new();
-    };
+    )
+    .map_err(|err| ProcessError(err.to_string()))?;
+    // This process runs, so an empty list was not read.
+    if system.processes().is_empty() {
+        return Err(ProcessError("it is empty".to_owned()));
+    }
 
     let mut paths: Vec<PathBuf> = Vec::new();
     for process in system.processes().values() {
@@ -29,24 +53,47 @@ pub fn running_model_paths() -> Vec<PathBuf> {
         }
     }
     paths.sort();
-    paths
+    Ok(paths)
 }
 
 /// Everything that must stay because a process uses it now: the paths as the processes name
 /// them, and the model files these lead to, also through a link.
-pub(crate) fn active_model_paths(roots: &Roots) -> Vec<PathBuf> {
-    let running = running_model_paths();
+pub(crate) fn active_model_paths(roots: &Roots) -> Result<Vec<PathBuf>, ProcessError> {
+    let running = (roots.processes)()?;
     if running.is_empty() {
-        return running;
+        return Ok(running);
     }
     let mut paths: Vec<PathBuf> = list_models(roots, &running)
         .models
         .into_iter()
-        .filter(|model| model.active)
+        .filter(|model| model.active == Some(true))
         .map(|model| model.path)
         .collect();
-    paths.extend(running);
-    paths
+    // A relative path says nothing about a folder; the models it ends are listed above.
+    paths.extend(running.into_iter().filter(|path| path.is_absolute()));
+    Ok(paths)
+}
+
+/// Whether `model` is what a process named with `named`. A relative name stands for every
+/// model whose path ends with it.
+pub(crate) fn names_model(named: &Path, model: &Path) -> bool {
+    if named.is_absolute() {
+        return paths_match(&normalize_path(named, None), model);
+    }
+    let parts = |path: &Path| -> Vec<PathBuf> {
+        path.components()
+            .filter(|component| matches!(component, Component::Normal(_)))
+            .map(|component| PathBuf::from(component.as_os_str()))
+            .collect()
+    };
+    let (named, model) = (parts(named), parts(model));
+    !named.is_empty()
+        && named.len() <= model.len()
+        && named
+            .iter()
+            .rev()
+            .zip(model.iter().rev())
+            .all(|(a, b)| paths_match(a, b))
 }
 
 /// The files behind `paths`, for those that exist.

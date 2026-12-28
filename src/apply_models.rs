@@ -8,8 +8,8 @@ use std::time::SystemTime;
 use crate::clean::{ProtectedPaths, is_newer};
 use crate::history::{ItemResult, RunItem};
 use crate::models::{
-    LauncherUpdate, ModelCleanReport, ModelError, ModelsReport, delete_models, list_models,
-    paths_match, running_model_paths,
+    LauncherUpdate, ModelCleanReport, ModelError, ModelsReport, delete_models, list_running_models,
+    paths_match,
 };
 use crate::roots::Roots;
 use crate::target::{AI_MODELS, Item, source, targets};
@@ -51,7 +51,7 @@ fn catalog(roots: &Roots, items: &[Item]) -> ModelsReport {
         })
         .collect();
     let removed = ProtectedPaths::new(folders);
-    let mut report = list_models(roots, &running_model_paths());
+    let mut report = list_running_models(roots);
     report.models.retain(|model| {
         !removed.protects(&model.path)
             || items

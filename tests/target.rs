@@ -43,6 +43,7 @@ fn every_folder_target_has_a_folder() {
     let roots = Roots {
         local_appdata: PathBuf::from("local"),
         user_profile: PathBuf::from("profile"),
+        processes: cclean::running_model_paths,
     };
     // Models are chosen one by one and are not found as a folder.
     for target in targets().filter(|target| target.id != "ai-models") {

@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::SystemTime;
 
-use crate::models::{list_models, running_model_paths};
+use crate::models::list_running_models;
 use crate::roots::Roots;
 use crate::target::{AI_MODELS, Item, ModelUse, Source, Target, approval, source, targets};
 
@@ -246,7 +246,7 @@ impl Search {
 }
 
 fn models(target: &'static Target, roots: &Roots) -> SearchResult {
-    let report = list_models(roots, &running_model_paths());
+    let report = list_running_models(roots);
     let found = report
         .models
         .into_iter()

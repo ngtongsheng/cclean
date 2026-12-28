@@ -21,6 +21,7 @@ impl Fixture {
             roots: Roots {
                 local_appdata,
                 user_profile,
+                processes: cclean::running_model_paths,
             },
         }
     }
@@ -104,7 +105,7 @@ fn discovers_models_across_roots_and_excludes_non_models() {
     assert_eq!(report.total_bytes, 1320);
     assert_eq!(report.skipped_dirs, 0);
     for model in &report.models {
-        assert!(!model.active);
+        assert_eq!(model.active, Some(false));
         assert!(model.launchers.is_empty());
     }
 
@@ -240,8 +241,8 @@ fn active_paths_are_marked() {
 
     let report = fixture.list(&[supplied]);
 
-    assert!(model(&report, &active_path).active);
-    assert!(!model(&report, &idle_path).active);
+    assert_eq!(model(&report, &active_path).active, Some(true));
+    assert_eq!(model(&report, &idle_path).active, Some(false));
 }
 
 #[test]

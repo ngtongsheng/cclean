@@ -2,10 +2,14 @@ use std::env;
 use std::fmt;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+use crate::models::{ProcessList, running_model_paths};
+
+#[derive(Debug, Clone)]
 pub struct Roots {
     pub local_appdata: PathBuf,
     pub user_profile: PathBuf,
+    /// Which models running programs use.
+    pub processes: ProcessList,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +36,7 @@ impl Roots {
         Ok(Self {
             local_appdata: PathBuf::from(local_appdata),
             user_profile: PathBuf::from(user_profile),
+            processes: running_model_paths,
         })
     }
 }

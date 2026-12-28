@@ -8,17 +8,19 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, Serializer};
 
-pub use active::running_model_paths;
+pub use active::{ProcessError, ProcessList, running_model_paths};
 pub(crate) use active::{active_model_paths, paths_match};
 pub(crate) use delete::ACTIVE_ERROR;
 pub use delete::delete_models;
 pub use discover::list_models;
+pub(crate) use discover::list_running_models;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelFile {
     pub path: PathBuf,
     pub bytes: u64,
-    pub active: bool,
+    /// `None` when the running programs could not be read.
+    pub active: Option<bool>,
     pub launchers: Vec<PathBuf>,
 }
 

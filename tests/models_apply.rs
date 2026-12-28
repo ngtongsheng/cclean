@@ -7,8 +7,8 @@ use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
 use cclean::{
-    Consent, ItemResult, Plan, ProtectedPaths, Roots, Run, RunItem, RunState, StateFolder, apply,
-    find_items, read_run, save_plan,
+    Consent, ItemResult, Plan, ProcessError, ProtectedPaths, Roots, Run, RunItem, RunState,
+    StateFolder, apply, find_items, preview_models, read_run, save_plan,
 };
 use tempfile::TempDir;
 
@@ -26,6 +26,7 @@ impl Home {
         let roots = Roots {
             local_appdata: dir.path().join("Local"),
             user_profile: dir.path().join("Profile"),
+            processes: cclean::running_model_paths,
         };
         fs::create_dir_all(&roots.local_appdata).unwrap();
         fs::create_dir_all(&roots.user_profile).unwrap();
@@ -173,6 +174,59 @@ fn no_launcher_is_pointed_into_a_cache_that_the_same_plan_empties() {
     assert!(name.exists() && !cached.exists());
 }
 
+fn unreadable() -> Result<Vec<PathBuf>, ProcessError> {
+    Err(ProcessError("access denied".to_owned()))
+}
+
+#[test]
+fn nothing_that_can_hold_a_model_goes_when_the_processes_cannot_be_read() {
+    let mut home = Home::new();
+    home.roots.processes = unreadable;
+    let name = home.write("ai/qwen/Name.basalt", &[b'x'; 100]);
+    home.write("ai/bonsai/Kept.gguf", &[b'x'; 200]);
+    let launcher = home.write("ai/qwen/start.bat", LAUNCHER);
+    let cached = home.write(".cache/torch/model.pt", &[b'x'; 100]);
+
+    let plan = home.plan(&["ai-models", "torch"], &[&name], None);
+    let model = plan.items.iter().find(|item| item.path == name).unwrap();
+    assert_eq!(model.model.as_ref().unwrap().active, None);
+    let protected = ProtectedPaths::from_roots(&home.roots, &[]);
+    let preview = preview_models(&home.roots, &protected, &plan.items, None)
+        .unwrap()
+        .unwrap();
+    assert!(preview.failed[0].error.contains("could not be read"));
+    assert!(preview.launcher_updates.is_empty());
+
+    let run = home.apply(&plan);
+
+    assert_eq!(run.state, RunState::Failed);
+    for path in [&name, &home.roots.user_profile.join(".cache").join("torch")] {
+        let error = entry(&run, path).error.clone().unwrap();
+        assert!(error.contains("could not be read"), "{error}");
+    }
+    assert!(name.exists() && cached.exists());
+    assert_eq!(fs::read(&launcher).unwrap(), LAUNCHER);
+}
+
+#[test]
+fn a_relative_name_of_a_process_covers_every_model_that_ends_with_it() {
+    let mut home = Home::new();
+    home.roots.processes = || Ok(vec![Path::new("qwen").join("Name.basalt")]);
+    let used = home.write("ai/qwen/Name.basalt", &[b'x'; 100]);
+    let also_used = home.write("ai/other/qwen/Name.basalt", &[b'x'; 100]);
+    let unused = home.write("ai/bonsai/Name.basalt", &[b'x'; 100]);
+
+    let items = find_items(&home.roots, &["ai-models"], SystemTime::now(), |_| {}).items;
+
+    let active = |path: &Path| {
+        let item = items.iter().find(|item| item.path == path).unwrap();
+        item.model.as_ref().unwrap().active
+    };
+    assert_eq!(active(&used), Some(true));
+    assert_eq!(active(&also_used), Some(true));
+    assert_eq!(active(&unused), Some(false));
+}
+
 /// The active state comes from the processes that run at the time of the delete.
 #[cfg(windows)]
 mod active {
@@ -204,7 +258,11 @@ mod active {
             .unwrap();
         let server = Server(child);
         let until = Instant::now() + Duration::from_secs(10);
-        while !running_model_paths().iter().any(|path| path == model) {
+        while !running_model_paths()
+            .unwrap()
+            .iter()
+            .any(|path| path == model)
+        {
             assert!(Instant::now() < until, "the process was not seen");
             sleep(Duration::from_millis(50));
         }

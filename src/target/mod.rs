@@ -69,8 +69,8 @@ pub struct Item {
 /// Who uses a model file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelUse {
-    /// A running process was started with it.
-    pub active: bool,
+    /// A running process was started with it; `None` when the processes could not be read.
+    pub active: Option<bool>,
     /// Scripts that name the file.
     pub launchers: Vec<PathBuf>,
 }

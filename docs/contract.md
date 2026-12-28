@@ -66,6 +66,9 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 - "Changed" is read from the times Windows keeps for the file. A program that sets them back is not seen.
 - A program can open a file of a build folder between the check and the delete; then part of the folder can stay.
 - "Active" for a model means a running process has `--model` or `-m` with its path. A model loaded any other way is not seen as active.
+- A relative path of a process whose working folder is unknown counts as in use for every model whose path ends with it.
+- A single process whose command line cannot be read (normal for system processes) is passed over and refuses nothing, so a model it uses is not seen as active.
+- When the list of running processes cannot be read, `check` and `plan` still work and show `active` as null, and every delete of a model, of `huggingface` and of `torch` fails with that reason.
 - `bytes` in `check` and `plan` is what was measured then, not a promise of what will be freed. A file still open for writing can be measured too small or look older than it is.
 - Links inside `node_modules` stay, so a pnpm project keeps empty folders, and the item still says `done`.
 
@@ -150,4 +153,4 @@ Defaults: `%USERPROFILE%`, `--min-size 100M`, `--limit 50` (0 for no limit). A s
 Model files are looked for under `%USERPROFILE%` in `ai`, `.ollama\models`, `.cache\basalt`, `.cache\huggingface` and `.cache\torch`: files ending in `.gguf`, `.ggml`, `.basalt`, `.safetensors`, `.bin`, `.pt`, `.pth`, `.ckpt`, `.onnx` or `.h5`, and the weight blobs of Ollama and HuggingFace. `.exe` and `.dll` files, links, `.venv`, `.git` and `node_modules` are left out.
 
 - `run` and `clean` without a target never take a model. Each model is named with `--item <path>` (repeatable), or picked by number by a person in a terminal. Without either, `ai-models` is a usage error.
-- A **launcher** is a `.bat`, `.cmd` or `.ps1` file under `%USERPROFILE%\ai` that names a model file. When a deleted model has one, it is repointed to `--repoint-to <model>`, else to the one model that is left. With none or several left, that model fails and stays. The old launcher is saved to `<launcher>.bak` first.
+- A **launcher** is a `.bat`, `.cmd` or `.ps1` file under `%USERPROFILE%\ai` that names a model file. When a deleted model has one, it is repointed to `--repoint-to <model>`, else to the one model that is left. With none or several left, that model fails and stays. The old launcher is saved to `<launcher>.bak` first. A launcher names a model only by its whole file name: `model.gguf` is not found in `small-model.gguf`. A file name inside a longer quoted command, such as `cmd /c "server -m model.gguf"`, is not found either; that launcher is neither listed nor changed. When the model cannot be deleted, its launchers get their old text again.

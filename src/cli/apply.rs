@@ -19,19 +19,7 @@ pub struct ApplyArgs {
 pub fn run(args: &ApplyArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let session = Session::from_env()?;
     let consent = if prompt::can_ask(json) {
-        let plan = read_plan(&session.state, &args.plan)?;
-        // A used or old plan is refused before anybody is asked about it.
-        check_usable(&plan, Consent::Person, SystemTime::now())?;
-        // A choice that no longer fits shows as failed items in the run.
-        let preview = preview_models(
-            &session.roots,
-            &session.protected,
-            &plan.items,
-            plan.repoint_to.as_deref(),
-        )
-        .ok()
-        .flatten();
-        let text = report::preview(&plan.items, preview.as_ref(), paths, Paint::stderr());
+        let text = question(&session, &args.plan, paths)?;
         if !prompt::confirm(&text)? {
             return output::line("Nothing was changed.");
         }
@@ -40,6 +28,27 @@ pub fn run(args: &ApplyArgs, json: bool, paths: bool) -> Result<(), CliError> {
         Consent::FreeOnly
     };
     execute(&session, &args.plan, consent, json, paths)
+}
+
+/// What a person is asked to say yes to.
+fn question(session: &Session, plan: &str, paths: bool) -> Result<String, CliError> {
+    let plan = read_plan(&session.state, plan)?;
+    // A used or old plan is refused before anybody is asked about it.
+    check_usable(&plan, Consent::Person, SystemTime::now())?;
+    // A preview that fails would hide what happens to launchers, so nobody is asked then.
+    let preview = preview_models(
+        &session.roots,
+        &session.protected,
+        &plan.items,
+        plan.repoint_to.as_deref(),
+    )
+    .map_err(|err| CliError::Failed(format!("{err}; nothing was changed, make a new plan")))?;
+    Ok(report::preview(
+        &plan.items,
+        preview.as_ref(),
+        paths,
+        Paint::stderr(),
+    ))
 }
 
 /// Applies a saved plan and prints the run. A failed item is exit 1 with the report on stdout.
@@ -72,5 +81,42 @@ pub fn execute(
     match run.state {
         RunState::Partial | RunState::Failed => Err(CliError::ReportedFailure),
         RunState::Running | RunState::Done | RunState::Interrupted => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::SystemTime;
+
+    use cclean::{ProtectedPaths, Roots, StateFolder, find_items, save_plan};
+
+    use super::{CliError, Session, question};
+
+    #[test]
+    fn a_preview_that_fails_stops_before_the_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = Roots {
+            local_appdata: dir.path().join("Local"),
+            user_profile: dir.path().join("Profile"),
+            processes: || Ok(Vec::new()),
+        };
+        let model = roots.user_profile.join("ai").join("Name.gguf");
+        let gone = roots.user_profile.join("ai").join("Gone.gguf");
+        fs::create_dir_all(model.parent().unwrap()).unwrap();
+        fs::write(&model, b"x").unwrap();
+        let session = Session {
+            protected: ProtectedPaths::from_roots(&roots, &[]),
+            state: StateFolder::new(&dir.path().join("cclean")),
+            roots,
+        };
+        let now = SystemTime::now();
+        let items = find_items(&session.roots, &["ai-models"], now, |_| {}).items;
+        let plan = save_plan(&session.state, items, Some(gone), now).unwrap();
+
+        match question(&session, &plan.plan, false) {
+            Err(CliError::Failed(message)) => assert!(message.contains("--repoint-to")),
+            _ => panic!("the preview error was not shown"),
+        }
     }
 }

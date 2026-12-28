@@ -91,6 +91,7 @@ fn roots_in(home: &Path) -> Roots {
     Roots {
         local_appdata: home.join("Local"),
         user_profile: home.join("Profile"),
+        processes: cclean::running_model_paths,
     }
 }
 

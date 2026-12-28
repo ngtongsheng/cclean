@@ -17,6 +17,7 @@ fn only_cargo_output_counts_as_a_target_dir() {
     let roots = Roots {
         local_appdata: dir.path().join("LocalAppData"),
         user_profile: dir.path().join("UserProfile"),
+        processes: cclean::running_model_paths,
     };
     let projects = roots.user_profile.join("projects");
     write_file(&projects, "crate/Cargo.toml", 0);

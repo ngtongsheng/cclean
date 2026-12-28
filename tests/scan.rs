@@ -35,6 +35,7 @@ impl Fixture {
             roots: Roots {
                 local_appdata,
                 user_profile,
+                processes: cclean::running_model_paths,
             },
         }
     }

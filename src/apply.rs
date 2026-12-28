@@ -301,7 +301,13 @@ impl Changes<'_> {
         let own_state = ProtectedPaths::new(self.own_state.clone());
         // These two caches hold models, so what a process uses is looked up right before.
         let active = if matches!(target.id, "huggingface" | "torch") {
-            active_model_paths(self.roots)
+            match active_model_paths(self.roots) {
+                Ok(paths) => paths,
+                Err(err) => {
+                    let reason = format!("It can hold a model that is in use, and {err}.");
+                    return untouched(planned, ItemResult::Failed, reason);
+                }
+            }
         } else {
             Vec::new()
         };

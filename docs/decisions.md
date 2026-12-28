@@ -105,3 +105,9 @@ In a free item a file that Windows will not let go (errors 5 and 32) is `skipped
 
 Why: Temp always holds open files, and a nightly clean must not fail on them.
 Rejected: exit 1 for every locked file.
+
+## 2026-12-29 · Unknown use of a model refuses the delete
+When the list of running processes cannot be read, `active` is null and no model, `huggingface` or `torch` is deleted. A single process whose command line cannot be read refuses nothing. A launcher names a model by its whole file name, and a failed delete gives the launchers their old bytes again.
+
+Why: a delete cannot be undone, and system processes always hide their command lines.
+Rejected: treating an unread list as no model in use; refusing all deletes for one unread process.

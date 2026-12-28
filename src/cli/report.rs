@@ -92,8 +92,10 @@ fn rows<'a>(items: impl Iterator<Item = &'a Item> + Clone, show: Show) -> Vec<Ro
 fn details(item: &Item) -> Vec<String> {
     let mut lines = vec![path_line(item.bytes, &item.path)];
     if let Some(model) = &item.model {
-        if model.active {
-            lines.push("  in use by a running program".to_owned());
+        match model.active {
+            Some(true) => lines.push("  in use by a running program".to_owned()),
+            None => lines.push("  unknown whether a running program uses it".to_owned()),
+            Some(false) => {}
         }
         for launcher in &model.launchers {
             lines.push(format!("  used by {}", launcher.display()));

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use jwalk::WalkDir;
 
-use crate::models::active::{normalize_path, paths_match, real_paths};
+use crate::models::active::{names_model, normalize_path, paths_match, real_paths};
 use crate::models::launcher;
 use crate::models::{ModelFile, ModelsReport};
 use crate::roots::Roots;
@@ -49,13 +49,23 @@ fn model_roots(roots: &Roots) -> [(RootKind, PathBuf); 5] {
     ]
 }
 
+/// The models there are, and whether a running program uses each. That is unknown for all of
+/// them when the programs cannot be read.
+pub(crate) fn list_running_models(roots: &Roots) -> ModelsReport {
+    match (roots.processes)() {
+        Ok(running) => list_models(roots, &running),
+        Err(_) => {
+            let mut report = list_models(roots, &[]);
+            for model in &mut report.models {
+                model.active = None;
+            }
+            report
+        }
+    }
+}
+
 pub fn list_models(roots: &Roots, active: &[PathBuf]) -> ModelsReport {
     let current_dir = env::current_dir().ok();
-    let active_normalized: Vec<PathBuf> = active
-        .iter()
-        .map(|path| normalize_path(path, current_dir.as_deref()))
-        .collect();
-
     // A process may name a model by a link to it, as the HuggingFace cache does.
     let active_real = real_paths(active);
 
@@ -69,14 +79,13 @@ pub fn list_models(roots: &Roots, active: &[PathBuf]) -> ModelsReport {
     for model in &mut models {
         model.launchers = launcher::referencing(&launchers, &model.path);
         let normalized = normalize_path(&model.path, current_dir.as_deref());
-        model.active = active_normalized
-            .iter()
-            .any(|candidate| paths_match(&normalized, candidate))
+        let used = active.iter().any(|named| names_model(named, &normalized))
             || fs::canonicalize(&model.path).is_ok_and(|real| {
                 active_real
                     .iter()
                     .any(|candidate| paths_match(&real, candidate))
             });
+        model.active = Some(used);
     }
 
     models.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
@@ -141,7 +150,7 @@ fn collect_root(kind: RootKind, root: &Path, models: &mut Vec<ModelFile>, skippe
                 models.push(ModelFile {
                     path: entry_path,
                     bytes: meta.len(),
-                    active: false,
+                    active: Some(false),
                     launchers: Vec::new(),
                 });
             }
