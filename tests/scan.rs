@@ -1,0 +1,259 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use cclean::{CategorySize, Roots, ScanReport, scan};
+use tempfile::TempDir;
+
+struct Fixture {
+    dir: TempDir,
+    roots: Roots,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let local_appdata = dir.path().join("LocalAppData");
+        let user_profile = dir.path().join("UserProfile");
+        fs::create_dir_all(&local_appdata).unwrap();
+        fs::create_dir_all(&user_profile).unwrap();
+        Self {
+            dir,
+            roots: Roots {
+                local_appdata,
+                user_profile,
+            },
+        }
+    }
+
+    fn write_local(&self, relative: &str, bytes: usize) -> PathBuf {
+        write_file(&self.roots.local_appdata, relative, bytes)
+    }
+
+    fn write_profile(&self, relative: &str, bytes: usize) -> PathBuf {
+        write_file(&self.roots.user_profile, relative, bytes)
+    }
+
+    fn scan(&self) -> ScanReport {
+        scan(&self.roots)
+    }
+}
+
+fn write_file(base: &Path, relative: &str, bytes: usize) -> PathBuf {
+    let path = base.join(relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(&path, vec![b'x'; bytes]).unwrap();
+    path
+}
+
+fn category<'a>(report: &'a ScanReport, id: &str) -> &'a CategorySize {
+    report
+        .categories
+        .iter()
+        .find(|category| category.id == id)
+        .unwrap_or_else(|| panic!("missing category {id}"))
+}
+
+#[test]
+fn sizes_per_category() {
+    let fixture = Fixture::new();
+    fixture.write_local("Temp/a.tmp", 100);
+    fixture.write_local("Temp/sub/b.tmp", 50);
+    fixture.write_local("CrashDumps/a.dmp", 200);
+    fixture.write_local("NVIDIA/DXCache/x.bin", 300);
+    fixture.write_local("npm-cache/n.bin", 400);
+    fixture.write_profile(".agent-browser/bin/browser.exe", 500);
+    fixture.write_profile(".cache/huggingface/h.bin", 600);
+    fixture.write_profile(".cache/torch/t.bin", 700);
+    fixture.write_local("pnpm/store/p.bin", 800);
+    fixture.write_profile("projects/app/target/debug/out", 900);
+    fixture.write_profile("projects/app/node_modules/pkg/index.js", 1000);
+
+    let report = fixture.scan();
+    let expected = [
+        ("temp", 150),
+        ("crashdumps", 200),
+        ("dxcache", 300),
+        ("npm-cache", 400),
+        ("agent-browser", 500),
+        ("huggingface", 600),
+        ("torch", 700),
+        ("cargo-target", 900),
+        ("node-modules", 1000),
+        ("pnpm-store", 800),
+    ];
+
+    for (id, bytes) in expected {
+        assert_eq!(category(&report, id).bytes, bytes, "bytes for {id}");
+    }
+    assert_eq!(category(&report, "temp").title, "Temp files");
+    assert_eq!(category(&report, "temp").kind, cclean::Kind::Safe);
+    assert_eq!(category(&report, "torch").kind, cclean::Kind::Ask);
+    assert_eq!(category(&report, "cargo-target").kind, cclean::Kind::Dev);
+    assert_eq!(report.skipped_dirs, 0);
+
+    let json = serde_json::to_value(&report).unwrap();
+    let json_categories = json["categories"].as_array().unwrap();
+    let temp = json_categories
+        .iter()
+        .find(|category| category["id"] == "temp")
+        .unwrap();
+    assert_eq!(temp["kind"], "safe");
+    assert_eq!(temp["bytes"], 150);
+}
+
+#[test]
+fn temp_skips_claude_and_opencode_dirs() {
+    let fixture = Fixture::new();
+    fixture.write_local("Temp/keep.bin", 10);
+    fixture.write_local("Temp/other/keep2.bin", 30);
+    fixture.write_local("Temp/claude/state.json", 1000);
+    fixture.write_local("Temp/claude/nested/deep.bin", 500);
+    fixture.write_local("Temp/opencode/cache.bin", 2000);
+
+    let report = fixture.scan();
+    let temp = category(&report, "temp");
+    assert_eq!(temp.bytes, 40);
+    assert_eq!(temp.paths, vec![fixture.roots.local_appdata.join("Temp")]);
+}
+
+#[test]
+fn missing_roots_count_zero_with_empty_paths() {
+    let fixture = Fixture::new();
+    let report = fixture.scan();
+
+    for category in &report.categories {
+        assert_eq!(category.bytes, 0, "bytes for {}", category.id);
+        assert!(category.paths.is_empty(), "paths for {}", category.id);
+    }
+    assert_eq!(report.total_bytes, 0);
+    assert_eq!(report.skipped_dirs, 0);
+}
+
+#[test]
+fn nested_dev_dirs_found_at_depth_two() {
+    let fixture = Fixture::new();
+    fixture.write_profile("projects/a/b/target/out", 111);
+    fixture.write_profile("worktrees/w/x/target/out", 222);
+    fixture.write_profile("projects/a/target/out", 10);
+    fixture.write_profile("projects/a/target/inner/target/nested", 50);
+    fixture.write_profile("projects/app/node_modules/pkg/index.js", 333);
+    fixture.write_profile("worktrees/w/node_modules/pkg/index.js", 444);
+
+    let report = fixture.scan();
+    let cargo_target = category(&report, "cargo-target");
+    assert_eq!(cargo_target.bytes, 393);
+    assert_eq!(
+        cargo_target.paths,
+        vec![
+            fixture.roots.user_profile.join("projects/a/b/target"),
+            fixture.roots.user_profile.join("projects/a/target"),
+            fixture.roots.user_profile.join("worktrees/w/x/target"),
+        ]
+    );
+
+    let node_modules = category(&report, "node-modules");
+    assert_eq!(node_modules.bytes, 777);
+    assert_eq!(
+        node_modules.paths,
+        vec![
+            fixture.roots.user_profile.join("projects/app/node_modules"),
+            fixture.roots.user_profile.join("worktrees/w/node_modules"),
+        ]
+    );
+}
+
+#[test]
+fn node_modules_inside_node_modules_counted_once() {
+    let fixture = Fixture::new();
+    fixture.write_profile("projects/app/node_modules/foo.js", 10);
+    fixture.write_profile("projects/app/node_modules/pkg/node_modules/bar.js", 20);
+    fixture.write_profile("projects/other/node_modules/a.js", 5);
+
+    let report = fixture.scan();
+    let node_modules = category(&report, "node-modules");
+    assert_eq!(node_modules.bytes, 35);
+    assert_eq!(
+        node_modules.paths,
+        vec![
+            fixture.roots.user_profile.join("projects/app/node_modules"),
+            fixture
+                .roots
+                .user_profile
+                .join("projects/other/node_modules"),
+        ]
+    );
+}
+
+#[cfg(windows)]
+fn create_junction(link: &Path, target: &Path) {
+    use std::os::windows::process::CommandExt;
+
+    let output = std::process::Command::new("cmd")
+        .raw_arg(format!(
+            "/C mklink /J \"{}\" \"{}\"",
+            link.display(),
+            target.display()
+        ))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "mklink /J failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn junction_counts_zero_and_not_followed() {
+    let fixture = Fixture::new();
+    fixture.write_local("Temp/real.bin", 10);
+
+    let outside_target = fixture.dir.path().join("outside/target_dir");
+    write_file(&outside_target, "big.bin", 5000);
+    let temp_link = fixture.roots.local_appdata.join("Temp/linked");
+    create_junction(&temp_link, &outside_target);
+
+    let projects = fixture.roots.user_profile.join("projects");
+    fs::create_dir_all(&projects).unwrap();
+    let outside_projects = fixture.dir.path().join("outside/projects_target");
+    write_file(&outside_projects, "target/inside.bin", 4000);
+    let projects_link = projects.join("linked_projects");
+    create_junction(&projects_link, &outside_projects);
+
+    let report = fixture.scan();
+    let temp = category(&report, "temp");
+    assert_eq!(temp.bytes, 10);
+    assert_eq!(temp.paths, vec![fixture.roots.local_appdata.join("Temp")]);
+
+    let cargo_target = category(&report, "cargo-target");
+    assert_eq!(cargo_target.bytes, 0);
+    assert!(cargo_target.paths.is_empty());
+    assert_eq!(report.skipped_dirs, 0);
+
+    fs::remove_dir(&temp_link).unwrap();
+    fs::remove_dir(&projects_link).unwrap();
+}
+
+#[test]
+fn total_bytes_is_sum_of_categories() {
+    let fixture = Fixture::new();
+    fixture.write_local("Temp/a", 11);
+    fixture.write_local("CrashDumps/b", 22);
+    fixture.write_profile("projects/p/target/c", 33);
+    fixture.write_profile("worktrees/w/node_modules/d", 44);
+
+    let report = fixture.scan();
+    let sum: u64 = report
+        .categories
+        .iter()
+        .map(|category| category.bytes)
+        .sum();
+    assert_eq!(sum, 110);
+    assert_eq!(report.total_bytes, sum);
+
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["total_bytes"], 110);
+}
