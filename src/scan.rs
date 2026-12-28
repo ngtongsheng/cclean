@@ -198,7 +198,7 @@ fn sum_dir(dir: &Path, skip_child_dirs: &'static [&'static str], skipped_dirs: &
     bytes
 }
 
-fn is_link_entry(entry: &DirEntry<((), ())>) -> bool {
+pub(crate) fn is_link_entry(entry: &DirEntry<((), ())>) -> bool {
     if entry.file_type().is_symlink() {
         return true;
     }
@@ -210,7 +210,7 @@ fn is_link_entry(entry: &DirEntry<((), ())>) -> bool {
     false
 }
 
-fn is_link(meta: &Metadata) -> bool {
+pub(crate) fn is_link(meta: &Metadata) -> bool {
     meta.file_type().is_symlink() || is_reparse_point(meta)
 }
 

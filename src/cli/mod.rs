@@ -1,3 +1,4 @@
+pub mod big;
 pub mod scan;
 
 use std::ffi::OsStr;
@@ -23,6 +24,8 @@ pub struct Cli {
 pub enum Command {
     /// Measure every cleanup category without deleting anything
     Scan,
+    /// List files at or above a size threshold without deleting anything
+    Big(big::BigArgs),
 }
 
 #[derive(Debug)]
@@ -76,6 +79,7 @@ pub fn json_requested(args: &[impl AsRef<OsStr>]) -> bool {
 pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
     match cli.command {
         Command::Scan => scan::run(cli.json),
+        Command::Big(ref args) => big::run(args, cli.json),
     }
 }
 
