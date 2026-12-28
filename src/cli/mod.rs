@@ -1,5 +1,6 @@
 pub mod big;
 pub mod clean;
+pub mod models;
 pub mod scan;
 
 use std::ffi::OsStr;
@@ -29,6 +30,8 @@ pub enum Command {
     Big(big::BigArgs),
     /// Plan cleanup, or delete with --apply
     Clean(clean::CleanArgs),
+    /// List AI model files, or plan and delete them
+    Models(models::ModelsArgs),
 }
 
 #[derive(Debug)]
@@ -87,6 +90,7 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Scan => scan::run(cli.json),
         Command::Big(ref args) => big::run(args, cli.json),
         Command::Clean(ref args) => clean::run(args, cli.json),
+        Command::Models(ref args) => models::run(args, cli.json),
     }
 }
 
