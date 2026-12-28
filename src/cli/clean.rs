@@ -3,7 +3,7 @@ use std::io::{self, IsTerminal, Write};
 use clap::Args;
 use comfy_table::{Table, presets::ASCII_FULL};
 
-use cclean::{CATEGORIES, CleanReport, Kind, ProtectedPaths, Roots, clean};
+use cclean::{CleanReport, Kind, ProtectedPaths, Roots, clean, targets};
 
 use super::CliError;
 use super::scan::human_bytes;
@@ -64,16 +64,15 @@ fn should_prompt(apply: bool, yes: bool, json: bool, stdin_is_terminal: bool) ->
 
 fn select(requested: &[String]) -> Result<Vec<String>, CliError> {
     if requested.is_empty() {
-        return Ok(CATEGORIES
-            .iter()
-            .filter(|category| category.kind == Kind::Safe)
-            .map(|category| category.id.to_owned())
+        return Ok(targets()
+            .filter(|target| Kind::of(target) == Kind::Safe)
+            .map(|target| target.id.to_owned())
             .collect());
     }
     let mut selected = Vec::new();
     for id in requested {
-        if !CATEGORIES.iter().any(|category| category.id == id) {
-            let valid: Vec<&str> = CATEGORIES.iter().map(|category| category.id).collect();
+        if !targets().any(|target| target.id == id) {
+            let valid: Vec<&str> = targets().map(|target| target.id).collect();
             return Err(CliError::Usage(format!(
                 "unknown category \"{id}\"; valid categories: {}",
                 valid.join(", ")

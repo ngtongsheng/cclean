@@ -1,0 +1,64 @@
+mod approval;
+mod clean;
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+pub use approval::{Approval, approval};
+pub(crate) use clean::is_nested_match;
+pub use clean::{Source, source};
+
+/// Something cclean knows how to deal with. It need not be a folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Target {
+    pub id: &'static str,
+    pub group: Group,
+    pub title: &'static str,
+    /// One sentence for a person without technical knowledge.
+    pub why: &'static str,
+    pub effect: Effect,
+    pub undo: bool,
+    pub admin: bool,
+    /// How `approval` decides for the items of this target.
+    #[serde(skip)]
+    pub rule: ApprovalRule,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    Clean,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    Reads,
+    Changes,
+    CannotUndo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalRule {
+    Free,
+    /// Always ask, for this reason.
+    Ask(&'static str),
+    /// Free when the newest file of the item is old enough.
+    FreeWhenOld,
+}
+
+/// One thing found for a target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    pub target: String,
+    pub path: PathBuf,
+    pub bytes: u64,
+    #[serde(flatten)]
+    pub approval: Approval,
+}
+
+/// Every target, in the order it is listed.
+pub fn targets() -> impl Iterator<Item = &'static Target> {
+    clean::TARGETS.iter()
+}

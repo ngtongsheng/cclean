@@ -1,7 +1,7 @@
 use std::env;
 use std::path::{Component, Path, PathBuf};
 
-use crate::categories::Roots;
+use crate::roots::Roots;
 
 const PROTECTED_PROFILE_DIRS: [&str; 5] = ["vault", ".ssh", "Pictures", "Documents", "Desktop"];
 

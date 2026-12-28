@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use jwalk::WalkDir;
 
-use crate::categories::Roots;
 use crate::models::active::{normalize_path, paths_match};
 use crate::models::launcher;
 use crate::models::{ModelFile, ModelsReport};
+use crate::roots::Roots;
 use crate::scan::{is_link, is_link_entry, is_skip_child_dir};
 
 const SKIP_DIRS: &[&str] = &[".venv", ".git", "node_modules"];

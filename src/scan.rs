@@ -5,9 +5,30 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use jwalk::{DirEntry, WalkDir};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::categories::{CATEGORIES, Category, Kind, Roots, Source, is_nested_match, source};
+use crate::roots::Roots;
+use crate::target::{Source, Target, is_nested_match, source, targets};
+
+/// The grouping that the `scan` and `clean` commands print. It goes away with `scan`; the
+/// approval of an item replaces it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Safe,
+    Ask,
+    Dev,
+}
+
+impl Kind {
+    pub fn of(target: &Target) -> Self {
+        match target.id {
+            "temp" | "crashdumps" | "dxcache" | "npm-cache" | "agent-browser" => Self::Safe,
+            "cargo-target" | "node-modules" | "pnpm-store" => Self::Dev,
+            _ => Self::Ask,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CategorySize {
@@ -26,16 +47,15 @@ pub struct ScanReport {
 }
 
 pub fn scan(roots: &Roots) -> ScanReport {
-    let ids: Vec<&str> = CATEGORIES.iter().map(|category| category.id).collect();
+    let ids: Vec<&str> = targets().map(|target| target.id).collect();
     scan_selected(roots, &ids)
 }
 
 pub fn scan_selected(roots: &Roots, ids: &[&str]) -> ScanReport {
     let mut skipped_dirs = 0;
-    let categories: Vec<CategorySize> = CATEGORIES
-        .iter()
-        .filter(|category| ids.contains(&category.id))
-        .map(|category| measure(category, roots, &mut skipped_dirs))
+    let categories: Vec<CategorySize> = targets()
+        .filter(|target| ids.contains(&target.id))
+        .map(|target| measure(target, roots, &mut skipped_dirs))
         .collect();
     let total_bytes = categories.iter().map(|category| category.bytes).sum();
     ScanReport {
@@ -45,10 +65,9 @@ pub fn scan_selected(roots: &Roots, ids: &[&str]) -> ScanReport {
     }
 }
 
-fn other_nested_dir_names(category: &Category, roots: &Roots) -> Vec<String> {
-    CATEGORIES
-        .iter()
-        .filter(|other| other.id != category.id)
+fn other_nested_dir_names(target: &Target, roots: &Roots) -> Vec<String> {
+    targets()
+        .filter(|other| other.id != target.id)
         .filter_map(|other| match source(other, roots) {
             Some(Source::Nested { dir_name, .. }) => Some(dir_name.to_owned()),
             _ => None,
@@ -56,11 +75,11 @@ fn other_nested_dir_names(category: &Category, roots: &Roots) -> Vec<String> {
         .collect()
 }
 
-fn measure(category: &Category, roots: &Roots, skipped_dirs: &mut u64) -> CategorySize {
+fn measure(target: &Target, roots: &Roots, skipped_dirs: &mut u64) -> CategorySize {
     let mut bytes = 0;
     let mut paths = Vec::new();
 
-    match source(category, roots) {
+    match source(target, roots) {
         Some(Source::Root {
             path,
             skip_child_dirs,
@@ -78,7 +97,7 @@ fn measure(category: &Category, roots: &Roots, skipped_dirs: &mut u64) -> Catego
             roots: search_roots,
             dir_name,
         }) => {
-            let other_dir_names = other_nested_dir_names(category, roots);
+            let other_dir_names = other_nested_dir_names(target, roots);
             for search_root in search_roots {
                 let found = discover(&search_root, dir_name, &other_dir_names, skipped_dirs);
                 for dir in found {
@@ -92,9 +111,9 @@ fn measure(category: &Category, roots: &Roots, skipped_dirs: &mut u64) -> Catego
     }
 
     CategorySize {
-        id: category.id,
-        title: category.title,
-        kind: category.kind,
+        id: target.id,
+        title: target.title,
+        kind: Kind::of(target),
         bytes,
         paths,
     }

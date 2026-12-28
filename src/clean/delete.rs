@@ -2,21 +2,22 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use crate::categories::{Category, Roots, Source, is_nested_match, source};
 use crate::clean::CleanFailure;
 use crate::clean::protect::{ProtectedPaths, normalize_path};
+use crate::roots::Roots;
 use crate::scan::{is_link, is_skip_child_dir};
+use crate::target::{Source, Target, is_nested_match, source};
 
 const PROTECTED_MESSAGE: &str = "protected path";
 
-pub(crate) fn delete_category(
-    category: &Category,
+pub(crate) fn delete_target(
+    target: &Target,
     roots: &Roots,
     protected: &ProtectedPaths,
     planned_paths: &[PathBuf],
     failures: &mut Vec<CleanFailure>,
 ) {
-    match source(category, roots) {
+    match source(target, roots) {
         Some(Source::Root {
             path,
             skip_child_dirs,

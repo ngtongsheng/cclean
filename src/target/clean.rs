@@ -1,0 +1,197 @@
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use super::{ApprovalRule, Effect, Group, Target};
+use crate::roots::Roots;
+
+const CARGO_TARGET_DIR: &str = "target";
+
+const TEMP_SKIP_CHILD_DIRS: &[&str] = &["claude", "opencode"];
+
+pub(super) const TARGETS: [Target; 10] = [
+    Target {
+        id: "temp",
+        group: Group::Clean,
+        title: "Temp files",
+        why: "Programs put files here while they work and often forget to delete them.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        rule: ApprovalRule::Free,
+    },
+    Target {
+        id: "crashdumps",
+        group: Group::Clean,
+        title: "Crash dumps",
+        why: "Windows saves a report here when a program crashes, and only its developers can use it.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        rule: ApprovalRule::Free,
+    },
+    Target {
+        id: "dxcache",
+        group: Group::Clean,
+        title: "NVIDIA shader cache",
+        why: "The graphics driver keeps prepared graphics here and makes them again when a game or app needs them.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        rule: ApprovalRule::Free,
+    },
+    Target {
+        id: "npm-cache",
+        group: Group::Clean,
+        title: "npm cache",
+        why: "These are copies of downloaded code packages, and npm downloads them again when needed.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        rule: ApprovalRule::Free,
+    },
+    Target {
+        id: "agent-browser",
+        group: Group::Clean,
+        title: "Browser binaries",
+        why: "AI agents use this browser to open web pages, and it is downloaded again when needed.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        rule: ApprovalRule::Free,
+    },
+    Target {
+        id: "huggingface",
+        group: Group::Clean,
+        title: "HuggingFace cache",
+        why: "These are downloaded AI models and data sets, which can be many gigabytes each.",
+        effect: Effect::CannotUndo,
+        undo: false,
+        admin: false,
+        rule: ApprovalRule::Ask(DOWNLOAD_AGAIN),
+    },
+    Target {
+        id: "torch",
+        group: Group::Clean,
+        title: "Torch cache",
+        why: "These are AI models that the PyTorch software downloaded.",
+        effect: Effect::CannotUndo,
+        undo: false,
+        admin: false,
+        rule: ApprovalRule::Ask(DOWNLOAD_AGAIN),
+    },
+    Target {
+        id: "cargo-target",
+        group: Group::Clean,
+        title: "Cargo target dirs",
+        why: "Rust projects build these files from their source code, and the next build makes them again.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        rule: ApprovalRule::FreeWhenOld,
+    },
+    Target {
+        id: "node-modules",
+        group: Group::Clean,
+        title: "node_modules dirs",
+        why: "JavaScript projects download these code packages, and installing the project again brings them back.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        rule: ApprovalRule::FreeWhenOld,
+    },
+    Target {
+        id: "pnpm-store",
+        group: Group::Clean,
+        title: "pnpm store",
+        why: "These are copies of code packages that pnpm shares between projects and downloads again when needed.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        rule: ApprovalRule::Free,
+    },
+];
+
+const DOWNLOAD_AGAIN: &str =
+    "A program may still use these files, and getting them back means a large download.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    Root {
+        path: PathBuf,
+        skip_child_dirs: &'static [&'static str],
+    },
+    Nested {
+        roots: Vec<PathBuf>,
+        dir_name: &'static str,
+    },
+}
+
+/// Whether the directory at `path` is one a nested target may delete. A folder that is only
+/// named `target` can hold source files, so it also needs proof that Cargo made it.
+pub(crate) fn is_nested_match(dir_name: &str, path: &Path) -> bool {
+    path.file_name() == Some(OsStr::new(dir_name))
+        && (dir_name != CARGO_TARGET_DIR || is_cargo_output(path))
+}
+
+fn is_cargo_output(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|parent| parent.join("Cargo.toml").is_file())
+        || path.join("CACHEDIR.TAG").is_file()
+        || path.join(".rustc_info.json").is_file()
+}
+
+fn dev_search_roots(roots: &Roots) -> Vec<PathBuf> {
+    vec![
+        roots.user_profile.join("projects"),
+        roots.user_profile.join("worktrees"),
+    ]
+}
+
+/// Where the folders of a target are, or `None` for a target that is not found as a folder.
+pub fn source(target: &Target, roots: &Roots) -> Option<Source> {
+    let local = &roots.local_appdata;
+    let profile = &roots.user_profile;
+    match target.id {
+        "temp" => Some(Source::Root {
+            path: local.join("Temp"),
+            skip_child_dirs: TEMP_SKIP_CHILD_DIRS,
+        }),
+        "crashdumps" => Some(Source::Root {
+            path: local.join("CrashDumps"),
+            skip_child_dirs: &[],
+        }),
+        "dxcache" => Some(Source::Root {
+            path: local.join("NVIDIA").join("DXCache"),
+            skip_child_dirs: &[],
+        }),
+        "npm-cache" => Some(Source::Root {
+            path: local.join("npm-cache"),
+            skip_child_dirs: &[],
+        }),
+        "agent-browser" => Some(Source::Root {
+            path: profile.join(".agent-browser"),
+            skip_child_dirs: &[],
+        }),
+        "huggingface" => Some(Source::Root {
+            path: profile.join(".cache").join("huggingface"),
+            skip_child_dirs: &[],
+        }),
+        "torch" => Some(Source::Root {
+            path: profile.join(".cache").join("torch"),
+            skip_child_dirs: &[],
+        }),
+        "pnpm-store" => Some(Source::Root {
+            path: local.join("pnpm").join("store"),
+            skip_child_dirs: &[],
+        }),
+        "cargo-target" => Some(Source::Nested {
+            roots: dev_search_roots(roots),
+            dir_name: CARGO_TARGET_DIR,
+        }),
+        "node-modules" => Some(Source::Nested {
+            roots: dev_search_roots(roots),
+            dir_name: "node_modules",
+        }),
+        _ => None,
+    }
+}

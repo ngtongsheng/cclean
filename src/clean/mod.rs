@@ -6,8 +6,9 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::categories::{CATEGORIES, Kind, Roots};
-use crate::scan::{self, CategorySize};
+use crate::roots::Roots;
+use crate::scan::{self, CategorySize, Kind};
+use crate::target::targets;
 
 pub use protect::ProtectedPaths;
 
@@ -67,7 +68,7 @@ pub fn clean(
     apply: bool,
 ) -> Result<CleanReport, UnknownCategory> {
     for &id in ids {
-        if !CATEGORIES.iter().any(|category| category.id == id) {
+        if !targets().any(|target| target.id == id) {
             return Err(UnknownCategory(id.to_owned()));
         }
     }
@@ -85,11 +86,10 @@ pub fn clean(
     let mut failures = Vec::new();
     if apply {
         for size in before.categories.iter().filter(selected) {
-            let category = CATEGORIES
-                .iter()
-                .find(|category| category.id == size.id)
-                .expect("scanned category is listed in CATEGORIES");
-            delete::delete_category(category, roots, protected, &size.paths, &mut failures);
+            let target = targets()
+                .find(|target| target.id == size.id)
+                .expect("scanned category is a target");
+            delete::delete_target(target, roots, protected, &size.paths, &mut failures);
         }
 
         let after = scan::scan_selected(roots, ids);

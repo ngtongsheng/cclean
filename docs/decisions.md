@@ -54,3 +54,9 @@ Rejected: deleting all models by default; guessing an active model or a kept mod
 
 Why: the name alone matched Python source (`cdp_use/cdp/target`), which `--apply` would have deleted.
 Rejected: skipping only `.venv` and `site-packages`; requiring `CACHEDIR.TAG`, which many real build dirs here lack.
+
+## 2026-12-29 · One target list, approval per item
+Everything cclean knows is a target in one list, with `id`, `group`, `title`, `why`, `effect`, `undo` and `admin`. Each item found for a target is `free` or `ask`. Caches are free. `huggingface` and `torch` always ask. `cargo-target` and `node-modules` are free when their newest file is 7 or more days old; an unknown age or a date in the future asks.
+
+Why: one old and one fresh build folder of the same target need different answers.
+Rejected: approval per target.
