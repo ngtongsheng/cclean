@@ -1,12 +1,15 @@
 mod active;
+mod delete;
 mod discover;
 mod launcher;
 
+use std::fmt;
 use std::path::PathBuf;
 
 use serde::Serialize;
 
 pub use active::running_model_paths;
+pub use delete::delete_models;
 pub use discover::list_models;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -23,3 +26,59 @@ pub struct ModelsReport {
     pub skipped_dirs: u64,
     pub models: Vec<ModelFile>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelCleanReport {
+    pub applied: bool,
+    pub total_bytes: u64,
+    pub freed_bytes: u64,
+    pub failed: Vec<ModelFailure>,
+    pub models: Vec<ModelClean>,
+    pub launcher_updates: Vec<LauncherUpdate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelFailure {
+    pub path: PathBuf,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelClean {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub freed_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LauncherUpdate {
+    pub launcher: PathBuf,
+    pub backup: PathBuf,
+    pub from: PathBuf,
+    pub to: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelError {
+    UnknownModel(PathBuf),
+    InvalidRepoint(PathBuf),
+}
+
+impl fmt::Display for ModelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownModel(path) => write!(
+                f,
+                "not a discovered model file: {}; list models with `cclean models`",
+                path.display()
+            ),
+            Self::InvalidRepoint(path) => write!(
+                f,
+                "invalid --repoint-to target: {}; choose a discovered model that is not being deleted (see `cclean models`)",
+                path.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ModelError {}
