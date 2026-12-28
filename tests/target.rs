@@ -128,6 +128,7 @@ fn json_has_the_agreed_fields() {
         target: "temp".to_owned(),
         path: PathBuf::from("Temp"),
         bytes: 5,
+        newest: None,
         approval: Approval::Free,
     };
     let ask = Item {

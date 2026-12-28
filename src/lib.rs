@@ -12,7 +12,9 @@ pub use models::{
     ModelsReport, delete_models, list_models, running_model_paths,
 };
 pub use roots::{MissingEnvVar, Roots};
-pub use scan::{CategorySize, Kind, ScanReport, scan, scan_selected};
+pub use scan::{
+    CategorySize, Findings, Kind, Progress, ScanReport, find_items, scan, scan_selected,
+};
 pub use target::{
     Approval, ApprovalRule, Effect, Group, Item, Source, Target, approval, source, targets,
 };

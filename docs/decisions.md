@@ -60,3 +60,10 @@ Everything cclean knows is a target in one list, with `id`, `group`, `title`, `w
 
 Why: one old and one fresh build folder of the same target need different answers.
 Rejected: approval per target.
+
+## 2026-12-29 · Scan reads sizes and times from the directory listing
+The scan has its own walk (`src/scan/walk.rs`) that takes size and modification time from the directory listing and reads the project folders once for all nested targets. An item with a folder that could not be read, or without any file, has an unknown age and needs the owner's yes.
+
+Why: a full scan on the owner's PC went from 11.7 s to 0.8 s with the same bytes for every target. `jwalk` drops the metadata of the listing, so it needs one more call per file. Windows updates the listing of a file that is still open for writing only later, so its time can be too old there; anything that deletes by age has to expect that.
+
+Rejected: `jwalk` with a metadata call per file; a direct `rayon` dependency, because `jwalk` already exports it.

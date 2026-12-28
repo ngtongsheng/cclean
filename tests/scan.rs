@@ -1,7 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
-use cclean::{CategorySize, Roots, ScanReport, scan, scan_selected};
+use cclean::{
+    Approval, CategorySize, Findings, Item, Roots, ScanReport, find_items, scan, scan_selected,
+};
 use tempfile::TempDir;
 
 struct Fixture {
@@ -53,6 +56,128 @@ fn category<'a>(report: &'a ScanReport, id: &str) -> &'a CategorySize {
         .iter()
         .find(|category| category.id == id)
         .unwrap_or_else(|| panic!("missing category {id}"))
+}
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn now() -> SystemTime {
+    SystemTime::UNIX_EPOCH + DAY * 20_000
+}
+
+fn set_age(path: &Path, age: Duration) {
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(now() - age).unwrap();
+}
+
+fn items<'a>(findings: &'a Findings, target: &str) -> Vec<&'a Item> {
+    findings
+        .items
+        .iter()
+        .filter(|item| item.target == target)
+        .collect()
+}
+
+#[test]
+fn newest_file_decides_whether_build_output_is_free() {
+    let fixture = Fixture::new();
+    for (project, newest_age) in [("old", DAY * 8), ("young", DAY * 2)] {
+        fixture.write_profile(&format!("projects/{project}/Cargo.toml"), 0);
+        let first = fixture.write_profile(&format!("projects/{project}/target/a"), 10);
+        let deep = fixture.write_profile(&format!("projects/{project}/target/x/y/b"), 20);
+        let last = fixture.write_profile(&format!("projects/{project}/target/z/c"), 30);
+        set_age(&first, DAY * 30);
+        set_age(&deep, newest_age);
+        set_age(&last, DAY * 20);
+    }
+    fs::create_dir_all(
+        fixture
+            .roots
+            .user_profile
+            .join("projects/empty/node_modules"),
+    )
+    .unwrap();
+
+    let ids = ["cargo-target", "node-modules"];
+    let findings = find_items(&fixture.roots, &ids, now(), |_| {});
+
+    let cargo = items(&findings, "cargo-target");
+    assert_eq!(cargo.len(), 2);
+    assert_eq!((cargo[0].bytes, cargo[1].bytes), (60, 60));
+    assert_eq!(cargo[0].newest, Some(now() - DAY * 8));
+    assert_eq!(cargo[0].approval, Approval::Free);
+    assert_eq!(cargo[1].newest, Some(now() - DAY * 2));
+    assert!(matches!(cargo[1].approval, Approval::Ask { .. }));
+
+    let node = items(&findings, "node-modules");
+    assert_eq!(node[0].newest, None);
+    assert!(matches!(node[0].approval, Approval::Ask { .. }));
+}
+
+#[test]
+fn files_left_out_of_temp_do_not_set_its_newest_time() {
+    let fixture = Fixture::new();
+    set_age(&fixture.write_local("Temp/a.tmp", 10), DAY * 5);
+    set_age(&fixture.write_local("Temp/claude/b.tmp", 10), DAY);
+
+    let findings = find_items(&fixture.roots, &["temp"], now(), |_| {});
+    assert_eq!(findings.items.len(), 1);
+    assert_eq!(findings.items[0].newest, Some(now() - DAY * 5));
+}
+
+#[test]
+fn one_scan_finds_both_kinds_of_nested_folders_and_reports_progress() {
+    let fixture = Fixture::new();
+    fixture.write_local("Temp/a.tmp", 5);
+    fixture.write_profile("projects/app/Cargo.toml", 0);
+    fixture.write_profile("projects/app/target/node_modules/inner.js", 100);
+    fixture.write_profile("projects/app/web/node_modules/target/CACHEDIR.TAG", 20);
+    fixture.write_profile("worktrees/w/node_modules/b.js", 3);
+
+    let mut progress = Vec::new();
+    let ids = ["temp", "cargo-target", "node-modules"];
+    let findings = find_items(&fixture.roots, &ids, now(), |step| {
+        progress.push((step.finished.id, step.bytes));
+    });
+
+    let profile = &fixture.roots.user_profile;
+    let found: Vec<(&str, PathBuf, u64)> = findings
+        .items
+        .iter()
+        .map(|item| (item.target.as_str(), item.path.clone(), item.bytes))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("temp", fixture.roots.local_appdata.join("Temp"), 5),
+            ("cargo-target", profile.join("projects/app/target"), 100),
+            (
+                "node-modules",
+                profile.join("projects/app/web/node_modules"),
+                20
+            ),
+            ("node-modules", profile.join("worktrees/w/node_modules"), 3),
+        ]
+    );
+    assert_eq!(findings.skipped_dirs, 0);
+
+    assert_eq!(progress.len(), 3);
+    assert!(progress.is_sorted_by_key(|(_, bytes)| *bytes));
+    assert_eq!(progress.last().unwrap().1, 128);
+    let mut finished: Vec<&str> = progress.iter().map(|(id, _)| *id).collect();
+    finished.sort_unstable();
+    assert_eq!(finished, ["cargo-target", "node-modules", "temp"]);
+}
+
+#[test]
+fn folders_of_a_target_that_was_not_chosen_are_passed_over() {
+    let fixture = Fixture::new();
+    fixture.write_profile("projects/app/Cargo.toml", 0);
+    fixture.write_profile("projects/app/target/node_modules/inner.js", 100);
+    fixture.write_profile("projects/app/node_modules/a.js", 7);
+
+    let findings = find_items(&fixture.roots, &["node-modules"], now(), |_| {});
+    assert_eq!(findings.items.len(), 1);
+    assert_eq!(findings.items[0].bytes, 7);
 }
 
 #[test]

@@ -2,6 +2,7 @@ mod approval;
 mod clean;
 
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +55,9 @@ pub struct Item {
     pub target: String,
     pub path: PathBuf,
     pub bytes: u64,
+    /// Time of the newest file, or `None` when it is unknown. Not part of the JSON.
+    #[serde(skip)]
+    pub newest: Option<SystemTime>,
     #[serde(flatten)]
     pub approval: Approval,
 }

@@ -1,7 +1,7 @@
 # Architecture
 
 ## Overview
-`cclean` is a Rust command-line tool that finds and clears what fills a Windows drive. `scan` measures a fixed set of cleanup categories, `big` lists files at or above a size threshold, `cclean clean` plans deletions or deletes them with `--apply`, and `cclean models` inventories local AI model files and plans or applies guarded model deletion with launcher repoint. All use a multithreaded directory walk (jwalk) without admin rights. The library core takes roots as a `Roots` struct and does not read environment variables, so it can be reused on other operating systems later; `ProtectedPaths` takes explicit paths plus system paths resolved from environment in the CLI.
+`cclean` is a Rust command-line tool that finds and clears what fills a Windows drive. `scan` measures a fixed set of cleanup categories, `big` lists files at or above a size threshold, `cclean clean` plans deletions or deletes them with `--apply`, and `cclean models` inventories local AI model files and plans or applies guarded model deletion with launcher repoint. All use a multithreaded directory walk without admin rights: `scan` and `clean` their own, `big` and `models` the one of jwalk. The library core takes roots as a `Roots` struct and does not read environment variables, so it can be reused on other operating systems later; `ProtectedPaths` takes explicit paths plus system paths resolved from environment in the CLI.
 
 ## Parts
 - `src/main.rs`: process entry; reads raw args to detect `--json`, parses the CLI with clap `try_parse_from`, dispatches, and turns errors into exit codes.
@@ -22,7 +22,9 @@
 - `src/target/mod.rs`: the words of the target list (`Target`, `Item`, `Group`, `Effect`, `ApprovalRule`) and `targets()`, the one list of everything cclean knows. A target need not be a folder.
 - `src/target/clean.rs`: the ten clean targets, the mapping from each to its root path or nested directory search, and the proof that Cargo made a `target` dir.
 - `src/target/approval.rs`: `approval`, which says `free` or `ask` with a reason for one item from its target, the time of its newest file and the current time. It reads no clock and no disk.
-- `src/scan.rs`: measures categories with jwalk via `scan` (all categories) and `scan_selected` (only the requested ids); skips `Temp\claude` and `Temp\opencode` (case-insensitively on Windows), symlinks and junctions; nested `target`/`node_modules` candidates are disjoint so the outermost candidate owns its subtree; counts unreadable directories in `skipped_dirs`; exposes link and skip-name helpers. `Kind` (`safe`, `ask`, `dev`) is only the grouping these reports print.
+- `src/scan/mod.rs`: `find_items` finds the items of the chosen targets with size, newest file time and approval, and reports each finished target through a callback on the calling thread. Every root folder is one search; all nested targets share one search, so the project folders are read once. `scan` and `scan_selected` group the items into the `ScanReport` that the old commands print, with `Kind` (`safe`, `ask`, `dev`) as its grouping.
+- `src/scan/walk.rs`: the parallel walk. Each folder is one job on the rayon pool that `jwalk` brings. Size and time come from the directory listing, links are never entered, nested finds belong to the outermost folder, and folders that cannot be read are counted.
+- `src/scan/links.rs`: tells links and junctions apart from real files and folders; `big` and `models` use it too.
 - `src/big.rs`: walks roots, collects files at or above a threshold, parses sizes (`parse_size`), sorts largest first by path, applies the limit and builds `BigReport`.
 - `tests/`: library tests (`target.rs`, `cargo_target.rs`, `scan.rs`, `clean.rs`, `models.rs`, `models_delete.rs`) and CLI integration tests (`cli_scan.rs`, `cli_big.rs`, `cli_clean.rs`, `cli_models.rs`) that run the binary against temporary roots.
 
