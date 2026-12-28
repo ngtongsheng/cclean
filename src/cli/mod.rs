@@ -1,4 +1,5 @@
 pub mod big;
+pub mod clean;
 pub mod scan;
 
 use std::ffi::OsStr;
@@ -26,32 +27,37 @@ pub enum Command {
     Scan,
     /// List files at or above a size threshold without deleting anything
     Big(big::BigArgs),
+    /// Plan cleanup, or delete with --apply
+    Clean(clean::CleanArgs),
 }
 
 #[derive(Debug)]
 pub enum CliError {
     Usage(String),
     Failed(String),
+    /// The report was already printed on stdout; exit 1 without error output.
+    ReportedFailure,
 }
 
 impl CliError {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Usage(_) => 2,
-            Self::Failed(_) => 1,
+            Self::Failed(_) | Self::ReportedFailure => 1,
         }
     }
 
     fn code(&self) -> &'static str {
         match self {
             Self::Usage(_) => "usage",
-            Self::Failed(_) => "failed",
+            Self::Failed(_) | Self::ReportedFailure => "failed",
         }
     }
 
     fn message(&self) -> &str {
         match self {
             Self::Usage(message) | Self::Failed(message) => message,
+            Self::ReportedFailure => "",
         }
     }
 }
@@ -80,6 +86,7 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
     match cli.command {
         Command::Scan => scan::run(cli.json),
         Command::Big(ref args) => big::run(args, cli.json),
+        Command::Clean(ref args) => clean::run(args, cli.json),
     }
 }
 
@@ -98,6 +105,9 @@ pub fn handle_parse_error(err: clap::Error, json_requested: bool) -> ExitCode {
 }
 
 pub fn print_error(err: &CliError, json: bool) -> ExitCode {
+    if matches!(err, CliError::ReportedFailure) {
+        return ExitCode::from(err.exit_code());
+    }
     if json {
         let doc = ErrorDoc {
             error: ErrorBody {
