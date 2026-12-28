@@ -106,8 +106,16 @@ fn delete(args: &DeleteArgs, json: bool) -> Result<(), CliError> {
         }
     }
 
-    let result = delete_models(&report, &protected, &selected, repoint_to.as_deref(), true)
-        .map_err(model_error)?;
+    let fresh_active = running_model_paths();
+    let fresh_report = list_models(&roots, &fresh_active);
+    let result = delete_models(
+        &fresh_report,
+        &protected,
+        &selected,
+        repoint_to.as_deref(),
+        true,
+    )
+    .map_err(model_error)?;
     let failed = !result.failed.is_empty();
     print_clean_report(&result, json, false)?;
     if failed {

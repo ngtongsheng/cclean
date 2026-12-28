@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::io::ErrorKind;
@@ -66,6 +67,7 @@ pub fn delete_models(
     let mut failed: Vec<ModelFailure> = Vec::new();
     let mut models: Vec<ModelClean> = Vec::new();
     let mut launcher_updates: Vec<LauncherUpdate> = Vec::new();
+    let mut backed_up_launchers: HashSet<PathBuf> = HashSet::new();
 
     for &index in &selected_indices {
         let model = &report.models[index];
@@ -167,7 +169,13 @@ pub fn delete_models(
 
         if let Some(kept_path) = &kept_path
             && !model.launchers.is_empty()
-            && !apply_launcher_updates(model, kept_path, &mut launcher_updates, &mut failed)
+            && !apply_launcher_updates(
+                model,
+                kept_path,
+                &mut launcher_updates,
+                &mut failed,
+                &mut backed_up_launchers,
+            )
         {
             models.push(clean);
             continue;
@@ -208,6 +216,7 @@ fn apply_launcher_updates(
     kept_path: &Path,
     updates: &mut Vec<LauncherUpdate>,
     failed: &mut Vec<ModelFailure>,
+    backed_up_launchers: &mut HashSet<PathBuf>,
 ) -> bool {
     let Some(name) = model.path.file_name() else {
         return true;
@@ -241,18 +250,21 @@ fn apply_launcher_updates(
             return false;
         };
         let backup = backup_path(launcher);
-        if let Err(err) = fs::write(&backup, &original) {
-            push_failure(
-                failed,
-                &model.path,
-                format!(
-                    "launcher backup {} could not be written: {err}",
-                    backup.display()
-                ),
-            );
-            return false;
+        if !backed_up_launchers.contains(launcher) {
+            if let Err(err) = fs::write(&backup, &original) {
+                push_failure(
+                    failed,
+                    &model.path,
+                    format!(
+                        "launcher backup {} could not be written: {err}",
+                        backup.display()
+                    ),
+                );
+                return false;
+            }
+            backed_up_launchers.insert(launcher.clone());
         }
-        let updated = repoint_text(text, &name, kept_path);
+        let updated = repoint_text(text, &name, kept_path, is_ps1_launcher(launcher));
         if let Err(err) = fs::write(launcher, updated.as_bytes()) {
             push_failure(
                 failed,
@@ -274,14 +286,14 @@ fn apply_launcher_updates(
     true
 }
 
-fn repoint_text(text: &str, deleted_name: &str, kept_path: &Path) -> String {
+fn repoint_text(text: &str, deleted_name: &str, kept_path: &Path, single_quotes: bool) -> String {
     let replacement = kept_path.to_string_lossy();
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut index = 0;
     while index < bytes.len() {
         let byte = bytes[index];
-        if byte == b'"' || byte == b'\'' {
+        if is_quote(byte, single_quotes) {
             let quote = byte;
             let content_start = index + 1;
             let mut end = content_start;
@@ -290,11 +302,7 @@ fn repoint_text(text: &str, deleted_name: &str, kept_path: &Path) -> String {
             }
             let content = &text[content_start..end];
             out.push(quote as char);
-            if name_matches(content, deleted_name) {
-                out.push_str(&replacement);
-            } else {
-                out.push_str(content);
-            }
+            push_repointed(&mut out, content, deleted_name, &replacement);
             if end < bytes.len() {
                 out.push(quote as char);
                 index = end + 1;
@@ -308,20 +316,42 @@ fn repoint_text(text: &str, deleted_name: &str, kept_path: &Path) -> String {
             let start = index;
             while index < bytes.len()
                 && !bytes[index].is_ascii_whitespace()
-                && bytes[index] != b'"'
-                && bytes[index] != b'\''
+                && !is_quote(bytes[index], single_quotes)
             {
                 index += 1;
             }
             let token = &text[start..index];
-            if name_matches(token, deleted_name) {
-                out.push_str(&replacement);
-            } else {
-                out.push_str(token);
-            }
+            push_repointed(&mut out, token, deleted_name, &replacement);
         }
     }
     out
+}
+
+fn is_quote(byte: u8, single_quotes: bool) -> bool {
+    byte == b'"' || (single_quotes && byte == b'\'')
+}
+
+fn is_ps1_launcher(launcher: &Path) -> bool {
+    launcher
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("ps1"))
+}
+
+fn push_repointed(out: &mut String, value: &str, deleted_name: &str, replacement: &str) {
+    if let Some(eq) = value.find('=') {
+        let (prefix, rest) = value.split_at(eq + 1);
+        if name_matches(rest, deleted_name) {
+            out.push_str(prefix);
+            out.push_str(replacement);
+            return;
+        }
+    }
+    if name_matches(value, deleted_name) {
+        out.push_str(replacement);
+    } else {
+        out.push_str(value);
+    }
 }
 
 #[cfg(windows)]

@@ -355,6 +355,124 @@ fn absolute_path_token_repoint() {
 }
 
 #[test]
+fn repoint_preserves_token_prefix_and_quoting() {
+    let fixture = Fixture::new();
+    let target = fixture.write_profile("ai/qwen/Name.basalt", 100);
+    let kept = fixture.write_profile("ai/bonsai/Kept.gguf", 200);
+    let original = b"@echo off\r\nserver.exe --model=Name.basalt\r\nset \"MODEL=Name.basalt\"\r\n";
+    let launcher = fixture.write_profile_bytes("ai/qwen/start.bat", original);
+    let kept_display = normalized_display(&kept);
+
+    let report = fixture.list(&[]);
+    let result = delete_models(
+        &report,
+        &no_protection(),
+        std::slice::from_ref(&target),
+        None,
+        true,
+    )
+    .unwrap();
+
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    assert_eq!(
+        fs::read_to_string(&launcher).unwrap(),
+        format!(
+            "@echo off\r\nserver.exe --model={kept_display}\r\nset \"MODEL={kept_display}\"\r\n"
+        )
+    );
+    assert_eq!(fs::read(backup_of(&launcher)).unwrap(), original);
+    assert!(!target.exists());
+}
+
+#[test]
+fn single_quotes_quote_only_in_ps1_launchers() {
+    let fixture = Fixture::new();
+    let target = fixture.write_profile("ai/qwen/drop.gguf", 100);
+    let kept = fixture.write_profile("ai/bonsai/Kept.gguf", 200);
+    let kept_display = normalized_display(&kept);
+    let bat_original =
+        b"@echo off\r\nrem don't delete drop.gguf\r\nserver.exe --model \"drop.gguf\"\r\n";
+    let bat = fixture.write_profile_bytes("ai/qwen/start.bat", bat_original);
+    let ps1_original = b"$m = 'drop.gguf'\r\n";
+    let ps1 = fixture.write_profile_bytes("ai/qwen/serve.ps1", ps1_original);
+
+    let report = fixture.list(&[]);
+    let result = delete_models(
+        &report,
+        &no_protection(),
+        std::slice::from_ref(&target),
+        None,
+        true,
+    )
+    .unwrap();
+
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    assert_eq!(
+        fs::read_to_string(&bat).unwrap(),
+        format!(
+            "@echo off\r\nrem don't delete {kept_display}\r\nserver.exe --model \"{kept_display}\"\r\n"
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(&ps1).unwrap(),
+        format!("$m = '{kept_display}'\r\n")
+    );
+    assert_eq!(fs::read(backup_of(&bat)).unwrap(), bat_original);
+    assert_eq!(fs::read(backup_of(&ps1)).unwrap(), ps1_original);
+    assert!(!target.exists());
+}
+
+#[test]
+fn shared_launcher_keeps_one_original_backup_across_selected_models() {
+    let fixture = Fixture::new();
+    let target_a = fixture.write_profile("ai/qwen/NameA.basalt", 100);
+    let target_b = fixture.write_profile("ai/qwen/NameB.gguf", 200);
+    let kept = fixture.write_profile("ai/bonsai/Kept.gguf", 300);
+    let original = b"@echo off\r\nserver.exe --model NameA.basalt --model \"NameB.gguf\"\r\n";
+    let launcher = fixture.write_profile_bytes("ai/qwen/start.bat", original);
+    let kept_display = normalized_display(&kept);
+
+    let report = fixture.list(&[]);
+    let result = delete_models(
+        &report,
+        &no_protection(),
+        &[target_a.clone(), target_b.clone()],
+        None,
+        true,
+    )
+    .unwrap();
+
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    assert_eq!(result.freed_bytes, 300);
+    assert_eq!(result.launcher_updates.len(), 2);
+    for update in &result.launcher_updates {
+        assert_eq!(update.launcher, launcher);
+        assert_eq!(update.backup, backup_of(&launcher));
+        assert_eq!(update.to, kept);
+    }
+    assert!(
+        result
+            .launcher_updates
+            .iter()
+            .any(|update| update.from == target_a)
+    );
+    assert!(
+        result
+            .launcher_updates
+            .iter()
+            .any(|update| update.from == target_b)
+    );
+    assert_eq!(
+        fs::read_to_string(&launcher).unwrap(),
+        format!("@echo off\r\nserver.exe --model {kept_display} --model \"{kept_display}\"\r\n")
+    );
+    assert_eq!(fs::read(backup_of(&launcher)).unwrap(), original);
+    assert!(!target_a.exists());
+    assert!(!target_b.exists());
+    assert!(kept.exists());
+}
+
+#[test]
 fn two_kept_models_without_repoint_to_fails_and_with_repoint_to_succeeds() {
     let fixture = Fixture::new();
     let target = fixture.write_profile("ai/qwen/Name.basalt", 100);
