@@ -67,6 +67,7 @@ fn sizes_per_category() {
     fixture.write_profile(".cache/huggingface/h.bin", 600);
     fixture.write_profile(".cache/torch/t.bin", 700);
     fixture.write_local("pnpm/store/p.bin", 800);
+    fixture.write_profile("projects/app/Cargo.toml", 0);
     fixture.write_profile("projects/app/target/debug/out", 900);
     fixture.write_profile("projects/app/node_modules/pkg/index.js", 1000);
 
@@ -134,9 +135,13 @@ fn missing_roots_count_zero_with_empty_paths() {
 #[test]
 fn nested_dev_dirs_found_at_depth_two() {
     let fixture = Fixture::new();
+    fixture.write_profile("projects/a/b/Cargo.toml", 0);
     fixture.write_profile("projects/a/b/target/out", 111);
+    fixture.write_profile("worktrees/w/x/Cargo.toml", 0);
     fixture.write_profile("worktrees/w/x/target/out", 222);
+    fixture.write_profile("projects/a/Cargo.toml", 0);
     fixture.write_profile("projects/a/target/out", 10);
+    fixture.write_profile("projects/a/Cargo.toml", 0);
     fixture.write_profile("projects/a/target/inner/target/nested", 50);
     fixture.write_profile("projects/app/node_modules/pkg/index.js", 333);
     fixture.write_profile("worktrees/w/node_modules/pkg/index.js", 444);
@@ -167,8 +172,10 @@ fn nested_dev_dirs_found_at_depth_two() {
 #[test]
 fn overlapping_nested_categories_counted_once_outermost_owns_subtree() {
     let fixture = Fixture::new();
+    fixture.write_profile("projects/app/Cargo.toml", 0);
     fixture.write_profile("projects/app/target/node_modules/pkg/index.js", 300);
     fixture.write_profile("projects/app/node_modules/target/out.bin", 500);
+    fixture.write_profile("projects/plain/Cargo.toml", 0);
     fixture.write_profile("projects/plain/target/out", 70);
     fixture.write_profile("projects/plain/node_modules/pkg/a.js", 90);
 
@@ -203,6 +210,7 @@ fn scan_selected_measures_only_requested_categories() {
     let fixture = Fixture::new();
     fixture.write_local("Temp/a.tmp", 100);
     fixture.write_local("CrashDumps/b.dmp", 200);
+    fixture.write_profile("projects/app/Cargo.toml", 0);
     fixture.write_profile("projects/app/target/out", 300);
 
     let report = scan_selected(&fixture.roots, &["temp"]);
@@ -302,6 +310,7 @@ fn total_bytes_is_sum_of_categories() {
     let fixture = Fixture::new();
     fixture.write_local("Temp/a", 11);
     fixture.write_local("CrashDumps/b", 22);
+    fixture.write_profile("projects/p/Cargo.toml", 0);
     fixture.write_profile("projects/p/target/c", 33);
     fixture.write_profile("worktrees/w/node_modules/d", 44);
 

@@ -49,7 +49,7 @@ Active models are refused and never deleted. Directories, `.exe`/`.dll` files, e
 | `agent-browser` | safe | `%USERPROFILE%\.agent-browser` |
 | `huggingface` | ask | `%USERPROFILE%\.cache\huggingface` |
 | `torch` | ask | `%USERPROFILE%\.cache\torch` |
-| `cargo-target` | dev | every `target` dir under `%USERPROFILE%\projects` and `%USERPROFILE%\worktrees` |
+| `cargo-target` | dev | every Cargo `target` dir under `%USERPROFILE%\projects` and `%USERPROFILE%\worktrees`: it sits next to a `Cargo.toml` or holds `CACHEDIR.TAG` or `.rustc_info.json` |
 | `node-modules` | dev | every `node_modules` dir under `%USERPROFILE%\projects` and `%USERPROFILE%\worktrees` |
 | `pnpm-store` | dev | `%LOCALAPPDATA%\pnpm\store` |
 

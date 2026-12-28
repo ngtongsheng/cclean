@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use jwalk::{DirEntry, WalkDir};
 use serde::Serialize;
 
-use crate::categories::{CATEGORIES, Category, Kind, Roots, Source, source};
+use crate::categories::{CATEGORIES, Category, Kind, Roots, Source, is_nested_match, source};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CategorySize {
@@ -135,17 +135,14 @@ fn discover(
                     return false;
                 }
                 if entry.file_type().is_dir() {
-                    let name = entry.file_name();
-                    if name == OsStr::new(needle.as_str()) {
+                    let path = entry.path();
+                    if is_nested_match(&needle, &path) {
                         if let Ok(mut dirs) = found_in_walk.lock() {
-                            dirs.push(entry.path());
+                            dirs.push(path);
                         }
                         return false;
                     }
-                    if others
-                        .iter()
-                        .any(|other| name == OsStr::new(other.as_str()))
-                    {
+                    if others.iter().any(|other| is_nested_match(other, &path)) {
                         return false;
                     }
                 }

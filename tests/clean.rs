@@ -136,9 +136,11 @@ fn apply_temp_deletes_children_and_keeps_skipped_dirs() {
 fn apply_dev_categories_deletes_only_target_and_node_modules() {
     let fixture = Fixture::new();
     let source_a = fixture.write_profile("projects/app/src/main.rs", 33);
+    fixture.write_profile("projects/app/Cargo.toml", 0);
     let target_a = fixture.write_profile("projects/app/target/debug/out", 100);
     let modules_a = fixture.write_profile("projects/app/node_modules/pkg/index.js", 200);
     let source_w = fixture.write_profile("worktrees/w/src/lib.rs", 44);
+    fixture.write_profile("worktrees/w/x/Cargo.toml", 0);
     let target_w = fixture.write_profile("worktrees/w/x/target/out", 300);
     let modules_w = fixture.write_profile("worktrees/w/node_modules/pkg/a.js", 400);
 
@@ -302,6 +304,7 @@ fn unknown_category_id_names_the_id() {
 #[test]
 fn apply_overlapping_nested_categories_deletes_once_without_failures() {
     let fixture = Fixture::new();
+    fixture.write_profile("projects/a/Cargo.toml", 0);
     let target = fixture.write_profile("projects/a/target/node_modules/pkg/index.js", 300);
     let modules = fixture.write_profile("projects/b/node_modules/target/out.bin", 500);
 
@@ -338,6 +341,7 @@ fn apply_temp_rescans_selected_categories_and_keeps_unselected_files() {
     let fixture = Fixture::new();
     let temp = fixture.write_local("Temp/a.tmp", 100);
     let crash = fixture.write_local("CrashDumps/b.dmp", 200);
+    fixture.write_profile("projects/app/Cargo.toml", 0);
     let target = fixture.write_profile("projects/app/target/out", 300);
 
     let report = fixture.clean(&["temp"], true);

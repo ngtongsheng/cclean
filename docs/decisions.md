@@ -48,3 +48,9 @@ Rejected: inferring the active model from names or docs; scanning the whole prof
 
 Why: mirrors the `clean` contract and the hard safety rules in code; launchers must stay working after a model is removed; `.bat` CRLF content and old backups stay recoverable.
 Rejected: deleting all models by default; guessing an active model or a kept model; overwriting launchers without backup; replacing only the file name; whole-directory removal.
+
+## 2026-12-29 · A target dir needs proof that Cargo made it
+`cargo-target` takes a `target` dir only when its parent has a `Cargo.toml` or the dir holds `CACHEDIR.TAG` or `.rustc_info.json`. Other `target` dirs are walked like any folder.
+
+Why: the name alone matched Python source (`cdp_use/cdp/target`), which `--apply` would have deleted.
+Rejected: skipping only `.venv` and `site-packages`; requiring `CACHEDIR.TAG`, which many real build dirs here lack.

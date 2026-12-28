@@ -111,6 +111,7 @@ fn populate(fixture: &Fixture) {
     fixture.write_profile(".cache/huggingface/model.bin", 2000);
     fixture.write_profile(".cache/torch/weights.bin", 300);
     fixture.write_profile("projects/app/src/main.rs", 33);
+    fixture.write_profile("projects/app/Cargo.toml", 0);
     fixture.write_profile("projects/app/target/debug/out", 900);
     fixture.write_profile("projects/app/node_modules/pkg/index.js", 1000);
 }

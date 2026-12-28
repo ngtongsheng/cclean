@@ -8,6 +8,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 home_unix="$work/home"
 mkdir -p "$home_unix/AppData/Local/Temp" "$home_unix/AppData/Local/npm-cache" "$home_unix/AppData/Roaming" "$home_unix/projects/app/target"
+: > "$home_unix/projects/app/Cargo.toml"
 dd if=/dev/zero of="$home_unix/AppData/Local/Temp/a.bin" bs=1024 count=1 2>/dev/null
 dd if=/dev/zero of="$home_unix/AppData/Local/npm-cache/b.bin" bs=1024 count=2 2>/dev/null
 dd if=/dev/zero of="$home_unix/projects/app/target/out.bin" bs=1024 count=3 2>/dev/null

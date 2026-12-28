@@ -1,6 +1,7 @@
 use std::env;
+use std::ffi::OsStr;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,8 @@ impl Category {
         Self { id, title, kind }
     }
 }
+
+const CARGO_TARGET_DIR: &str = "target";
 
 pub const TEMP_SKIP_CHILD_DIRS: &[&str] = &["claude", "opencode"];
 
@@ -86,6 +89,20 @@ pub enum Source {
     },
 }
 
+/// Whether the directory at `path` is one a nested category may delete. A folder that is only
+/// named `target` can hold source files, so it also needs proof that Cargo made it.
+pub(crate) fn is_nested_match(dir_name: &str, path: &Path) -> bool {
+    path.file_name() == Some(OsStr::new(dir_name))
+        && (dir_name != CARGO_TARGET_DIR || is_cargo_output(path))
+}
+
+fn is_cargo_output(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|parent| parent.join("Cargo.toml").is_file())
+        || path.join("CACHEDIR.TAG").is_file()
+        || path.join(".rustc_info.json").is_file()
+}
+
 fn dev_search_roots(roots: &Roots) -> Vec<PathBuf> {
     vec![
         roots.user_profile.join("projects"),
@@ -131,7 +148,7 @@ pub fn source(category: &Category, roots: &Roots) -> Option<Source> {
         }),
         "cargo-target" => Some(Source::Nested {
             roots: dev_search_roots(roots),
-            dir_name: "target",
+            dir_name: CARGO_TARGET_DIR,
         }),
         "node-modules" => Some(Source::Nested {
             roots: dev_search_roots(roots),

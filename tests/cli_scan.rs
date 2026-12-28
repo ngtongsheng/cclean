@@ -86,6 +86,7 @@ fn populate(fixture: &Fixture) {
     fixture.write_local("Temp/a.tmp", 100);
     fixture.write_local("Temp/sub/b.tmp", 50);
     fixture.write_local("npm-cache/n.bin", 400);
+    fixture.write_profile("projects/app/Cargo.toml", 0);
     fixture.write_profile("projects/app/target/debug/out", 900);
     fixture.write_profile("projects/app/node_modules/pkg/index.js", 1000);
 }

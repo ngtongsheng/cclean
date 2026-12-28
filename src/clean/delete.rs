@@ -1,9 +1,8 @@
-use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use crate::categories::{Category, Roots, Source, source};
+use crate::categories::{Category, Roots, Source, is_nested_match, source};
 use crate::clean::CleanFailure;
 use crate::clean::protect::{ProtectedPaths, normalize_path};
 use crate::scan::{is_link, is_skip_child_dir};
@@ -115,8 +114,8 @@ fn delete_nested(
         push_failure(failures, path, "path is not a directory");
         return;
     }
-    if path.file_name() != Some(OsStr::new(dir_name)) {
-        push_failure(failures, path, "directory name does not match");
+    if !is_nested_match(dir_name, path) {
+        push_failure(failures, path, "directory does not match the category");
         return;
     }
     delete_path(path, protected, failures);
