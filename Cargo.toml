@@ -7,6 +7,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+comfy-table = "8.0.1"
 jwalk = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
