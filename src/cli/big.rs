@@ -8,7 +8,7 @@ use comfy_table::{ColumnConstraint, ContentArrangement, Table, Width, presets::A
 use cclean::{BigFile, BigReport, find_big_files};
 
 use super::CliError;
-use super::scan::human_bytes;
+use super::output::human_bytes;
 
 const DEFAULT_MIN_SIZE: &str = "100M";
 const DEFAULT_LIMIT: usize = 50;

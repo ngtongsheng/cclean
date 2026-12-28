@@ -8,50 +8,12 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::SystemTime;
 
-use serde::{Deserialize, Serialize};
-
 use crate::roots::Roots;
 use crate::target::{Item, Source, Target, approval, source, targets};
 
 pub(crate) use links::{is_link, is_link_entry};
 pub(crate) use walk::is_skip_child_dir;
 use walk::{FolderSize, NestedName};
-
-/// The grouping that the `scan` and `clean` commands print. It goes away with `scan`; the
-/// approval of an item replaces it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    Safe,
-    Ask,
-    Dev,
-}
-
-impl Kind {
-    pub fn of(target: &Target) -> Self {
-        match target.id {
-            "temp" | "crashdumps" | "dxcache" | "npm-cache" | "agent-browser" => Self::Safe,
-            "cargo-target" | "node-modules" | "pnpm-store" => Self::Dev,
-            _ => Self::Ask,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct CategorySize {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub kind: Kind,
-    pub bytes: u64,
-    pub paths: Vec<PathBuf>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ScanReport {
-    pub total_bytes: u64,
-    pub skipped_dirs: u64,
-    pub categories: Vec<CategorySize>,
-}
 
 /// What a scan found, in the order of `targets()` and then by path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,38 +48,6 @@ struct SearchResult {
     finished: Vec<&'static Target>,
     found: Vec<(&'static Target, PathBuf, FolderSize)>,
     skipped_dirs: u64,
-}
-
-pub fn scan(roots: &Roots) -> ScanReport {
-    let ids: Vec<&str> = targets().map(|target| target.id).collect();
-    scan_selected(roots, &ids)
-}
-
-pub fn scan_selected(roots: &Roots, ids: &[&str]) -> ScanReport {
-    let findings = find_items(roots, ids, SystemTime::now(), |_| {});
-    let categories: Vec<CategorySize> = targets()
-        .filter(|target| ids.contains(&target.id))
-        .map(|target| {
-            let items = || {
-                findings
-                    .items
-                    .iter()
-                    .filter(|item| item.target == target.id)
-            };
-            CategorySize {
-                id: target.id,
-                title: target.title,
-                kind: Kind::of(target),
-                bytes: items().map(|item| item.bytes).sum(),
-                paths: items().map(|item| item.path.clone()).collect(),
-            }
-        })
-        .collect();
-    ScanReport {
-        total_bytes: categories.iter().map(|category| category.bytes).sum(),
-        skipped_dirs: findings.skipped_dirs,
-        categories,
-    }
 }
 
 /// Finds the items of the targets named in `ids` and reads only the folders these need. `now`

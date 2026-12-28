@@ -10,7 +10,7 @@ use cclean::{
 };
 
 use super::CliError;
-use super::scan::human_bytes;
+use super::output::human_bytes;
 
 const MODEL_MIN_WIDTH: u16 = 24;
 const SIZE_MIN_WIDTH: u16 = 10;

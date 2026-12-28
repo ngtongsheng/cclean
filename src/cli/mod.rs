@@ -1,12 +1,22 @@
-pub mod big;
-pub mod clean;
-pub mod models;
-pub mod scan;
+mod action;
+mod apply;
+mod big;
+mod check;
+mod history;
+mod list;
+mod models;
+mod output;
+mod plan;
+mod prompt;
+mod report;
+mod selection;
+mod session;
 
 use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use cclean::{ApplyError, StateError};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
@@ -24,12 +34,22 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Measure every cleanup category without deleting anything
-    Scan,
+    /// Look at everything and change nothing
+    Check,
+    /// Do all free cleaning
+    Run,
+    /// Clean the named targets, or all that is free
+    Clean(action::CleanArgs),
+    /// Save what an action would do and change nothing
+    Plan(plan::PlanArgs),
+    /// Do what a saved plan says
+    Apply(apply::ApplyArgs),
+    /// Show what earlier runs did
+    History(history::HistoryArgs),
+    /// List the targets without looking for files
+    List,
     /// List files at or above a size threshold without deleting anything
     Big(big::BigArgs),
-    /// Plan cleanup, or delete with --apply
-    Clean(clean::CleanArgs),
     /// List AI model files, or plan and delete them
     Models(models::ModelsArgs),
 }
@@ -38,6 +58,8 @@ pub enum Command {
 pub enum CliError {
     Usage(String),
     Failed(String),
+    /// Something that needs a person's yes was asked for without one.
+    NeedsYes(String),
     /// The report was already printed on stdout; exit 1 without error output.
     ReportedFailure,
 }
@@ -47,6 +69,7 @@ impl CliError {
         match self {
             Self::Usage(_) => 2,
             Self::Failed(_) | Self::ReportedFailure => 1,
+            Self::NeedsYes(_) => 3,
         }
     }
 
@@ -54,13 +77,39 @@ impl CliError {
         match self {
             Self::Usage(_) => "usage",
             Self::Failed(_) | Self::ReportedFailure => "failed",
+            Self::NeedsYes(_) => "needs-yes",
         }
     }
 
     fn message(&self) -> &str {
         match self {
-            Self::Usage(message) | Self::Failed(message) => message,
+            Self::Usage(message) | Self::Failed(message) | Self::NeedsYes(message) => message,
             Self::ReportedFailure => "",
+        }
+    }
+}
+
+impl From<StateError> for CliError {
+    fn from(err: StateError) -> Self {
+        match err {
+            // An unknown plan or run: the same call fails again.
+            StateError::NotFound { .. } => Self::Usage(err.to_string()),
+            _ => Self::Failed(err.to_string()),
+        }
+    }
+}
+
+impl From<ApplyError> for CliError {
+    fn from(err: ApplyError) -> Self {
+        match err {
+            ApplyError::State(err) => err.into(),
+            ApplyError::AlreadyUsed { .. } | ApplyError::TooOld { .. } => {
+                Self::Usage(err.to_string())
+            }
+            ApplyError::Busy { .. } => Self::Failed(err.to_string()),
+            ApplyError::NeedsYes { ref plan, .. } => Self::NeedsYes(format!(
+                "{err}; run `cclean apply {plan}` in a terminal without --json"
+            )),
         }
     }
 }
@@ -87,9 +136,14 @@ pub fn json_requested(args: &[impl AsRef<OsStr>]) -> bool {
 
 pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
     match cli.command {
-        Command::Scan => scan::run(cli.json),
+        Command::Check => check::run(cli.json),
+        Command::Run => action::run(&[], cli.json),
+        Command::Clean(ref args) => action::run(&args.targets, cli.json),
+        Command::Plan(ref args) => plan::run(args, cli.json),
+        Command::Apply(ref args) => apply::run(args, cli.json),
+        Command::History(ref args) => history::run(args, cli.json),
+        Command::List => list::run(cli.json),
         Command::Big(ref args) => big::run(args, cli.json),
-        Command::Clean(ref args) => clean::run(args, cli.json),
         Command::Models(ref args) => models::run(args, cli.json),
     }
 }

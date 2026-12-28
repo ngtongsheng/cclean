@@ -11,7 +11,7 @@ comfy-table = "8.0.1"
 jwalk = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["disk", "system"] }
 
 [dev-dependencies]
 tempfile = "3"

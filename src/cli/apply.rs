@@ -1,0 +1,57 @@
+use std::time::SystemTime;
+
+use cclean::{Consent, RunState, apply, check_usable, read_plan};
+use clap::Args;
+
+use super::CliError;
+use super::session::Session;
+use super::{output, prompt, report};
+
+#[derive(Debug, Args)]
+pub struct ApplyArgs {
+    /// A plan from cclean plan
+    pub plan: String,
+}
+
+pub fn run(args: &ApplyArgs, json: bool) -> Result<(), CliError> {
+    let session = Session::from_env()?;
+    let consent = if prompt::can_ask(json) {
+        let plan = read_plan(&session.state, &args.plan)?;
+        // A used or old plan is refused before anybody is asked about it.
+        check_usable(&plan, Consent::Person, SystemTime::now())?;
+        if !prompt::confirm(&report::items(&plan.items))? {
+            return output::line("Nothing was changed.");
+        }
+        Consent::Person
+    } else {
+        Consent::FreeOnly
+    };
+    execute(&session, &args.plan, consent, json)
+}
+
+/// Applies a saved plan and prints the run. A failed item is exit 1 with the report on stdout.
+pub fn execute(
+    session: &Session,
+    plan: &str,
+    consent: Consent,
+    json: bool,
+) -> Result<(), CliError> {
+    let run = apply(
+        &session.state,
+        &session.roots,
+        &session.protected,
+        plan,
+        consent,
+        SystemTime::now(),
+        |_| {},
+    )?;
+    if json {
+        output::json(&run)?;
+    } else {
+        output::line(report::run(&run).trim_end())?;
+    }
+    match run.state {
+        RunState::Partial | RunState::Failed => Err(CliError::ReportedFailure),
+        RunState::Running | RunState::Done | RunState::Interrupted => Ok(()),
+    }
+}

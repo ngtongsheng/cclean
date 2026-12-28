@@ -151,8 +151,13 @@ pub fn apply(
     Ok(run)
 }
 
-/// Returns the time the plan was made.
-fn check_usable(plan: &Plan, consent: Consent, now: SystemTime) -> Result<SystemTime, ApplyError> {
+/// Whether `apply` would take this plan, without changing anything. Returns the time it was
+/// made.
+pub fn check_usable(
+    plan: &Plan,
+    consent: Consent,
+    now: SystemTime,
+) -> Result<SystemTime, ApplyError> {
     if let Some(run) = &plan.used_by {
         return Err(ApplyError::AlreadyUsed {
             plan: plan.plan.clone(),

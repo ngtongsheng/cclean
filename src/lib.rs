@@ -1,6 +1,7 @@
 pub mod apply;
 pub mod big;
 pub mod clean;
+pub mod disk;
 pub mod history;
 pub mod models;
 pub mod plan;
@@ -9,9 +10,10 @@ pub mod scan;
 pub mod state;
 pub mod target;
 
-pub use apply::{ApplyError, Consent, apply};
+pub use apply::{ApplyError, Consent, apply, check_usable};
 pub use big::{BigFile, BigReport, ParseSizeError, find_big_files, parse_size};
-pub use clean::{CategoryClean, CleanFailure, CleanReport, ProtectedPaths, UnknownCategory, clean};
+pub use clean::ProtectedPaths;
+pub use disk::{Disk, disk_of};
 pub use history::{History, ItemResult, Run, RunItem, RunState, history, read_run};
 pub use models::{
     LauncherUpdate, ModelClean, ModelCleanReport, ModelError, ModelFailure, ModelFile,
@@ -19,9 +21,7 @@ pub use models::{
 };
 pub use plan::{Plan, read_plan, save_plan};
 pub use roots::{MissingEnvVar, Roots};
-pub use scan::{
-    CategorySize, Findings, Kind, Progress, ScanReport, find_items, scan, scan_selected,
-};
+pub use scan::{Findings, Progress, find_items};
 pub use state::{StateError, StateFolder};
 pub use target::{
     Approval, ApprovalRule, Effect, Group, Item, Source, Target, approval, source, targets,

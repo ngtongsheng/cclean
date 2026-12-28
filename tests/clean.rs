@@ -1,7 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::{Duration, SystemTime};
 
-use cclean::{CategoryClean, CleanReport, ProtectedPaths, Roots, clean};
+use cclean::{
+    Consent, ItemResult, ProtectedPaths, Roots, Run, RunItem, RunState, StateFolder, apply,
+    find_items, save_plan,
+};
 use tempfile::TempDir;
 
 struct Fixture {
@@ -33,12 +38,9 @@ impl Fixture {
         write_file(&self.roots.user_profile, relative, bytes)
     }
 
-    fn protected(&self) -> ProtectedPaths {
-        ProtectedPaths::from_roots(&self.roots, &[])
-    }
-
-    fn clean(&self, ids: &[&str], apply: bool) -> CleanReport {
-        clean(&self.roots, &self.protected(), ids, apply).unwrap()
+    /// Plans the targets and applies that plan with a person's yes.
+    fn clean(&self, ids: &[&str]) -> Run {
+        clean(&self.roots, &self.dir.path().join("cclean"), ids)
     }
 }
 
@@ -51,59 +53,55 @@ fn write_file(base: &Path, relative: &str, bytes: usize) -> PathBuf {
     path
 }
 
-fn category<'a>(report: &'a CleanReport, id: &str) -> &'a CategoryClean {
-    report
-        .categories
+fn clean(roots: &Roots, home: &Path, ids: &[&str]) -> Run {
+    let state = StateFolder::new(home);
+    let made = SystemTime::now();
+    let items = find_items(roots, ids, made, |_| {}).items;
+    let plan = save_plan(&state, items, made).unwrap();
+    // So that the plan is later than the files on any clock.
+    sleep(Duration::from_millis(30));
+    apply(
+        &state,
+        roots,
+        &ProtectedPaths::from_roots(roots, &[]),
+        &plan.plan,
+        Consent::Person,
+        SystemTime::now(),
+        |_| {},
+    )
+    .unwrap()
+}
+
+fn entry<'a>(run: &'a Run, path: &Path) -> &'a RunItem {
+    run.items
         .iter()
-        .find(|category| category.id == id)
-        .unwrap_or_else(|| panic!("missing category {id}"))
+        .find(|item| item.path == path)
+        .unwrap_or_else(|| panic!("no entry for {}: {run:?}", path.display()))
+}
+
+/// Bytes freed for one target.
+fn freed(run: &Run, target: &str) -> u64 {
+    run.items
+        .iter()
+        .filter(|item| item.target == target)
+        .map(|item| item.freed_bytes)
+        .sum()
 }
 
 #[test]
-fn dry_run_plans_without_touching_files() {
+fn a_plan_touches_no_file() {
     let fixture = Fixture::new();
     let temp_file = fixture.write_local("Temp/a.tmp", 100);
-    let temp_nested = fixture.write_local("Temp/sub/b.tmp", 50);
     let crash = fixture.write_local("CrashDumps/a.dmp", 200);
-    fixture.write_local("npm-cache/n.bin", 400);
+    let state = StateFolder::new(&fixture.dir.path().join("cclean"));
+    let made = SystemTime::now();
 
-    let report = fixture.clean(&["crashdumps", "temp"], false);
+    let items = find_items(&fixture.roots, &["crashdumps", "temp"], made, |_| {}).items;
+    let plan = save_plan(&state, items, made).unwrap();
 
-    assert!(!report.applied);
-    assert_eq!(report.total_bytes, 350);
-    assert_eq!(report.freed_bytes, 0);
-    assert!(report.failed.is_empty());
-    let ids: Vec<&str> = report
-        .categories
-        .iter()
-        .map(|category| category.id)
-        .collect();
-    assert_eq!(ids, ["temp", "crashdumps"]);
-
-    let temp = category(&report, "temp");
-    assert_eq!(temp.title, "Temp files");
-    assert_eq!(temp.kind, cclean::Kind::Safe);
-    assert_eq!(temp.bytes, 150);
-    assert_eq!(temp.freed_bytes, 0);
-    assert_eq!(temp.paths, vec![fixture.roots.local_appdata.join("Temp")]);
-
+    assert_eq!(plan.items.iter().map(|item| item.bytes).sum::<u64>(), 300);
     assert_eq!(temp_file.metadata().unwrap().len(), 100);
-    assert_eq!(temp_nested.metadata().unwrap().len(), 50);
     assert_eq!(crash.metadata().unwrap().len(), 200);
-
-    let json = serde_json::to_value(&report).unwrap();
-    assert_eq!(json["applied"], false);
-    assert_eq!(json["total_bytes"], 350);
-    assert_eq!(json["freed_bytes"], 0);
-    assert_eq!(json["failed"].as_array().unwrap().len(), 0);
-    let json_categories = json["categories"].as_array().unwrap();
-    assert_eq!(json_categories.len(), 2);
-    assert_eq!(json_categories[0]["id"], "temp");
-    assert_eq!(json_categories[0]["title"], "Temp files");
-    assert_eq!(json_categories[0]["kind"], "safe");
-    assert_eq!(json_categories[0]["bytes"], 150);
-    assert_eq!(json_categories[0]["freed_bytes"], 0);
-    assert_eq!(json_categories[0]["paths"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -116,13 +114,11 @@ fn apply_temp_deletes_children_and_keeps_skipped_dirs() {
     let claude_deep = fixture.write_local("Temp/claude/nested/deep.bin", 500);
     let opencode = fixture.write_local("Temp/opencode/cache.bin", 2000);
 
-    let report = fixture.clean(&["temp"], true);
+    let report = fixture.clean(&["temp"]);
 
-    assert!(report.applied);
-    assert_eq!(report.total_bytes, 150);
     assert_eq!(report.freed_bytes, 150);
-    assert_eq!(category(&report, "temp").freed_bytes, 150);
-    assert!(report.failed.is_empty());
+    assert_eq!(freed(&report, "temp"), 150);
+    assert_eq!(report.state, RunState::Done, "{report:?}");
     assert!(temp_root.is_dir());
     assert!(!a.exists());
     assert!(!sub.exists());
@@ -144,20 +140,13 @@ fn apply_dev_categories_deletes_only_target_and_node_modules() {
     let target_w = fixture.write_profile("worktrees/w/x/target/out", 300);
     let modules_w = fixture.write_profile("worktrees/w/node_modules/pkg/a.js", 400);
 
-    let report = fixture.clean(&["node-modules", "cargo-target"], true);
+    let report = fixture.clean(&["node-modules", "cargo-target"]);
 
-    assert!(report.applied);
-    assert_eq!(report.total_bytes, 1000);
     assert_eq!(report.freed_bytes, 1000);
-    assert!(report.failed.is_empty());
-    let ids: Vec<&str> = report
-        .categories
-        .iter()
-        .map(|category| category.id)
-        .collect();
-    assert_eq!(ids, ["cargo-target", "node-modules"]);
-    assert_eq!(category(&report, "cargo-target").freed_bytes, 400);
-    assert_eq!(category(&report, "node-modules").freed_bytes, 600);
+    assert_eq!(report.state, RunState::Done, "{report:?}");
+    assert_eq!(report.items.len(), 4);
+    assert_eq!(freed(&report, "cargo-target"), 400);
+    assert_eq!(freed(&report, "node-modules"), 600);
 
     assert!(!target_a.exists());
     assert!(!target_w.exists());
@@ -263,41 +252,16 @@ fn apply_refuses_candidates_inside_protected_path() {
     };
     let temp_file = write_file(&local_appdata, "Temp/a.tmp", 100);
     let nested_file = write_file(&local_appdata, "Temp/sub/b.tmp", 50);
-    let protected = ProtectedPaths::from_roots(&roots, &[]);
 
-    let report = clean(&roots, &protected, &["temp"], true).unwrap();
+    let report = clean(&roots, &dir.path().join("cclean"), &["temp"]);
 
-    assert!(report.applied);
-    assert_eq!(report.total_bytes, 150);
+    assert_eq!(report.state, RunState::Failed);
     assert_eq!(report.freed_bytes, 0);
-    assert_eq!(category(&report, "temp").freed_bytes, 0);
-    assert!(!report.failed.is_empty());
-    for failure in &report.failed {
-        assert!(
-            failure.error.contains("protected"),
-            "error for {:?}: {}",
-            failure.path,
-            failure.error
-        );
-    }
-    assert!(
-        report
-            .failed
-            .iter()
-            .any(|failure| failure.path == temp_file)
-    );
+    let item = entry(&report, &local_appdata.join("Temp"));
+    assert_eq!(item.result, ItemResult::Failed);
+    assert!(item.error.as_deref().unwrap().contains("protected"));
     assert!(temp_file.exists());
     assert!(nested_file.exists());
-}
-
-#[test]
-fn unknown_category_id_names_the_id() {
-    let fixture = Fixture::new();
-    let protected = fixture.protected();
-
-    let error = clean(&fixture.roots, &protected, &["temp", "bogus"], false).unwrap_err();
-
-    assert!(error.to_string().contains("bogus"));
 }
 
 #[cfg(windows)]
@@ -308,16 +272,12 @@ fn apply_overlapping_nested_categories_deletes_once_without_failures() {
     let target = fixture.write_profile("projects/a/target/node_modules/pkg/index.js", 300);
     let modules = fixture.write_profile("projects/b/node_modules/target/out.bin", 500);
 
-    let report = fixture.clean(&["cargo-target", "node-modules"], true);
+    let report = fixture.clean(&["cargo-target", "node-modules"]);
 
-    assert!(report.applied);
-    assert_eq!(report.total_bytes, 800);
     assert_eq!(report.freed_bytes, 800);
-    assert!(report.failed.is_empty(), "failed: {:?}", report.failed);
-    assert_eq!(category(&report, "cargo-target").bytes, 300);
-    assert_eq!(category(&report, "cargo-target").freed_bytes, 300);
-    assert_eq!(category(&report, "node-modules").bytes, 500);
-    assert_eq!(category(&report, "node-modules").freed_bytes, 500);
+    assert_eq!(report.state, RunState::Done, "{report:?}");
+    assert_eq!(freed(&report, "cargo-target"), 300);
+    assert_eq!(freed(&report, "node-modules"), 500);
     assert!(!target.exists());
     assert!(!modules.exists());
     assert!(
@@ -344,18 +304,12 @@ fn apply_temp_rescans_selected_categories_and_keeps_unselected_files() {
     fixture.write_profile("projects/app/Cargo.toml", 0);
     let target = fixture.write_profile("projects/app/target/out", 300);
 
-    let report = fixture.clean(&["temp"], true);
+    let report = fixture.clean(&["temp"]);
 
-    assert!(report.applied);
-    let ids: Vec<&str> = report
-        .categories
-        .iter()
-        .map(|category| category.id)
-        .collect();
-    assert_eq!(ids, ["temp"]);
-    assert_eq!(report.total_bytes, 100);
+    assert_eq!(report.items.len(), 1);
+    assert_eq!(report.items[0].target, "temp");
     assert_eq!(report.freed_bytes, 100);
-    assert!(report.failed.is_empty());
+    assert_eq!(report.state, RunState::Done, "{report:?}");
     assert!(!temp.exists());
     assert!(crash.exists());
     assert!(target.exists());
@@ -388,15 +342,14 @@ fn junction_root_is_not_traversed_and_fails() {
     let temp_link = fixture.roots.local_appdata.join("Temp");
     create_junction(&temp_link, &fixture.roots.user_profile.join("vault"));
 
-    let report = fixture.clean(&["temp"], true);
+    let report = fixture.clean(&["temp"]);
 
-    assert!(report.applied);
-    assert_eq!(report.total_bytes, 0);
     assert_eq!(report.freed_bytes, 0);
-    assert_eq!(category(&report, "temp").freed_bytes, 0);
-    assert_eq!(report.failed.len(), 1, "failed: {:?}", report.failed);
-    assert_eq!(report.failed[0].path, temp_link);
-    assert!(report.failed[0].error.contains("link"));
+    assert_eq!(freed(&report, "temp"), 0);
+    assert_eq!(report.state, RunState::Failed);
+    let item = entry(&report, &temp_link);
+    assert_eq!(item.result, ItemResult::Failed);
+    assert!(item.error.as_deref().unwrap().contains("link"));
     assert!(victim.exists());
     assert_eq!(victim.metadata().unwrap().len(), 500);
 
@@ -411,12 +364,10 @@ fn apply_temp_skips_uppercase_claude_and_opencode_dirs() {
     let claude = fixture.write_local("Temp/CLAUDE/keep.bin", 1000);
     let opencode = fixture.write_local("Temp/OpenCode/cache.bin", 2000);
 
-    let report = fixture.clean(&["temp"], true);
+    let report = fixture.clean(&["temp"]);
 
-    assert!(report.applied);
-    assert_eq!(report.total_bytes, 100);
     assert_eq!(report.freed_bytes, 100);
-    assert!(report.failed.is_empty());
+    assert_eq!(report.state, RunState::Done, "{report:?}");
     assert!(!a.exists());
     assert!(claude.exists());
     assert!(opencode.exists());
@@ -424,7 +375,7 @@ fn apply_temp_skips_uppercase_claude_and_opencode_dirs() {
 
 #[cfg(windows)]
 #[test]
-fn locked_file_fails_and_sibling_is_deleted() {
+fn locked_file_is_skipped_and_sibling_is_deleted() {
     use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
 
@@ -438,15 +389,14 @@ fn locked_file_fails_and_sibling_is_deleted() {
         .open(&locked)
         .unwrap();
 
-    let report = fixture.clean(&["temp"], true);
+    let report = fixture.clean(&["temp"]);
 
-    assert!(report.applied);
-    assert_eq!(report.total_bytes, 140);
     assert_eq!(report.freed_bytes, 40);
-    assert_eq!(category(&report, "temp").freed_bytes, 40);
-    assert_eq!(report.failed.len(), 1);
-    assert_eq!(report.failed[0].path, locked);
-    assert!(!report.failed[0].error.is_empty());
+    assert_eq!(freed(&report, "temp"), 40);
+    assert_eq!(report.state, RunState::Done);
+    let item = entry(&report, &locked);
+    assert_eq!(item.result, ItemResult::Skipped);
+    assert!(item.error.is_some());
     assert!(locked.exists());
     assert!(!sibling.exists());
 }

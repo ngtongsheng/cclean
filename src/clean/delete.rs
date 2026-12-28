@@ -16,9 +16,9 @@ pub(super) const PROTECTED_MESSAGE: &str = "protected path";
 pub(crate) struct Deletion<'a> {
     protected: &'a ProtectedPaths,
     /// The files of cclean itself. They stay and are not reported.
-    own_state: Option<&'a ProtectedPaths>,
-    /// Files that are newer stay, and so does what was created later.
-    unchanged_since: Option<SystemTime>,
+    own_state: &'a ProtectedPaths,
+    /// When the plan was made. Files that are newer stay, and so does what was created later.
+    unchanged_since: SystemTime,
     /// What should have gone but is still there. New files and the state of cclean are not in it.
     pub left: Vec<Left>,
     /// Size of the files that are really gone.
@@ -73,17 +73,6 @@ impl Left {
 }
 
 impl<'a> Deletion<'a> {
-    pub(crate) fn new(protected: &'a ProtectedPaths) -> Self {
-        Self {
-            protected,
-            own_state: None,
-            unchanged_since: None,
-            left: Vec::new(),
-            freed_bytes: 0,
-            deleted_something: false,
-        }
-    }
-
     /// For a saved plan made at `made`.
     pub(crate) fn of_plan(
         protected: &'a ProtectedPaths,
@@ -91,9 +80,12 @@ impl<'a> Deletion<'a> {
         made: SystemTime,
     ) -> Self {
         Self {
-            own_state: Some(own_state),
-            unchanged_since: Some(made),
-            ..Self::new(protected)
+            protected,
+            own_state,
+            unchanged_since: made,
+            left: Vec::new(),
+            freed_bytes: 0,
+            deleted_something: false,
         }
     }
 
@@ -212,7 +204,7 @@ fn delete_nested(
 }
 
 fn delete_path(path: &Path, deletion: &mut Deletion<'_>) -> bool {
-    if deletion.own_state.is_some_and(|own| own.protects(path)) {
+    if deletion.own_state.protects(path) {
         return false;
     }
     if deletion.protected.protects(path) {
@@ -230,14 +222,13 @@ fn delete_path(path: &Path, deletion: &mut Deletion<'_>) -> bool {
     if is_link(&meta) {
         return false;
     }
-    if let Some(since) = deletion.unchanged_since {
-        if is_created_after(&meta, since) {
-            return false;
-        }
-        if meta.is_file() && is_newer(&meta, since) {
-            deletion.left.push(Left::changed(path));
-            return false;
-        }
+    let since = deletion.unchanged_since;
+    if is_created_after(&meta, since) {
+        return false;
+    }
+    if meta.is_file() && is_newer(&meta, since) {
+        deletion.left.push(Left::changed(path));
+        return false;
     }
     if meta.is_file() {
         return match fs::remove_file(path) {
@@ -288,12 +279,7 @@ fn delete_path(path: &Path, deletion: &mut Deletion<'_>) -> bool {
             }
             Err(err) if err.kind() == ErrorKind::NotFound => true,
             // Somebody put a new file in it just now, and new files stay.
-            Err(err)
-                if err.kind() == ErrorKind::DirectoryNotEmpty
-                    && deletion.unchanged_since.is_some() =>
-            {
-                false
-            }
+            Err(err) if err.kind() == ErrorKind::DirectoryNotEmpty => false,
             Err(err) => {
                 deletion.fail(path, &err);
                 false

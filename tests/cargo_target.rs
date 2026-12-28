@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::Path;
+use std::thread::sleep;
+use std::time::{Duration, SystemTime};
 
-use cclean::{ProtectedPaths, Roots, clean};
+use cclean::{Consent, ProtectedPaths, Roots, RunState, StateFolder, apply, find_items, save_plan};
 
 fn write_file(base: &Path, relative: &str, bytes: usize) {
     let path = base.join(relative);
@@ -24,11 +26,27 @@ fn only_cargo_output_counts_as_a_target_dir() {
     write_file(&projects, "py/cdp/target/commands.py", 40);
     write_file(&projects, "py/cdp/target/node_modules/m.js", 50);
 
+    let state = StateFolder::new(&dir.path().join("cclean"));
+    let made = SystemTime::now();
+    let ids = ["cargo-target", "node-modules"];
+    let items = find_items(&roots, &ids, made, |_| {}).items;
+    let plan = save_plan(&state, items, made).unwrap();
+    // So that the plan is later than the files on any clock.
+    sleep(Duration::from_millis(30));
     let protected = ProtectedPaths::from_roots(&roots, &[]);
-    let report = clean(&roots, &protected, &["cargo-target", "node-modules"], true).unwrap();
+    let run = apply(
+        &state,
+        &roots,
+        &protected,
+        &plan.plan,
+        Consent::Person,
+        SystemTime::now(),
+        |_| {},
+    )
+    .unwrap();
 
-    assert!(report.failed.is_empty(), "failed: {:?}", report.failed);
-    assert_eq!(report.freed_bytes, 110);
+    assert_eq!(run.state, RunState::Done, "{run:?}");
+    assert_eq!(run.freed_bytes, 110);
     assert!(projects.join("py/cdp/target/commands.py").exists());
     assert!(!projects.join("py/cdp/target/node_modules").exists());
     assert!(!projects.join("crate/target").exists());

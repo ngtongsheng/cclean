@@ -2,10 +2,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use cclean::{
-    Approval, CategorySize, Findings, Item, Roots, ScanReport, find_items, scan, scan_selected,
-};
+use cclean::{Approval, Findings, Item, Roots, find_items, targets};
 use tempfile::TempDir;
+
+/// The findings of all targets, summed per target.
+struct Report {
+    total_bytes: u64,
+    skipped_dirs: u64,
+    categories: Vec<Category>,
+}
+
+struct Category {
+    id: &'static str,
+    bytes: u64,
+    paths: Vec<PathBuf>,
+}
 
 struct Fixture {
     dir: TempDir,
@@ -36,8 +47,24 @@ impl Fixture {
         write_file(&self.roots.user_profile, relative, bytes)
     }
 
-    fn scan(&self) -> ScanReport {
-        scan(&self.roots)
+    fn scan(&self) -> Report {
+        let ids: Vec<&str> = targets().map(|target| target.id).collect();
+        let findings = find_items(&self.roots, &ids, SystemTime::now(), |_| {});
+        let categories: Vec<Category> = targets()
+            .map(|target| {
+                let found = items(&findings, target.id);
+                Category {
+                    id: target.id,
+                    bytes: found.iter().map(|item| item.bytes).sum(),
+                    paths: found.iter().map(|item| item.path.clone()).collect(),
+                }
+            })
+            .collect();
+        Report {
+            total_bytes: findings.items.iter().map(|item| item.bytes).sum(),
+            skipped_dirs: findings.skipped_dirs,
+            categories,
+        }
     }
 }
 
@@ -50,7 +77,7 @@ fn write_file(base: &Path, relative: &str, bytes: usize) -> PathBuf {
     path
 }
 
-fn category<'a>(report: &'a ScanReport, id: &str) -> &'a CategorySize {
+fn category<'a>(report: &'a Report, id: &str) -> &'a Category {
     report
         .categories
         .iter()
@@ -213,20 +240,7 @@ fn sizes_per_category() {
     for (id, bytes) in expected {
         assert_eq!(category(&report, id).bytes, bytes, "bytes for {id}");
     }
-    assert_eq!(category(&report, "temp").title, "Temp files");
-    assert_eq!(category(&report, "temp").kind, cclean::Kind::Safe);
-    assert_eq!(category(&report, "torch").kind, cclean::Kind::Ask);
-    assert_eq!(category(&report, "cargo-target").kind, cclean::Kind::Dev);
     assert_eq!(report.skipped_dirs, 0);
-
-    let json = serde_json::to_value(&report).unwrap();
-    let json_categories = json["categories"].as_array().unwrap();
-    let temp = json_categories
-        .iter()
-        .find(|category| category["id"] == "temp")
-        .unwrap();
-    assert_eq!(temp["kind"], "safe");
-    assert_eq!(temp["bytes"], 150);
 }
 
 #[test]
@@ -331,18 +345,17 @@ fn overlapping_nested_categories_counted_once_outermost_owns_subtree() {
 }
 
 #[test]
-fn scan_selected_measures_only_requested_categories() {
+fn only_the_chosen_targets_are_measured() {
     let fixture = Fixture::new();
     fixture.write_local("Temp/a.tmp", 100);
     fixture.write_local("CrashDumps/b.dmp", 200);
     fixture.write_profile("projects/app/Cargo.toml", 0);
     fixture.write_profile("projects/app/target/out", 300);
 
-    let report = scan_selected(&fixture.roots, &["temp"]);
-    assert_eq!(report.categories.len(), 1);
-    assert_eq!(report.categories[0].id, "temp");
-    assert_eq!(report.categories[0].bytes, 100);
-    assert_eq!(report.total_bytes, 100);
+    let findings = find_items(&fixture.roots, &["temp"], SystemTime::now(), |_| {});
+    assert_eq!(findings.items.len(), 1);
+    assert_eq!(findings.items[0].target, "temp");
+    assert_eq!(findings.items[0].bytes, 100);
 }
 
 #[cfg(windows)]
@@ -447,7 +460,4 @@ fn total_bytes_is_sum_of_categories() {
         .sum();
     assert_eq!(sum, 110);
     assert_eq!(report.total_bytes, sum);
-
-    let json = serde_json::to_value(&report).unwrap();
-    assert_eq!(json["total_bytes"], 110);
 }
