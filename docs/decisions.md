@@ -294,3 +294,8 @@ Why: they start nothing any more, and the copy allows a restore by hand.
 A test home reads apps from `HKCU\Software\cclean-test\<hash of the home>` and starts no uninstaller, `msiexec`, `winget`, `schtasks` or PowerShell: stand-ins say what would have happened. A moved state folder has no apps.
 
 Why: a test must never remove a real program.
+
+## 2026-12-29 · What else speaks against a leftover
+On top of "What a leftover is": the publisher of an installed app claims the folder of its name, an app counts only when its run item is `done` or it has none, and the folders of AI tools count as tool folders.
+
+Why: a maker's folder is shared by its apps, a declined or failed removal removed nothing, and models and settings outlive an app of the same name.

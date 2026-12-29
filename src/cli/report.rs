@@ -66,7 +66,8 @@ fn rows<'a>(items: impl Iterator<Item = &'a Item> + Clone, show: Show) -> Vec<Ro
                 .filter(|item| {
                     item.target == target.id
                         && planned_app(item).is_none()
-                        && (item.bytes > 0 || is_entry(item))
+                        // An empty leftover takes no space, but it can still be picked.
+                        && (item.bytes > 0 || item.target == LEFTOVERS)
                 })
                 .collect();
             if found.is_empty() {

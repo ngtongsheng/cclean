@@ -37,8 +37,13 @@ fn app(name: &str, key: &str) -> Value {
 
 /// Writes the run that removed these apps.
 fn removed(home: &Home, apps: &[Value]) {
+    saved_run(home, apps, &[]);
+}
+
+/// Writes a run that was to remove these apps and has these items.
+fn saved_run(home: &Home, apps: &[Value], items: &[Value]) {
     let run = value!({"version": 1, "run": "r1", "plan": "p1", "state": "done",
-        "started_at_ms": 1, "ended_at_ms": 2, "freed_bytes": 0, "items": [], "apps": apps});
+        "started_at_ms": 1, "ended_at_ms": 2, "freed_bytes": 0, "items": items, "apps": apps});
     let folder = home.state().join("runs");
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("r1.json"), run.to_string()).unwrap();
@@ -463,16 +468,80 @@ fn an_entertainment_leftover_is_only_taken_by_its_exact_path() {
 }
 
 #[test]
-fn a_model_in_a_leftover_counts_once() {
+fn the_folder_of_a_developer_or_ai_tool_is_none() {
     let home = Home::new();
     let _apps = TestApps::new(&home);
-    removed(&home, &[app("Ollama", "Ollama")]);
-    home.profile(".ollama/models/a.gguf", 2000);
+    let names = ["Ollama", "LMStudio", "Cursor", "opencode", "conda"];
+    let mut apps = vec![app("Ollama version 1.2", "Ollama_is1")];
+    apps.extend(names[1..].iter().map(|name| app(name, name)));
+    removed(&home, &apps);
+    for name in names {
+        home.profile(&format!(".{}/a", name.to_lowercase()), 10);
+    }
 
-    let doc = json(&home.run(&["check", "leftovers", "ai-models", "--json"]), 0);
+    assert!(found(&home).is_empty());
+}
 
-    assert_eq!(doc["targets"].as_array().unwrap().len(), 2);
-    assert_eq!(doc["total_bytes"], 2000, "{doc}");
+#[test]
+fn the_folder_of_the_publisher_of_an_installed_app_is_none() {
+    let home = Home::new();
+    let apps = TestApps::new(&home);
+    removed(&home, &[app("Acme", "Acme"), app("Pal Works", "PalWorks")]);
+    home.local("Acme/a", 10);
+    roaming(&home, "Pal Works/a");
+    assert_eq!(found(&home).len(), 2);
+
+    for (id, name, publisher) in [
+        ("user/a", "Editor", "Acme Co., Ltd."),
+        ("pc/b", "Viewer", "Pal Works"),
+    ] {
+        let entry = apps.app(id, name);
+        entry.set_value("Publisher", &publisher).unwrap();
+    }
+
+    assert!(found(&home).is_empty());
+}
+
+#[test]
+fn an_app_that_a_run_did_not_remove_leaves_nothing() {
+    let home = Home::new();
+    let _apps = TestApps::new(&home);
+    let item = |name: &str, result: &str| {
+        value!({"target": "apps", "path": name, "result": result,
+            "freed_bytes": 0, "error": null})
+    };
+    let names = ["Gone", "Skipped", "Failed", "Unreached"];
+    saved_run(
+        &home,
+        &names.map(|name| app(name, name)),
+        &[
+            item("Gone", "done"),
+            item("Skipped", "skipped"),
+            item("Failed", "failed"),
+        ],
+    );
+    for name in names {
+        home.local(&format!("{name}/a"), 10);
+    }
+
+    assert_eq!(
+        found(&home),
+        [r"LocalAppData\Gone", r"LocalAppData\Unreached"]
+    );
+}
+
+#[test]
+fn an_empty_leftover_is_in_the_text() {
+    let home = Home::new();
+    let _apps = TestApps::new(&home);
+    removed(&home, &[app("Tool", "Tool")]);
+    let folder = home.local_appdata.join("Tool");
+    fs::create_dir_all(&folder).unwrap();
+
+    let shown = text(&home.run(&["check", "leftovers"]));
+
+    assert!(shown.contains(folder.to_str().unwrap()), "{shown}");
+    assert!(!shown.contains("Nothing that takes space"), "{shown}");
 }
 
 /// The folder of an app that is removed. It is not there, so its programs are gone.

@@ -10,9 +10,10 @@ use super::command::{is_guid, uninstall_command};
 use super::folder::holds_shared;
 use super::registry::{AppEntry, AppRegistry};
 use crate::clean::{ProtectedPaths, lies_in};
-use crate::history::{RemovedApp, history};
+use crate::history::{ItemResult, RemovedApp, Run, history};
 use crate::roots::Roots;
 use crate::scan::is_link;
+use crate::target::APPS;
 
 /// Folder names that many programs share or that say nothing about one app, in lower case.
 const SHARED_NAMES: &[&str] = &[
@@ -68,12 +69,150 @@ const SHARED_NAMES: &[&str] = &[
     "windows",
 ];
 
-/// Folders of the user profile that hold the settings of command-line tools, which stay in use
-/// when an app of the same name goes.
+/// Folders of the user profile that hold the settings, models and files of developer and AI tools,
+/// which stay in use when an app of the same name goes.
 const TOOL_FOLDERS: &[&str] = &[
-    ".agents", ".android", ".aws", ".azure", ".cache", ".cargo", ".claude", ".codex", ".config",
-    ".docker", ".dotnet", ".gemini", ".git", ".gnupg", ".gradle", ".kube", ".local", ".m2", ".npm",
-    ".nuget", ".rustup", ".ssh", ".vscode",
+    ".agents",
+    ".aider",
+    ".aitk",
+    ".amp",
+    ".android",
+    ".aws",
+    ".azure",
+    ".bun",
+    ".bundle",
+    ".cabal",
+    ".cache",
+    ".cargo",
+    ".chocolatey",
+    ".claude",
+    ".cline",
+    ".cloudflared",
+    ".codeium",
+    ".codex",
+    ".comfy",
+    ".composer",
+    ".conda",
+    ".config",
+    ".continue",
+    ".copilot",
+    ".crush",
+    ".cursor",
+    ".cursor-server",
+    ".deno",
+    ".docker",
+    ".dotnet",
+    ".easyocr",
+    ".electron-gyp",
+    ".expo",
+    ".factory",
+    ".fly",
+    ".foundry",
+    ".gcloud",
+    ".gem",
+    ".gemini",
+    ".ghc",
+    ".git",
+    ".gk",
+    ".gnupg",
+    ".goose",
+    ".gpt4all",
+    ".gradle",
+    ".grok",
+    ".hermes",
+    ".huggingface",
+    ".insightface",
+    ".ipython",
+    ".ivy2",
+    ".jan",
+    ".julia",
+    ".jupyter",
+    ".kaggle",
+    ".keras",
+    ".kilocode",
+    ".kimi",
+    ".kube",
+    ".lemonade",
+    ".llama",
+    ".lm-studio",
+    ".lmstudio",
+    ".local",
+    ".m2",
+    ".matplotlib",
+    ".mcp-auth",
+    ".minikube",
+    ".modelscope",
+    ".msty",
+    ".netlify",
+    ".ngrok",
+    ".nimble",
+    ".node-gyp",
+    ".npm",
+    ".nuget",
+    ".nv",
+    ".nvm",
+    ".oci",
+    ".ollama",
+    ".opencode",
+    ".openhands",
+    ".paddleocr",
+    ".pdm",
+    ".pi",
+    ".pip",
+    ".pnpm-store",
+    ".poetry",
+    ".pulumi",
+    ".pyenv",
+    ".qwen",
+    ".redhat",
+    ".roo",
+    ".rustup",
+    ".rye",
+    ".sbt",
+    ".serverless",
+    ".sonarlint",
+    ".ssh",
+    ".stack",
+    ".supabase",
+    ".swiftpm",
+    ".terraform.d",
+    ".torch",
+    ".transformers",
+    ".triton",
+    ".u2net",
+    ".unsloth",
+    ".uv",
+    ".vagrant.d",
+    ".vercel",
+    ".virtualbox",
+    ".virtualenvs",
+    ".volta",
+    ".vs",
+    ".vscode",
+    ".vscode-insiders",
+    ".vscode-server",
+    ".wandb",
+    ".warp",
+    ".windsurf",
+    ".wrangler",
+    ".yarn",
+    ".zed",
+    ".zig",
+];
+
+/// The words at the end of a publisher name that say what kind of company it is.
+const COMPANY_SUFFIXES: &[&str] = &[
+    "co",
+    "company",
+    "corp",
+    "corporation",
+    "gmbh",
+    "inc",
+    "incorporated",
+    "limited",
+    "llc",
+    "l.l.c",
+    "ltd",
 ];
 
 const ARCHITECTURES: &[&str] = &[
@@ -121,7 +260,7 @@ pub(crate) fn leftovers(roots: &Roots) -> Leftovers {
     let Ok(history) = history(state) else {
         return unknown;
     };
-    let mut removed: Vec<RemovedApp> = history.runs.into_iter().flat_map(|run| run.apps).collect();
+    let mut removed: Vec<RemovedApp> = history.runs.into_iter().flat_map(removed_by).collect();
     if removed.is_empty() {
         return Leftovers::default();
     }
@@ -149,7 +288,15 @@ pub(crate) fn leftovers(roots: &Roots) -> Leftovers {
         .iter()
         .flat_map(|app| {
             let name = app.name.as_deref().unwrap_or_default();
-            names(name, app.key(), app.folder.as_deref())
+            let mut claimed = names(name, app.key(), app.folder.as_deref());
+            // A maker's folder holds what each of its apps keeps.
+            claimed.extend(
+                app.publisher
+                    .as_deref()
+                    .into_iter()
+                    .flat_map(publisher_names),
+            );
+            claimed
         })
         .collect();
 
@@ -187,6 +334,18 @@ pub(crate) fn leftovers(roots: &Roots) -> Leftovers {
         }
     }
     leftovers
+}
+
+/// The apps that this run removed. One without an item may be gone too: the run was cut off, for
+/// example by an uninstaller that restarted the PC.
+fn removed_by(run: Run) -> impl Iterator<Item = RemovedApp> {
+    let Run { apps, items, .. } = run;
+    apps.into_iter().filter(move |app| {
+        items
+            .iter()
+            .filter(|item| item.target == APPS && item.path == Path::new(&app.name))
+            .all(|item| item.result == ItemResult::Done)
+    })
 }
 
 /// The autostart entries whose program lay in a folder of a removed app and is gone.
@@ -329,6 +488,19 @@ fn names(name: &str, key: &str, folder: Option<&Path>) -> Vec<String> {
     names
 }
 
+/// What a folder of this publisher may be called, in lower case.
+fn publisher_names(publisher: &str) -> [String; 2] {
+    let name = publisher.trim().to_lowercase();
+    let mut short = name.as_str();
+    while let Some(end) = short.rfind(|c: char| c.is_whitespace() || c == ',')
+        && COMPANY_SUFFIXES.contains(&short[end + 1..].trim_end_matches('.'))
+    {
+        short = short[..end].trim_end_matches(|c: char| c.is_whitespace() || c == ',');
+    }
+    let short = short.to_owned();
+    [name, short]
+}
+
 /// `name` without the version and the architecture at its end. A name that is only a version stays.
 fn without_version(name: &str) -> &str {
     let mut rest = name.trim();
@@ -387,6 +559,21 @@ mod tests {
             ("(x64)", "(x64)"),
         ] {
             assert_eq!(without_version(name), short, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_kind_of_company_at_the_end_of_a_publisher_goes() {
+        for (publisher, short) in [
+            ("Acme, Inc.", "acme"),
+            ("Acme LLC", "acme"),
+            ("Acme Co., Ltd.", "acme"),
+            ("Acme Corporation", "acme"),
+            ("Acme Co.", "acme"),
+            ("Pal Works", "pal works"),
+            ("Inc.", "inc."),
+        ] {
+            assert_eq!(publisher_names(publisher)[1], short, "{publisher}");
         }
     }
 

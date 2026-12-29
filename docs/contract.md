@@ -75,15 +75,15 @@ A file directly in Downloads (not in a subfolder) of type `.msi`, `.msix`, `.msi
 `--item <path>` (repeatable) takes only those files of `old-installers`; without it all of them are taken. It needs the target to be named. A path that `check old-installers` does not list is a usage error.
 
 ### Leftovers
-A folder or autostart entry that an app left behind when cclean removed it. Only apps in the saved runs count, and only while their registry entry is gone: an app that was removed without cclean, or that is installed again, has none.
+A folder or autostart entry that an app left behind when cclean removed it. Only apps in the saved runs count, and only while their registry entry is gone: an app that was removed without cclean, or that is installed again, has none. An app that a run did not remove (its item is `skipped` or `failed`) does not count; one without an item, as after a restart in the middle of a run, does.
 
 A **folder** lies directly in `%LOCALAPPDATA%`, `%APPDATA%`, `%LOCALAPPDATA%\Programs` or `%PROGRAMDATA%`, or in the user profile with a dot before its name. Its whole name, in any case, is one of these: the name of the app, that name without the version and architecture at its end, the registry key unless it is a GUID, or the last folder of its install folder. Names shorter than 3 letters do not count.
 
 An **autostart entry** is a value of the user's `Run` key, a `.lnk` or `.cmd` file in the Startup folder (at most 1 MB), or a scheduled task. It is a leftover when its one clear program lay in the install or uninstaller folder of a removed app and is gone. Its item has `bytes` 0, a `path` of `Run: <name>`, `Startup: <file>` or `Task: <\name>`, and `autostart`, a digest of the entry as it is now: an entry that changed after the plan is not removed. Before an entry is removed its old value, file or task XML is saved in the run, in `removed_autostart`.
 
 Never a leftover folder:
-- A folder that an installed app claims: it has the same name by the rules above, or its install folder or uninstaller lies in the folder. Hidden apps count too.
-- Folders that many programs share, such as `Microsoft`, `Google`, `NVIDIA`, `Packages`, `Package Cache`, `Common` and `Temp`, and the folders of command-line tools, such as `.claude`, `.cargo` and `.config`.
+- A folder that an installed app claims: it has the same name by the rules above, or the name of the app's publisher, with or without `Inc.`, `LLC`, `Ltd`, `Corporation`, `Co.` and the like, or its install folder or uninstaller lies in the folder. Hidden apps count too.
+- Folders that many programs share, such as `Microsoft`, `Google`, `NVIDIA`, `Packages`, `Package Cache`, `Common` and `Temp`, and the folders of developer and AI tools in the user profile, such as `.claude`, `.ollama`, `.lmstudio`, `.cargo` and `.config`.
 - Links, protected folders, the folder with cclean's own state, and folders that cannot be read.
 
 Each folder and entry is named with `--item <path>` (repeatable), the `path` as `check leftovers` gives it. `leftovers` without it, or with a path that is no leftover, is a usage error. What an entertainment app left behind is not in `check`; its exact path takes it.

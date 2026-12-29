@@ -46,12 +46,15 @@ pub(crate) fn apply_apps(
 /// The apps of `items` that are installed now.
 fn known_apps(roots: &Roots, items: &[Item]) -> Result<Vec<RemovedApp>, RegistryError> {
     let entries = roots.apps.entries()?;
-    let planned = items.iter().filter_map(|item| item.app.as_ref());
+    let planned = items
+        .iter()
+        .filter_map(|item| item.app.as_ref().map(|app| (&item.path, app)));
     Ok(planned
-        .filter_map(|app| entries.iter().find(|entry| entry.id == app.id))
-        .map(|entry| RemovedApp {
+        .filter_map(|(path, app)| Some((path, entries.iter().find(|entry| entry.id == app.id)?)))
+        .map(|(path, entry)| RemovedApp {
             id: entry.id.clone(),
-            name: entry.name.clone().unwrap_or_default(),
+            // As the item of the run names it, also when the app was renamed after the plan.
+            name: path.to_string_lossy().into_owned(),
             key: entry.key().to_owned(),
             folder: entry.folder.clone(),
             uninstaller_folder: uninstaller_folder(entry, roots),
