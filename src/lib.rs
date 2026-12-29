@@ -61,7 +61,7 @@ pub use models::{
 };
 pub use optimise::optimise_items;
 pub use plan::{Plan, PlanHash, plan_hash, read_plan, save_plan, save_undo_plan};
-pub use recycle_bin::RecycleBin;
+pub use recycle_bin::{PutIn, RecycleBin, can_take, put_in};
 pub use roots::{MissingEnvVar, Roots};
 pub use scan::{Findings, Progress, find_items};
 pub use startup::{StartupEntry, StartupList, StartupSource, StartupState, list_startup};

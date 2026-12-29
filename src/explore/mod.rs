@@ -101,7 +101,7 @@ fn full_path(named: &Path) -> io::Result<PathBuf> {
 }
 
 /// `canonicalize` gives the `\\?\` form, which people do not type.
-fn without_verbatim(path: PathBuf) -> PathBuf {
+pub(crate) fn without_verbatim(path: PathBuf) -> PathBuf {
     let Some(text) = path.to_str() else {
         return path;
     };

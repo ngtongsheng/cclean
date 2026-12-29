@@ -1,10 +1,19 @@
-//! The Recycle Bin of all drives. Only this file knows how Windows is asked about it.
+//! The Recycle Bin of all drives. Only this module knows how Windows is asked about it.
+
+mod folder;
+mod limits;
+mod put_in;
+#[cfg(windows)]
+mod system;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::scan::{is_link, measure_entry};
+use crate::scan::measure_entry;
+
+pub use limits::can_take;
+pub use put_in::{PutIn, put_in};
 
 /// Which bin there is, see `Roots::locate_folders`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,14 +46,9 @@ pub(crate) struct Emptied {
 }
 
 pub(crate) fn list(bin: &RecycleBin) -> Result<Vec<Entry>, String> {
-    let found = match bin {
-        RecycleBin::Pc => system::list()?,
-        RecycleBin::Folder(folder) => list_folder(folder)?,
-        RecycleBin::None => Vec::new(),
-    };
-    Ok(found
+    Ok(look(bin)?
         .into_iter()
-        .map(|(path, put_in)| {
+        .map(|Listed { path, put_in, .. }| {
             let (bytes, unreadable_dirs) = measure_entry(&path);
             Entry {
                 path,
@@ -54,6 +58,22 @@ pub(crate) fn list(bin: &RecycleBin) -> Result<Vec<Entry>, String> {
             }
         })
         .collect())
+}
+
+/// An entry before its size is known.
+struct Listed {
+    path: PathBuf,
+    put_in: Option<SystemTime>,
+    /// Where it was before. The folder of a test home does not know.
+    original: Option<PathBuf>,
+}
+
+fn look(bin: &RecycleBin) -> Result<Vec<Listed>, String> {
+    match bin {
+        RecycleBin::Pc => system::list(),
+        RecycleBin::Folder(folder) => folder::list(folder),
+        RecycleBin::None => Ok(Vec::new()),
+    }
 }
 
 /// Removes what was put in before the second in which the plan was made, and looks again to see
@@ -93,87 +113,18 @@ fn seconds(time: SystemTime) -> u64 {
 fn remove(bin: &RecycleBin, paths: &[PathBuf]) -> Result<(), String> {
     match bin {
         RecycleBin::Pc => system::remove(paths),
-        RecycleBin::Folder(_) => remove_from_folder(paths),
+        RecycleBin::Folder(_) => folder::remove(paths),
         RecycleBin::None => Ok(()),
-    }
-}
-
-type Listed = (PathBuf, Option<SystemTime>);
-
-fn list_folder(folder: &Path) -> Result<Vec<Listed>, String> {
-    match fs::symlink_metadata(folder) {
-        Ok(meta) if meta.is_dir() && !is_link(&meta) => {}
-        _ => return Ok(Vec::new()),
-    }
-    let read = |err: std::io::Error| err.to_string();
-    fs::read_dir(folder)
-        .map_err(read)?
-        .map(|entry| {
-            let entry = entry.map_err(read)?;
-            let put_in = entry.metadata().and_then(|meta| meta.modified()).ok();
-            Ok((entry.path(), put_in))
-        })
-        .collect()
-}
-
-fn remove_from_folder(paths: &[PathBuf]) -> Result<(), String> {
-    let mut first_error = None;
-    for path in paths {
-        let removed = fs::symlink_metadata(path).and_then(|meta| {
-            if !meta.is_dir() && !is_link(&meta) {
-                fs::remove_file(path)
-            } else if is_link(&meta) {
-                // The link goes, not what it points to.
-                fs::remove_dir(path).or_else(|_| fs::remove_file(path))
-            } else {
-                fs::remove_dir_all(path)
-            }
-        });
-        if let Err(err) = removed {
-            first_error.get_or_insert(err.to_string());
-        }
-    }
-    first_error.map_or(Ok(()), Err)
-}
-
-#[cfg(windows)]
-mod system {
-    use std::path::PathBuf;
-    use std::time::{Duration, UNIX_EPOCH};
-
-    use trash::TrashItem;
-    use trash::os_limited;
-
-    use super::Listed;
-
-    pub(super) fn list() -> Result<Vec<Listed>, String> {
-        Ok(items()?
-            .into_iter()
-            .map(|item| {
-                let put_in = u64::try_from(item.time_deleted)
-                    .ok()
-                    .map(|secs| UNIX_EPOCH + Duration::from_secs(secs));
-                (PathBuf::from(item.id), put_in)
-            })
-            .collect())
-    }
-
-    pub(super) fn remove(paths: &[PathBuf]) -> Result<(), String> {
-        let mut chosen = items()?;
-        chosen.retain(|item| paths.iter().any(|path| path.as_os_str() == item.id));
-        os_limited::purge_all(&chosen).map_err(|err| err.to_string())
-    }
-
-    fn items() -> Result<Vec<TrashItem>, String> {
-        os_limited::list().map_err(|err| err.to_string())
     }
 }
 
 #[cfg(not(windows))]
 mod system {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use super::Listed;
+
+    const ONLY_WINDOWS: &str = "This works only on Windows.";
 
     pub(super) fn list() -> Result<Vec<Listed>, String> {
         Ok(Vec::new())
@@ -181,5 +132,13 @@ mod system {
 
     pub(super) fn remove(_paths: &[PathBuf]) -> Result<(), String> {
         Ok(())
+    }
+
+    pub(super) fn put_in(_path: &Path) -> Result<(), String> {
+        Err(ONLY_WINDOWS.to_owned())
+    }
+
+    pub(super) fn limit(_path: &Path) -> Result<u64, String> {
+        Err(ONLY_WINDOWS.to_owned())
     }
 }
