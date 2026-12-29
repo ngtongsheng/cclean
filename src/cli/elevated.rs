@@ -18,9 +18,10 @@ pub struct ElevatedArgs {
 
 pub fn run(args: &ElevatedArgs) -> Result<(), CliError> {
     let order = Order::new(&args.plan_hash, &args.port, &args.number, &args.ids)?;
-    let roots = Roots::from_env().map_err(|err| CliError::Failed(err.to_string()))?;
+    let mut roots = Roots::from_env().map_err(|err| CliError::Failed(err.to_string()))?;
     let place = Place::from_env(&roots);
-    carry_out(&order, &place, &StateFolder::from_env(&roots))?;
+    roots.locate_folders(&place);
+    carry_out(&order, &roots, &place, &StateFolder::from_env(&roots))?;
     Ok(())
 }
 

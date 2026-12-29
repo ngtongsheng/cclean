@@ -1,13 +1,41 @@
-//! The switches of Windows for the entries of the user, as Task Manager and Settings write them. The
-//! entry itself is never touched.
+//! The switches of Windows for startup entries, as Task Manager and Settings write them. A task is
+//! switched by the program of Windows for tasks. The entry itself is never touched. Those of the PC
+//! need admin rights.
 
-use super::{StartupEntry, StartupState};
-use crate::apps::sources;
+use super::{StartupEntry, StartupSource, StartupState, state_now};
+use crate::apps::{sources, switch_task};
 use crate::roots::Roots;
 
-/// Turns an entry of the user on or off. An error is a sentence for a person.
-pub(crate) fn switch(roots: &Roots, entry: &StartupEntry, to: StartupState) -> Result<(), String> {
+/// What became of a switch.
+pub(crate) struct Switched {
+    /// Also when the entry cannot be read any more: it may have been changed.
+    pub changed: bool,
+    /// An error is a sentence for a person.
+    pub outcome: Result<(), String>,
+}
+
+/// Turns `entry` on or off and reads it again.
+pub(crate) fn switch_and_look(roots: &Roots, entry: &StartupEntry, to: StartupState) -> Switched {
+    let written = switch(roots, entry, to);
+    let now = state_now(roots, entry);
+    Switched {
+        changed: now != Some(entry.state),
+        outcome: written.and_then(|()| {
+            if now == Some(to) {
+                Ok(())
+            } else {
+                Err(format!("Windows does not show it as {} now.", to.word()))
+            }
+        }),
+    }
+}
+
+fn switch(roots: &Roots, entry: &StartupEntry, to: StartupState) -> Result<(), String> {
     let places = sources(roots).ok_or("Startup entries are not changed here.")?;
+    if entry.source == StartupSource::Task {
+        return switch_task(&places, &entry.name, to == StartupState::On)
+            .map_err(|why| format!("Windows did not switch this task: {why}"));
+    }
     registry::write(&places, entry, to)
         .map_err(|err| format!("The switch could not be written: {err}"))
 }

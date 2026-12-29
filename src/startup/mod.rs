@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub(crate) use self::switch::switch;
+pub(crate) use self::switch::switch_and_look;
 use crate::roots::Roots;
 
 /// Where an entry comes from.
@@ -103,31 +103,47 @@ pub fn list_startup(roots: &Roots) -> StartupList {
     list(roots, |_| true)
 }
 
-/// The entry of the user with this id, as it is now. The sources of the PC are not read.
-pub(crate) fn user_entry(roots: &Roots, id: &str) -> Option<StartupEntry> {
-    let entries = list(roots, |source| !source.admin()).entries;
-    entries.into_iter().find(|entry| entry.id == id)
+/// The entries of the PC and the logon tasks when `admin`, else those of the user. The sources of the
+/// others are not read.
+pub(crate) fn entries_of(roots: &Roots, admin: bool) -> Vec<StartupEntry> {
+    list(roots, |source| source.admin() == admin).entries
 }
 
-/// The entry of the user with this id, while it still has `digest` and is in `state`. An error is why
-/// it is not switched.
-pub(crate) fn unchanged_user_entry(
-    roots: &Roots,
+/// The entry with this id, while it still has `digest` and is in `state`. An error is why it is not
+/// switched.
+pub(crate) fn find_unchanged<'a>(
+    entries: &'a [StartupEntry],
     id: &str,
     digest: &str,
     state: StartupState,
-) -> Result<StartupEntry, String> {
-    let entry = user_entry(roots, id).ok_or("It is gone, or it could not be read.")?;
+) -> Result<&'a StartupEntry, String> {
+    let entry = entries
+        .iter()
+        .find(|entry| entry.id == id)
+        .ok_or("It is gone, or it could not be read.")?;
     if entry.digest != digest {
         return Err("What it starts was changed.".to_owned());
     }
+    check_switchable(entry, state)?;
+    Ok(entry)
+}
+
+/// Whether `entry` can be switched and is still in `state`. An error is why it is not switched.
+pub(crate) fn check_switchable(entry: &StartupEntry, state: StartupState) -> Result<(), String> {
     if !entry.changeable {
         return Err("A policy decides it now.".to_owned());
     }
     if entry.state != state {
         return Err(format!("It is {} already.", entry.state.word()));
     }
-    Ok(entry)
+    Ok(())
+}
+
+/// The state of `entry` now. `None` when it cannot be read any more.
+fn state_now(roots: &Roots, entry: &StartupEntry) -> Option<StartupState> {
+    let entries = list(roots, |source| source == entry.source).entries;
+    let now = entries.into_iter().find(|now| now.id == entry.id);
+    now.map(|now| now.state)
 }
 
 fn list(roots: &Roots, wanted: impl Fn(StartupSource) -> bool) -> StartupList {

@@ -109,6 +109,30 @@ fn start_copy(home: &Home, arguments: &[&str]) -> Child {
         .unwrap()
 }
 
+#[cfg(windows)]
+fn hash_of(home: &Home, plan: &str) -> String {
+    let state = StateFolder::new(home.dir.path());
+    plan_hash(&read_plan(&state, plan).unwrap())
+        .unwrap()
+        .to_string()
+}
+
+/// One copy that gets its go. Returns what it said, line by line.
+#[cfg(windows)]
+fn run_copy(home: &Home, hash: &str, ids: &[&str]) -> Vec<Value> {
+    let (listener, port) = listen();
+    let mut copy = start_copy(home, &[&[hash, port.as_str(), NUMBER], ids].concat());
+    let mut stream = accept(&listener, &mut copy);
+    read_number(&mut stream);
+    stream.write_all(b"go\n").unwrap();
+    let mut said = String::new();
+    stream.read_to_string(&mut said).unwrap();
+    expect(&copy.wait_with_output().unwrap(), 0);
+    said.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
 fn read_number(stream: &mut TcpStream) -> String {
     let mut number = [0; NUMBER.len() + 1];
     stream.read_exact(&mut number).unwrap();
@@ -541,28 +565,6 @@ mod settings {
         plan["plan"].as_str().unwrap().to_owned()
     }
 
-    fn hash_of(home: &Home, plan: &str) -> String {
-        let state = StateFolder::new(home.dir.path());
-        plan_hash(&read_plan(&state, plan).unwrap())
-            .unwrap()
-            .to_string()
-    }
-
-    /// One copy that gets its go. Returns what it said, a line for each target.
-    fn run_copy(home: &Home, hash: &str, ids: &[&str]) -> Vec<Value> {
-        let (listener, port) = listen();
-        let mut copy = start_copy(home, &[&[hash, port.as_str(), NUMBER], ids].concat());
-        let mut stream = accept(&listener, &mut copy);
-        read_number(&mut stream);
-        stream.write_all(b"go\n").unwrap();
-        let mut said = String::new();
-        stream.read_to_string(&mut said).unwrap();
-        expect(&copy.wait_with_output().unwrap(), 0);
-        said.lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
-    }
-
     #[test]
     fn one_copy_turns_all_three_off() {
         let home = Home::new();
@@ -653,5 +655,247 @@ mod settings {
         let said = run_copy(&home, &hash, &["diagnostic-data"]);
         assert_eq!(said[0]["result"], "done", "{said:?}");
         assert_eq!(get::<u32>(&home, "diagnostic-data"), Some(0));
+    }
+}
+
+#[cfg(windows)]
+mod startup {
+    use cclean::test_key;
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    use super::test_apps::TestApps;
+    use super::*;
+
+    const RUN: &str = r"HKLM\Software\Microsoft\Windows\CurrentVersion\Run";
+    const APPROVED: &str =
+        r"HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
+    const TASK: &str = "<Task><Triggers><LogonTrigger/></Triggers><Settings><Enabled>true</Enabled>\
+        </Settings><Actions><Exec><Command>C:\\Apps\\tool.exe</Command></Exec></Actions></Task>";
+
+    /// `One` and `Two` in the `Run` key of the PC, and the task `\Tool`.
+    struct Pc {
+        home: Home,
+        _key: TestApps,
+    }
+
+    impl Pc {
+        fn new() -> Self {
+            let home = Home::new();
+            let _key = TestApps::new(&home);
+            let pc = Self { home, _key };
+            pc.command("One", r"C:\Apps\one.exe");
+            pc.command("Two", r"C:\Apps\two.exe");
+            pc.tasks(&format!("<!-- \\Tool -->\n{TASK}\n"));
+            pc
+        }
+
+        fn key(&self, path: &str) -> RegKey {
+            let test = test_key(&fs::canonicalize(self.home.dir.path()).unwrap());
+            let path = format!(r"{test}\{path}");
+            let key = RegKey::predef(HKEY_CURRENT_USER).create_subkey(path);
+            key.unwrap().0
+        }
+
+        fn command(&self, name: &str, command: &str) {
+            self.key(RUN).set_value(name, &command).unwrap();
+        }
+
+        fn tasks(&self, tasks: &str) {
+            stand_in(
+                &self.home,
+                "tasks.xml",
+                &format!("<Tasks>\n{tasks}</Tasks>\n"),
+            );
+        }
+
+        fn read_tasks(&self) -> String {
+            fs::read_to_string(self.home.dir.path().join("stand-ins/tasks.xml")).unwrap()
+        }
+
+        /// The names that have a switch, whatever it says.
+        fn switched(&self) -> Vec<String> {
+            let mut names = Vec::new();
+            for list in ["Run", "Run32", "StartupFolder"] {
+                let key = self.key(&format!(r"{APPROVED}\{list}"));
+                names.extend(key.enum_values().map(|value| value.unwrap().0));
+            }
+            names
+        }
+
+        /// A plan that turns `name` off, after `edit`, with a run of it that goes on and has the
+        /// records of what the plan says. Returns what the copy reports.
+        fn copy_with(
+            &self,
+            name: &str,
+            between: impl FnOnce(&Self),
+            edit: impl FnOnce(&mut Value),
+        ) -> Vec<Value> {
+            let (plan, _run) = self.start(name, edit);
+            between(self);
+            run_copy(&self.home, &hash_of(&self.home, &plan), &["startup-pc"])
+        }
+
+        fn start(&self, name: &str, edit: impl FnOnce(&mut Value)) -> (String, fs::File) {
+            let args = ["plan", "startup", "off", name, "--json"];
+            let plan = json(&self.home.run(&args), 0)["plan"].clone();
+            let plan = plan.as_str().unwrap().to_owned();
+            let path = self.home.state().join("plans").join(format!("{plan}.json"));
+            let mut records = Vec::new();
+            edit_json(&path, |plan| {
+                edit(&mut plan["items"]);
+                for item in plan["items"].as_array().unwrap() {
+                    let mut record = item["startup"].clone();
+                    record["target"] = item["target"].clone();
+                    record["name"] = item["path"].clone();
+                    records.push(record);
+                }
+            });
+            let run = start_run(&self.home, &plan);
+            edit_json(&self.home.state().join("runs/r1.json"), |run| {
+                run["changed_startup"] = Value::Array(records);
+            });
+            (plan, run)
+        }
+
+        fn nothing_written(&self, said: &[Value], result: &str, why: &str) {
+            assert_eq!(said.len(), 1, "{said:?}");
+            assert_eq!(said[0]["result"], result, "{said:?}");
+            let error = said[0]["error"].as_str().unwrap();
+            assert!(error.contains(why), "{error}");
+            assert_eq!(self.switched(), [""; 0]);
+            assert!(!self.read_tasks().contains("false"));
+        }
+    }
+
+    #[test]
+    fn the_copy_reports_each_entry_by_its_digest() {
+        let pc = Pc::new();
+        let mut digest = Value::Null;
+
+        let said = pc.copy_with(
+            "One",
+            |_| {},
+            |items| {
+                digest = items[0]["startup"]["digest"].clone();
+                let mut unknown = items[0].clone();
+                unknown["startup"]["digest"] = json!("0".repeat(64));
+                items.as_array_mut().unwrap().insert(0, unknown);
+            },
+        );
+
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said[0]["digest"], "0".repeat(64));
+        assert_eq!(said[0]["result"], "failed");
+        assert_eq!(said[1]["digest"], digest);
+        assert_eq!(said[1]["result"], "done", "{said:?}");
+        assert_eq!(pc.switched(), ["One"]);
+    }
+
+    #[test]
+    fn what_the_copy_does_not_find_as_planned_is_not_written() {
+        let pc = Pc::new();
+        let said = pc.copy_with(
+            "One",
+            |_| {},
+            |items| {
+                items[0]["startup"]["digest"] = json!("0".repeat(64));
+            },
+        );
+        pc.nothing_written(&said, "failed", "It is gone");
+
+        let pc = Pc::new();
+        let said = pc.copy_with("One", |pc| pc.command("One", r"C:\Apps\new.exe"), |_| {});
+        pc.nothing_written(&said, "failed", "it was changed");
+
+        let pc = Pc::new();
+        let said = pc.copy_with(
+            "One",
+            |_| {},
+            |items| {
+                items[0]["startup"]["from"] = json!("off");
+                items[0]["startup"]["to"] = json!("on");
+            },
+        );
+        pc.nothing_written(&said, "skipped", "It is on already");
+
+        let pc = Pc::new();
+        let said = pc.copy_with(
+            "One",
+            |_| {},
+            |items| {
+                let twice = items[0].clone();
+                items.as_array_mut().unwrap().push(twice);
+            },
+        );
+        pc.nothing_written(&said, "failed", "twice");
+    }
+
+    #[test]
+    fn two_entries_that_fit_are_both_left_alone() {
+        let pc = Pc::new();
+        let twice = |pc: &Pc| {
+            let one = format!("<!-- \\Tool -->\n{TASK}\n");
+            pc.tasks(&format!("{one}{one}"));
+        };
+
+        let said = pc.copy_with(r"\Tool", twice, |_| {});
+
+        pc.nothing_written(&said, "failed", "Two entries fit");
+    }
+
+    #[test]
+    fn the_copy_switches_no_task_of_windows() {
+        let pc = Pc::new();
+        let windows_task = |pc: &Pc| {
+            // The same task, so with the same command, under a name of Windows.
+            pc.tasks(&format!("<!-- \\Microsoft\\Windows\\Tool -->\n{TASK}\n"));
+        };
+
+        let said = pc.copy_with(r"\Tool", windows_task, |_| {});
+
+        pc.nothing_written(&said, "failed", "It is gone");
+    }
+
+    #[test]
+    fn names_paths_and_keys_in_the_plan_lead_the_copy_nowhere() {
+        let pc = Pc::new();
+
+        let said = pc.copy_with(
+            "One",
+            |_| {},
+            |items| {
+                items[0]["path"] = json!("Two");
+                items[0]["startup"]["id"] = json!("pc/Two");
+                for (field, value) in [
+                    ("name", "Two"),
+                    ("path", r"C:\Apps\two.exe"),
+                    ("key", r"HKLM\SOFTWARE\Elsewhere"),
+                ] {
+                    items[0]["startup"][field] = json!(value);
+                }
+            },
+        );
+
+        assert_eq!(said[0]["result"], "done", "{said:?}");
+        assert_eq!(pc.switched(), ["One"]);
+        let test = test_key(&fs::canonicalize(pc.home.dir.path()).unwrap());
+        let elsewhere = format!(r"{test}\HKLM\SOFTWARE\Elsewhere");
+        let elsewhere = RegKey::predef(HKEY_CURRENT_USER).open_subkey(elsewhere);
+        assert!(elsewhere.is_err());
+    }
+
+    #[test]
+    fn the_copy_leaves_out_what_the_run_has_no_record_of() {
+        let pc = Pc::new();
+        let (plan, _run) = pc.start("One", |_| {});
+        edit_json(&pc.home.state().join("runs/r1.json"), |run| {
+            run["changed_startup"] = json!([]);
+        });
+
+        let said = run_copy(&pc.home, &hash_of(&pc.home, &plan), &["startup-pc"]);
+
+        assert_eq!(said, [Value::Null; 0]);
+        assert_eq!(pc.switched(), [""; 0]);
     }
 }

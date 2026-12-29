@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::command::{RUNS_OTHER_THINGS, is_full_path};
 use super::registry::AppRegistry;
+use crate::approve::launch::system_root;
 use crate::roots::Roots;
 use crate::scan::is_link;
 
@@ -21,7 +22,7 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 pub(crate) const STARTUP: &str = r"Microsoft\Windows\Start Menu\Programs\Startup";
 /// The scheduled tasks of a test home.
 pub(super) const TASKS_STAND_IN: &str = "stand-ins/tasks.xml";
-/// The names of the tasks of a test home that cannot be deleted, one per line.
+/// The names of the tasks of a test home that cannot be deleted or switched, one per line.
 pub(super) const DENIED_STAND_IN: &str = "stand-ins/tasks-denied.txt";
 /// A shortcut or a script that starts one program is far smaller.
 const LARGEST_STARTUP_FILE: u64 = 1024 * 1024;
@@ -305,19 +306,13 @@ pub(crate) fn task_list(sources: &Sources<'_>) -> std::io::Result<String> {
 }
 
 fn delete_task(sources: &Sources<'_>, name: &str) -> Result<(), String> {
-    // A star would stand for every task.
-    if !name.starts_with('\\') || name.contains(['*', '?']) {
-        return Err(format!("{name} is no name of one task."));
-    }
+    check_one_task(name)?;
     match sources {
         Sources::Pc { windows } => schtasks(windows, &["/Delete", "/TN", name, "/F"])
             .map(drop)
             .map_err(|err| err.to_string()),
         Sources::TestHome { home, .. } => {
-            let denied = fs::read_to_string(home.join(DENIED_STAND_IN)).unwrap_or_default();
-            if denied.lines().any(|line| line.trim() == name) {
-                return Err("ERROR: Access is denied.".to_owned());
-            }
+            check_not_denied(home, name)?;
             let path = home.join(TASKS_STAND_IN);
             let mut text = fs::read_to_string(&path).map_err(|err| err.to_string())?;
             let task = task_blocks(&text).find(|task| task.name == name);
@@ -326,6 +321,64 @@ fn delete_task(sources: &Sources<'_>, name: &str) -> Result<(), String> {
             fs::write(&path, text).map_err(|err| err.to_string())
         }
     }
+}
+
+/// Turns a task on or off. An error is what Windows says.
+pub(crate) fn switch_task(sources: &Sources<'_>, name: &str, on: bool) -> Result<(), String> {
+    check_one_task(name)?;
+    match sources {
+        Sources::Pc { windows } => {
+            let to = if on { "/ENABLE" } else { "/DISABLE" };
+            schtasks(windows, &["/Change", "/TN", name, to])
+                .map(drop)
+                .map_err(|err| err.to_string())
+        }
+        Sources::TestHome { home, .. } => {
+            check_not_denied(home, name)?;
+            let path = home.join(TASKS_STAND_IN);
+            // The copy with admin rights gets here too, and a link could lead it out of the test home.
+            let real = fs::canonicalize(&path).map_err(|err| err.to_string())?;
+            let real_home = fs::canonicalize(home).map_err(|err| err.to_string())?;
+            if !real.starts_with(real_home) {
+                return Err("The task list is not in the test home.".to_owned());
+            }
+            let mut text = fs::read_to_string(&real).map_err(|err| err.to_string())?;
+            let task = task_blocks(&text).find(|task| task.name == name);
+            let whole = task.ok_or("It is not there.")?.whole;
+            let switched = with_switch(&text[whole.clone()], on).ok_or("It has no settings.")?;
+            text.replace_range(whole, &switched);
+            fs::write(&real, text).map_err(|err| err.to_string())
+        }
+    }
+}
+
+/// `task` with its settings on or off, as Windows writes them. `None` without settings.
+fn with_switch(task: &str, on: bool) -> Option<String> {
+    const OPEN: &str = "<Settings>";
+    let (before, rest) = task.split_once(OPEN)?;
+    let (settings, after) = rest.split_once("</Settings>")?;
+    let settings = settings
+        .replace("<Enabled>true</Enabled>", "")
+        .replace("<Enabled>false</Enabled>", "");
+    Some(format!(
+        "{before}{OPEN}<Enabled>{on}</Enabled>{settings}</Settings>{after}"
+    ))
+}
+
+fn check_one_task(name: &str) -> Result<(), String> {
+    // A star would stand for every task.
+    if !name.starts_with('\\') || name.contains(['*', '?']) {
+        return Err(format!("{name} is no name of one task."));
+    }
+    Ok(())
+}
+
+fn check_not_denied(home: &Path, name: &str) -> Result<(), String> {
+    let denied = fs::read_to_string(home.join(DENIED_STAND_IN)).unwrap_or_default();
+    if denied.lines().any(|line| line.trim() == name) {
+        return Err("ERROR: Access is denied.".to_owned());
+    }
+    Ok(())
 }
 
 /// What the program of Windows for tasks prints. A failure carries what it says.
@@ -439,7 +492,7 @@ fn expand(text: &str) -> String {
     let mut parts = text.split('%').peekable();
     let mut expanded = parts.next().unwrap_or_default().to_owned();
     while let Some(part) = parts.next() {
-        let value = parts.peek().and_then(|_| std::env::var(part).ok());
+        let value = parts.peek().and_then(|_| variable(part));
         match value {
             Some(value) => {
                 expanded.push_str(&value);
@@ -452,6 +505,18 @@ fn expand(text: &str) -> String {
         }
     }
     expanded
+}
+
+/// Decides whether an entry is a part of Windows, also in the copy with admin rights, and a user can
+/// set variables for that one too. So the Windows folder does not come from the environment.
+fn variable(name: &str) -> Option<String> {
+    let is_windows = ["windir", "SystemRoot"]
+        .iter()
+        .any(|known| name.eq_ignore_ascii_case(known));
+    if is_windows && let Ok(windows) = system_root() {
+        return windows.into_os_string().into_string().ok();
+    }
+    std::env::var(name).ok()
 }
 
 /// The program that a command text starts. For a program that runs other things it is the only

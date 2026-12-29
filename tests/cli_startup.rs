@@ -97,9 +97,13 @@ impl Pc {
         .unwrap();
     }
 
-    /// The bytes of a switch, `None` when there is no value.
+    /// The bytes of a switch of the user, `None` when there is no value.
     fn switch(&self, list: &str, name: &str) -> Option<Vec<u8>> {
-        let key = self.key(&format!(r"HKCU\{APPROVED}\{list}"));
+        self.switch_in("HKCU", list, name)
+    }
+
+    fn switch_in(&self, hive: &str, list: &str, name: &str) -> Option<Vec<u8>> {
+        let key = self.key(&format!(r"{hive}\{APPROVED}\{list}"));
         let value = key.get_raw_value(name).ok()?;
         assert_eq!(value.vtype, RegType::REG_BINARY);
         Some(value.bytes.into_owned())
@@ -135,6 +139,25 @@ impl Pc {
         let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         change(&mut saved);
         fs::write(&path, saved.to_string()).unwrap();
+    }
+
+    fn stand_in(&self, name: &str) -> PathBuf {
+        self.home.dir.path().join("stand-ins").join(name)
+    }
+
+    /// One plan that turns all of these off. The command line takes one name for each plan.
+    fn plan_off(&self, names: &[&str]) -> String {
+        let plans: Vec<String> = names.iter().map(|name| self.plan("off", name)).collect();
+        let items: Vec<Value> = plans
+            .iter()
+            .map(|plan| {
+                let path = self.home.state().join(format!("plans/{plan}.json"));
+                let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                saved["items"][0].clone()
+            })
+            .collect();
+        self.edit_plan(&plans[0], |plan| plan["items"] = Value::Array(items));
+        plans[0].clone()
     }
 
     fn usage_error(&self, args: &[&str]) -> String {
@@ -608,7 +631,6 @@ fn names_that_cannot_be_switched_are_usage_errors() {
     let pc = Pc::new();
     pc.run(RUN, "Twice", r"C:\Apps\a.exe");
     pc.run(PC_RUN, "Twice", r"C:\Apps\b.exe");
-    pc.run(PC_RUN, "Theirs", r"C:\Apps\b.exe");
     pc.store("Policy_abc", "Task", 4);
 
     let twice = pc.usage_error(&["startup", "off", "twice"]);
@@ -620,8 +642,6 @@ fn names_that_cannot_be_switched_are_usage_errors() {
     assert!(policy.contains("policy"), "{policy}");
     let unknown = pc.usage_error(&["startup", "off", "Twi"]);
     assert!(unknown.contains("cclean startup --paths"), "{unknown}");
-    let theirs = pc.usage_error(&["startup", "off", "Theirs"]);
-    assert!(theirs.contains("everyone on this PC"), "{theirs}");
     for command in ["check", "clean"] {
         for target in ["startup", "startup-pc"] {
             let error = pc.usage_error(&[command, target]);
@@ -671,7 +691,7 @@ fn an_edited_plan_still_asks_and_writes_nothing_else() {
     assert_eq!(pc.switch("Run", "Mine"), None);
 
     type Edit = fn(&mut Value);
-    let edits: [(&str, Edit); 4] = [
+    let edits: [(&str, Edit); 5] = [
         ("skipped", |item| {
             item["startup"]["id"] = value!("user/Nobody");
         }),
@@ -681,9 +701,14 @@ fn an_edited_plan_still_asks_and_writes_nothing_else() {
         ("failed", |item| {
             item.as_object_mut().unwrap().remove("startup");
         }),
-        ("failed", |item| {
+        // The digest is still that of the other entry.
+        ("skipped", |item| {
             item["target"] = value!("startup-pc");
             item["startup"]["id"] = value!("pc/Theirs");
+        }),
+        // An entry of the user does not get to the copy with admin rights, and the other way round.
+        ("skipped", |item| {
+            item["target"] = value!("startup-pc");
         }),
     ];
     for (result, edit) in edits {
@@ -744,4 +769,128 @@ fn plans_and_runs_without_startup_keep_their_old_form() {
         assert!(!saved.contains("startup"), "{saved}");
         json(&pc.home.run(&["history", id, "--json"]), 0);
     }
+}
+
+#[test]
+fn entries_of_the_pc_go_off_and_come_back() {
+    let pc = Pc::new();
+    pc.run(PC_RUN, "Theirs", r"C:\Apps\theirs.exe");
+    pc.run(PC_RUN_32, "Old", r"C:\Apps\old.exe");
+    let file = pc.folder("ProgramData").join("b.cmd");
+    fs::write(&file, r"C:\Apps\b.exe").unwrap();
+    pc.tasks(&[
+        (r"\Other", task(r"C:\Apps\other.exe", true, true)),
+        (r"\Tool", task(r"C:\Apps\tool.exe", true, true)),
+    ]);
+    let tasks = fs::read_to_string(pc.stand_in("tasks.xml")).unwrap();
+
+    let entries = [
+        ("Theirs", "pc/Theirs", Some("Run")),
+        ("Old", "pc32/Old", Some("Run32")),
+        ("b.cmd", "pc-folder/b.cmd", Some("StartupFolder")),
+        (r"\Tool", r"task/\Tool", None),
+    ];
+    for (name, id, list) in entries {
+        let run = pc.yes(&["startup", "off", name]);
+
+        assert_eq!(run["state"], "done", "{run}");
+        assert_eq!(run["items"].as_array().unwrap().len(), 1, "{run}");
+        assert_eq!(run["items"][0]["target"], "startup-pc");
+        assert_eq!(run["changed_startup"][0]["id"], id, "{run}");
+        let doc = pc.list();
+        for (_, other, _) in entries {
+            let wanted = if other == id { "off" } else { "on" };
+            assert_eq!(state_of(&doc, other), wanted, "{other} after {id}");
+        }
+        assert_eq!(state_of(&doc, r"task/\Other"), "on");
+        if let Some(list) = list {
+            let bytes = pc.switch_in("HKLM", list, name).unwrap();
+            assert_eq!((bytes.len(), bytes[0] % 2), (12, 1));
+            assert_eq!(pc.switch(list, name), None);
+        }
+
+        let undone = pc.yes(&["undo", run["run"].as_str().unwrap()]);
+
+        assert_eq!(undone["state"], "done", "{undone}");
+        assert_eq!(state_of(&pc.list(), id), "on");
+    }
+    assert!(file.exists());
+    let after = fs::read_to_string(pc.stand_in("tasks.xml")).unwrap();
+    let words = |text: &str| text.split_whitespace().collect::<String>();
+    assert_eq!(words(&after), words(&tasks));
+}
+
+#[test]
+fn a_denied_entry_fails_alone_and_only_the_other_can_be_undone() {
+    let pc = Pc::new();
+    pc.tasks(&[
+        (r"\First", task(r"C:\Apps\a.exe", true, true)),
+        (r"\Second", task(r"C:\Apps\b.exe", true, true)),
+    ]);
+    fs::write(pc.stand_in("tasks-denied.txt"), "\\First\n").unwrap();
+    let plan = pc.plan_off(&[r"\First", r"\Second"]);
+
+    let run = pc.yes(&["apply", &plan]);
+
+    assert_eq!(run["state"], "partial", "{run}");
+    let items = run["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{run}");
+    assert_eq!(items[0]["path"], r"\First");
+    assert_eq!(items[0]["result"], "failed");
+    let error = items[0]["error"].as_str().unwrap();
+    assert!(error.contains("Access is denied"), "{error}");
+    assert_eq!(items[1]["path"], r"\Second");
+    assert_eq!(items[1]["result"], "done");
+    let changed = run["changed_startup"].as_array().unwrap();
+    assert_eq!(changed.len(), 1, "{run}");
+    assert_eq!(changed[0]["name"], r"\Second");
+
+    pc.yes(&["undo", run["run"].as_str().unwrap()]);
+
+    let doc = pc.list();
+    assert_eq!(state_of(&doc, r"task/\First"), "on");
+    assert_eq!(state_of(&doc, r"task/\Second"), "on");
+}
+
+#[test]
+fn an_entry_of_the_pc_that_is_not_as_planned_stays_out_of_the_copy() {
+    let pc = Pc::new();
+    for name in ["Changed", "Fine", "Renamed"] {
+        pc.run(PC_RUN, name, &format!(r"C:\Apps\{name}.exe"));
+    }
+    let plan = pc.plan_off(&["Changed", "Fine", "Renamed"]);
+    pc.run(PC_RUN, "Changed", r"C:\Apps\b.exe");
+    pc.edit_plan(&plan, |plan| {
+        plan["items"][2]["path"] = value!("Something harmless");
+    });
+
+    let run = pc.yes(&["apply", &plan]);
+
+    let result = |name: &str| {
+        let items = run["items"].as_array().unwrap();
+        let item = items.iter().find(|item| item["path"] == name).unwrap();
+        item["result"].as_str().unwrap()
+    };
+    assert_eq!(result("Changed"), "skipped", "{run}");
+    assert_eq!(result("Fine"), "done", "{run}");
+    assert_eq!(result("Something harmless"), "failed", "{run}");
+    let doc = pc.list();
+    assert_eq!(state_of(&doc, "pc/Changed"), "on");
+    assert_eq!(state_of(&doc, "pc/Fine"), "off");
+    assert_eq!(state_of(&doc, "pc/Renamed"), "on");
+    assert_eq!(run["changed_startup"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn the_question_says_that_windows_asks_for_admin_rights() {
+    let pc = Pc::new();
+    pc.run(RUN, "Mine", r"C:\Apps\mine.exe");
+    pc.run(PC_RUN, "Theirs", r"C:\Apps\theirs.exe");
+    let note = "Windows asks for admin rights";
+
+    let theirs = text(&pc.home.run(&["plan", "startup", "off", "Theirs"]));
+    let mine = text(&pc.home.run(&["plan", "startup", "off", "Mine"]));
+
+    assert!(theirs.contains(note), "{theirs}");
+    assert!(!mine.contains(note), "{mine}");
 }

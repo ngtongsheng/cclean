@@ -86,7 +86,7 @@ impl Roots {
             Place::Pc => {
                 self.recycle_bin = RecycleBin::Pc;
                 self.windows = system_root().ok();
-                self.program_data = env::var_os("ProgramData").map(PathBuf::from);
+                self.program_data = common_app_data();
                 self.state = Some(StateFolder::from_env(self));
                 self.apps = AppRegistry::Pc;
                 if let Some(downloads) = moved_downloads(&self.user_profile) {
@@ -109,6 +109,25 @@ impl Roots {
             }
         }
     }
+}
+
+/// The environment is no source for it: the copy with admin rights reads the Startup folder in it.
+#[cfg(windows)]
+fn common_app_data() -> Option<PathBuf> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+
+    const FOLDERS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders";
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(FOLDERS)
+        .and_then(|key| key.get_value::<String, _>("Common AppData"))
+        .ok()
+        .map(PathBuf::from)
+}
+
+#[cfg(not(windows))]
+fn common_app_data() -> Option<PathBuf> {
+    None
 }
 
 /// Where the registry says that Downloads is.

@@ -9,7 +9,7 @@ use crate::apply_debloat::{
     apply_debloat, changed_by_copy, drop_unchanged_records, prepare_admin_items, remove_store_apps,
 };
 use crate::apply_models::apply_models;
-use crate::apply_startup::apply_startup;
+use crate::apply_startup::{apply_startup, drop_unchanged_startup, prepare_startup_of_pc};
 use crate::approve::Place;
 use crate::apps::is_autostart_entry;
 use crate::clean::{
@@ -28,8 +28,8 @@ use crate::roots::Roots;
 use crate::scan::find_items;
 use crate::state::{RUNS, StateError, StateFolder, unix_ms};
 use crate::target::{
-    AI_MODELS, APPS, Approval, Item, LEFTOVERS, Source, Target, approval, is_startup, needs_admin,
-    source, targets, tool_cache,
+    AI_MODELS, APPS, Approval, Item, LEFTOVERS, STARTUP, Source, Target, approval, is_startup,
+    needs_admin, source, targets, tool_cache,
 };
 use crate::undo::{install_store_apps, restore_entries};
 
@@ -197,7 +197,7 @@ pub fn apply(
         .items
         .iter()
         .cloned()
-        .partition(|item| is_startup(&item.target));
+        .partition(|item| item.target == STARTUP);
     let (admin, others): (Vec<Item>, Vec<Item>) = others
         .into_iter()
         .partition(|item| needs_admin(&item.target));
@@ -311,6 +311,11 @@ pub fn apply(
         on_saved(run);
         Ok(())
     })?;
+    let admin = prepare_startup_of_pc(roots, admin, &mut run, |run| {
+        save_run(state, run)?;
+        on_saved(run);
+        Ok(())
+    })?;
     if !admin.is_empty() {
         let entries = run_admin_items(place, program, plan_hash(&plan)?, &admin);
         // A job can fail after it deleted or changed a part.
@@ -320,6 +325,7 @@ pub fn apply(
             || changed_by_copy(&settings, &admin);
         run.freed_bytes += entries.iter().map(|e| e.freed_bytes).sum::<u64>();
         drop_unchanged_records(&settings, &admin, &entries, &mut run);
+        deleted_something |= drop_unchanged_startup(roots, &mut run);
         run.items.extend(entries);
         save_run(state, &run)?;
         on_saved(&run);

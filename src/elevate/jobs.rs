@@ -2,19 +2,22 @@
 //! argument or a file: each is written here or read from a place that only an admin can change.
 //! It gets the time of the plan, which can only keep files. An undo also gets the old values of a
 //! setting from the plan: one is written only to the compiled key and name that it is for, when it
-//! is one of the compiled old values and the setting still has the value that cclean wrote.
+//! is one of the compiled old values and the setting still has the value that cclean wrote. What
+//! `startup-pc` takes from the plan is in `startup.rs`.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::time::SystemTime;
 
+use super::startup::{Wanted, switch_entries};
 use super::{JobReport, update_cache};
 use crate::approve::Place;
 use crate::debloat::{
     Setting, SettingChange, SettingsRegistry, put_back, setting, turn_off_as_admin,
 };
 use crate::history::ItemResult;
+use crate::roots::Roots;
 use crate::target::{ADMIN_TEST, STARTUP_PC, UPDATE_CACHE};
 
 /// The error of a job is a sentence that says what went wrong.
@@ -23,6 +26,17 @@ enum Job {
     OnPc(fn(Option<SystemTime>) -> Result<Cleared, String>),
     /// Has its own keys in a test home, so it works there too.
     ChangeSetting(&'static Setting),
+    /// Works on the test key and the task list of a test home, so it works there too.
+    SwitchStartup,
+}
+
+/// What the jobs get from the plan that a person said yes to.
+pub(super) struct Agreed<'a> {
+    /// When the plan was made, `None` when it does not say.
+    pub made: Option<SystemTime>,
+    /// With it the plan puts these values back.
+    pub undo: Option<&'a [SettingChange]>,
+    pub startup: &'a [Wanted],
 }
 
 /// What a job did.
@@ -66,26 +80,22 @@ fn job(id: &str) -> Option<Job> {
     match id {
         ADMIN_TEST => Some(Job::OnPc(open_software_key)),
         UPDATE_CACHE => Some(Job::OnPc(update_cache::clear)),
-        STARTUP_PC => Some(Job::OnPc(refuse_startup)),
+        STARTUP_PC => Some(Job::SwitchStartup),
         _ => setting(id)
             .filter(|setting| setting.admin)
             .map(Job::ChangeSetting),
     }
 }
 
-/// `made` is when the plan was made, `None` when it does not say. With `undo` the plan puts these
-/// values back.
-pub(super) fn run(
-    id: &str,
-    place: &Place,
-    made: Option<SystemTime>,
-    undo: Option<&[SettingChange]>,
-) -> JobReport {
+/// One report, but for `startup-pc` one for each entry.
+pub(super) fn run(id: &str, roots: &Roots, place: &Place, agreed: &Agreed<'_>) -> Vec<JobReport> {
+    let undo = agreed.undo;
     let done = match (place, job(id)) {
         (Place::MovedState, _) => Err("CCLEAN_HOME is set, so nothing runs here.".to_owned()),
         (_, None) => Err("cclean has no job for this.".to_owned()),
         (_, Some(Job::OnPc(_))) if undo.is_some() => Err("This cannot be undone.".to_owned()),
-        (Place::Pc, Some(Job::OnPc(job))) => job(made),
+        (_, Some(Job::SwitchStartup)) => return switch_entries(roots, agreed.startup),
+        (Place::Pc, Some(Job::OnPc(job))) => job(agreed.made),
         (Place::TestHome(home), Some(Job::OnPc(_))) => stand_in(home, id)
             .unwrap_or_else(|| Err(format!("There is no stand-ins/{id}.txt.")))
             .map(|()| Cleared::default()),
@@ -95,12 +105,13 @@ pub(super) fn run(
         Ok(cleared) => (cleared.result(), cleared.freed_bytes, cleared.error()),
         Err(why) => (ItemResult::Failed, 0, Some(why)),
     };
-    JobReport {
+    vec![JobReport {
         target: id.to_owned(),
+        digest: None,
         result,
         freed_bytes,
         error,
-    }
+    }]
 }
 
 /// What the file of a test home says about a job: `done`, or why it fails. `None` without a file.
@@ -150,11 +161,6 @@ fn open_software_key(_made: Option<SystemTime>) -> Result<Cleared, String> {
     Err("This works only on Windows.".to_owned())
 }
 
-/// `apply` refuses these items before it starts the copy, so nothing gets here yet.
-fn refuse_startup(_made: Option<SystemTime>) -> Result<Cleared, String> {
-    Err("cclean cannot switch the startup entries of the PC yet.".to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Cleared, job};
@@ -200,9 +206,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn without_admin_rights_the_admin_test_is_refused() {
-        use super::run;
+        use super::{Agreed, run};
         use crate::approve::Place;
         use crate::approve::launch::system_root;
+        use crate::roots::Roots;
         use crate::target::ADMIN_TEST;
 
         let whoami = system_root().unwrap().join(r"System32\whoami.exe");
@@ -218,9 +225,16 @@ mod tests {
             return;
         }
 
-        let report = run(ADMIN_TEST, &Place::Pc, None, None);
+        let agreed = Agreed {
+            made: None,
+            undo: None,
+            startup: &[],
+        };
+        let reports = run(ADMIN_TEST, &Roots::from_env().unwrap(), &Place::Pc, &agreed);
 
-        assert_eq!(report.result, ItemResult::Failed);
-        assert!(report.error.unwrap().contains(r"HKLM\SOFTWARE"));
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].result, ItemResult::Failed);
+        let error = reports[0].error.as_deref().unwrap();
+        assert!(error.contains(r"HKLM\SOFTWARE"));
     }
 }

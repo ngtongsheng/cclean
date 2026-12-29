@@ -8,10 +8,12 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::time::Duration;
 
-use super::{GO_ON, jobs};
+use super::jobs::Agreed;
+use super::{GO_ON, jobs, startup};
 use crate::approve::Place;
-use crate::history::{RunState, read_run};
+use crate::history::{Run, RunState, read_run};
 use crate::plan::{Plan, plan_hash, read_plan};
+use crate::roots::Roots;
 use crate::state::{PLANS, StateError, StateFolder};
 use crate::target::needs_admin;
 
@@ -94,50 +96,61 @@ fn is_hex(text: &str, length: usize) -> bool {
 
 /// Does the jobs of `order` and reports each to the normal cclean, which has to listen. An error
 /// before the first job means that nothing was done.
-pub fn carry_out(order: &Order, place: &Place, state: &StateFolder) -> Result<(), CopyError> {
+pub fn carry_out(
+    order: &Order,
+    roots: &Roots,
+    place: &Place,
+    state: &StateFolder,
+) -> Result<(), CopyError> {
     if *place == Place::MovedState {
         return Err(CopyError::Refused(
             "CCLEAN_HOME is set, so nothing runs with admin rights".to_owned(),
         ));
     }
-    let plan = check_agreed(order, state)?;
+    let (plan, run) = check_agreed(order, state)?;
+    let startup = startup::wanted(&plan, &run);
     let mut normal = connect(order).map_err(|err| {
         CopyError::Refused(format!("the cclean that asked for this is gone: {err}"))
     })?;
     for id in &order.ids {
-        // Only an undo needs more from the plan than its time: the old values.
+        // Of a setting only an undo needs more from the plan than its time: the old values.
         let undo = plan.undo_of.as_ref().map(|_| {
             let item = plan.items.iter().find(|item| item.target == *id);
             item.map_or(&[][..], |item| &item.change)
         });
-        let mut line = serde_json::to_vec(&jobs::run(id, place, plan.made_at(), undo))
-            .map_err(|err| CopyError::Refused(err.to_string()))?;
-        line.push(b'\n');
-        // Nobody would hear of the next job.
-        normal.write_all(&line).map_err(|err| {
-            CopyError::Refused(format!("the cclean that asked for this is gone: {err}"))
-        })?;
+        let agreed = Agreed {
+            made: plan.made_at(),
+            undo,
+            startup: &startup,
+        };
+        for report in jobs::run(id, roots, place, &agreed) {
+            let mut line =
+                serde_json::to_vec(&report).map_err(|err| CopyError::Refused(err.to_string()))?;
+            line.push(b'\n');
+            // Nobody would hear of the next job.
+            normal.write_all(&line).map_err(|err| {
+                CopyError::Refused(format!("the cclean that asked for this is gone: {err}"))
+            })?;
+        }
     }
     Ok(())
 }
 
 /// A person said yes to a plan with all these targets, and the run after that yes goes on now. Returns
-/// their plan, the one that has the given hash.
-fn check_agreed(order: &Order, state: &StateFolder) -> Result<Plan, CopyError> {
+/// their plan, the one that has the given hash, and the run.
+fn check_agreed(order: &Order, state: &StateFolder) -> Result<(Plan, Run), CopyError> {
     let refused = |why: &str| Err(CopyError::Refused(why.to_owned()));
     let Some(plan) = find_plan(state, &order.plan_hash)? else {
         return refused("this account has no such plan");
     };
-    let is_running = match &plan.used_by {
-        Some(run) => {
-            let run = read_run(state, run)?;
-            run.state == RunState::Running && run.plan == plan.plan
-        }
-        None => false,
+    let run = match &plan.used_by {
+        Some(run) => Some(read_run(state, run)?),
+        None => None,
     };
-    if !is_running {
+    let Some(run) = run.filter(|run| run.state == RunState::Running && run.plan == plan.plan)
+    else {
         return refused("no run of this plan goes on now");
-    }
+    };
     let planned: BTreeSet<&str> = plan
         .items
         .iter()
@@ -148,7 +161,7 @@ fn check_agreed(order: &Order, state: &StateFolder) -> Result<Plan, CopyError> {
     if !order.ids.iter().all(|id| planned.contains(id.as_str())) {
         return refused("the plan has other targets that need admin rights");
     }
-    Ok(plan)
+    Ok((plan, run))
 }
 
 fn find_plan(state: &StateFolder, hash: &str) -> Result<Option<Plan>, StateError> {

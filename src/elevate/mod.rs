@@ -3,6 +3,7 @@
 
 mod copy;
 mod jobs;
+mod startup;
 mod update_cache;
 
 use std::io::{ErrorKind, Read, Write};
@@ -18,7 +19,7 @@ use crate::approve::launch::{hide_console, run_with_admin_rights};
 use crate::approve::{Place, random_hex};
 use crate::history::{ItemResult, RunItem};
 use crate::plan::PlanHash;
-use crate::target::Item;
+use crate::target::{Item, STARTUP_PC};
 
 pub use copy::{CopyError, Order, carry_out};
 
@@ -30,13 +31,24 @@ const LOOK_AGAIN: Duration = Duration::from_millis(20);
 /// For what is still on its way when the copy has ended.
 const LAST_WORDS: Duration = Duration::from_millis(500);
 
-/// What the copy says about one target, as one line of JSON.
+/// What the copy says about one target, or about one startup entry, as one line of JSON.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct JobReport {
     target: String,
+    /// Which startup entry it is about. Only those have it: a plan can have several of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    digest: Option<String>,
     result: ItemResult,
     freed_bytes: u64,
     error: Option<String>,
+}
+
+impl JobReport {
+    fn is_about(&self, item: &Item) -> bool {
+        let startup = item.startup.as_ref().filter(|_| item.target == STARTUP_PC);
+        self.target == item.target
+            && self.digest.as_deref() == startup.map(|startup| startup.digest.as_str())
+    }
 }
 
 /// Does the admin items of the plan with this hash in one copy, so that Windows asks once.
@@ -60,7 +72,7 @@ pub(crate) fn run_admin_items(
     items
         .iter()
         .map(|item| {
-            let report = reports.iter().find(|report| report.target == item.target);
+            let report = reports.iter().find(|report| report.is_about(item));
             RunItem {
                 target: item.target.clone(),
                 path: item.path.clone(),

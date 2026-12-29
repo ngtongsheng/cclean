@@ -77,12 +77,6 @@ pub fn selection(action: &StartupAction, session: &Session) -> Result<Selection,
         if entry.state == to {
             continue;
         }
-        if entry.admin {
-            return Err(CliError::Usage(format!(
-                "\"{name}\" starts for everyone on this PC, and cclean cannot switch such entries \
-                 yet"
-            )));
-        }
         let item = startup_item(entry, to);
         if !items.contains(&item) {
             items.push(item);
@@ -182,7 +176,9 @@ pub fn result(run: &Run, item: &RunItem, paint: Paint) -> String {
         ItemResult::Done if run.undo_of.is_some() => format!("Put back: {name}"),
         ItemResult::Done => {
             let turned_on = run.changed_startup.iter().any(|changed| {
-                item.path.as_os_str() == changed.name.as_str() && changed.to == StartupState::On
+                changed.target == item.target
+                    && item.path.as_os_str() == changed.name.as_str()
+                    && changed.to == StartupState::On
             });
             let word = if turned_on { "on" } else { "off" };
             format!("Turned {word}: {name}")
