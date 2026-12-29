@@ -1,6 +1,6 @@
 ---
 name: cclean
-description: "Finds and clears the files that fill a Windows drive, such as caches, build output and big files, and removes installed programs. Use when the user asks what is taking disk space, which files or folders are big, which programs can go, to uninstall an app or remove a program, or to clean up my PC, clear temp files or free up space on Windows."
+description: "Finds and clears the files that fill a Windows drive, such as caches, build output and big files, removes installed programs, and turns off Windows ads, tips, tracking, Copilot, Recall, web results in Start and built-in Store apps (debloat), with undo. Use when the user asks what is taking disk space, which files or folders are big, which programs can go, to uninstall an app or remove a program, or to clean up my PC, clear temp files or free up space on Windows, and when the user says debloat, remove Copilot, turn off ads or tracking, or undo what cclean changed."
 ---
 
 # cclean
@@ -17,7 +17,7 @@ Windows only. Pass `--json` on every call: stdout is then one JSON document. Eve
 To clean one target, such as temp files: `cclean plan clean temp --json`, then `cclean apply <plan> --json`.
 
 ## Needs a yes
-An `ask` item (see "Targets") can only be approved by the owner, in a window that `cclean` opens. `apply`, `apps remove`, `clean <target...>` and `answer` then answer with `asked` and exit 3. This is not an error, and nothing of `asked.items` is deleted yet. `clean <target...>` still cleans the free items in the same call: report those from the top of the same document. `run`, and `clean` without a target, take only free items and never ask.
+An `ask` item (see "Targets") can only be approved by the owner, in a window that `cclean` opens. `apply`, `apps remove`, `clean <target...>`, `debloat <id...>`, `undo <run>` and `answer` then answer with `asked` and exit 3. This is not an error, and nothing of `asked.items` is done yet. `clean <target...>` still cleans the free items in the same call: report those from the top of the same document. `run`, and `clean` without a target, take only free items and never ask.
 
 Then tell the user what waits (`asked.items`: path, size, `reason`) and end your turn or go on with other work. Do not wait in a loop. By `asked.window`:
 - `opened`: a window is open on their screen; they type `yes` or `no` there.
@@ -28,7 +28,7 @@ When the user says they answered, read `cclean history <plan> --json`:
 
 | `state` | Do |
 |---|---|
-| `yes` | `cclean history <run> --json` and report the freed size and what failed or was skipped. A run still `running`: say so |
+| `yes` | `cclean history <run> --json` and report the freed size (for debloat and undo: what changed) and what failed or was skipped. A run still `running`: say so |
 | `no` | Final. Say nothing was changed. Never ask again on your own |
 | `waiting` | Not answered, or they closed the window. Run `cclean answer <plan> --json` once, only when they want the window again |
 | `expired` | Older than 24 hours. Make a new plan if they still want it |
@@ -45,6 +45,21 @@ To remove: `cclean apps remove <app>... --json`, each `<app>` the whole name fro
 After the yes: `cclean history <plan> --json`, then `cclean history <run> --json`; an uninstaller can take minutes (`running`). `done`: the app is gone (an `error` text then means a restart is wanted). `failed`: report the `error`. A refused app is removed in Windows Settings. Then offer `cclean check leftovers --json` (see "Leftovers" below).
 
 Never run an uninstaller, `winget`, `msiexec` or a registry change yourself, also when cclean fails or refuses.
+
+## Debloat
+"Windows shows me ads", "stop the tracking", "remove Copilot": `cclean debloat --json` (changes nothing). Each item has `id`, `kind` (`setting` or `store_app`), `title`, `why` (what goes and what is lost), `state` (`on`; `off`: off already or not installed), `admin` and `undo`.
+
+1. Show the items that are `on` and fit what the user asked, each with what they would lose (`why`), and mark those with `undo` false and `admin` true. Then wait for their choice. A general wish such as "stop the ads" is not a choice.
+2. Take only the ids the user chose. Never all of them on your own idea.
+3. `cclean debloat <id>... --json`. It always asks (exit 3). Tell the user: a window of cclean waits for `yes` (see `asked.window`), and for `admin` items a Windows admin prompt comes after it. Never give either one yourself.
+4. When they answered: `cclean history <plan> --json`, then `cclean history <run> --json`; say what is `done`, `skipped` or `failed`, and the run id for undo.
+
+Ids, settings: `advertising-id`, `start-suggestions`, `suggested-apps`, `settings-suggestions`, `windows-tips`, `lock-screen-tips`, `welcome-page`, `finish-setup`, `explorer-ads`, `tailored-experiences`, `app-launch-tracking`, `feedback-questions`, `typing-data`, `diagnostic-data`, `recall`, `web-search` (`diagnostic-data`, `recall`, `web-search` are admin). Store apps: `copilot-app`, `microsoft-365-copilot`, `bing-search-app`, `news-app`, `weather-app`, `get-help`, `feedback-hub`, `phone-link`, `outlook-app`, `to-do`, `power-automate`, `quick-assist`, `family-safety`, `teams`, `linkedin`, `cortana`, `maps`, `people`, `mixed-reality-portal` (`cortana`, `maps`, `people`, `mixed-reality-portal` cannot come back). Deleted Recall snapshots and app data never come back.
+
+Never change the registry, run `Remove-AppxPackage` or winget yourself, also when cclean fails or refuses. Other apps are removed in Windows Settings or with `apps remove`; the rule under "Installed apps" about entertainment holds here too.
+
+## Undo
+"Put it back": `cclean history --json` and take the run that did it (it has `changed_settings`, `removed_store_apps` or `removed_autostart`, and no `undo_of`; ask when more than one could be meant), then `cclean undo <run> --json`. It asks like debloat (exit 3). The answer does not mark admin items: when it has `diagnostic-data`, `recall` or `web-search`, say that a Windows admin prompt comes after the yes. Tell the user what `not_put_back` names: it stays. Store apps come back without their old data, and winget accepts the Store agreements for the user. Exit 2 says why nothing can be undone. Deleted files have no undo.
 
 ## Never
 - Never set or change `CCLEAN_HOME`, `LOCALAPPDATA`, `APPDATA` or `USERPROFILE` to get around a question or a refusal. `CCLEAN_HOME` moves only cclean's own state, not the folders that get cleaned.
@@ -63,6 +78,8 @@ A file in use stays: `result` `skipped`, the run is `done`, exit 0. Say how many
 | Earlier runs and open questions (`waiting`), or one run | `cclean history --json`, `cclean history <run> --json` |
 | What became of a question | `cclean history <plan> --json` |
 | Ask again about a waiting plan | `cclean answer <plan> --json` |
+| Windows extras that can go off | `cclean debloat --json` |
+| What an undo would do, without asking | `cclean plan undo <run> --json` |
 | Big files (default: the user profile, 100M, 50 files) | `cclean big [path...] --min-size 500M --limit 20 --json` |
 
 `run` and `clean` delete free items at once, for good. Use them only when the user asked to clean without seeing a plan first.

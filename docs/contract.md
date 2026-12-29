@@ -4,7 +4,7 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 ## Words
 - A **target** is something cclean knows, with a stable id (`temp`, `cargo-target`, `ai-models`).
 - An **item** is one thing found for a target: a folder or a file.
-- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. All targets are in group `clean` except `apps`, which is in group `apps`, and all have `undo` false. Only `windows-update-cache` has `admin` true; see [Admin rights](#admin-rights).
+- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. Targets are in group `clean`, except `apps` (group `apps`) and the [debloat items](#debloat) (group `debloat`). Only debloat items can have `undo` true. `windows-update-cache` and three debloat settings have `admin` true; see [Admin rights](#admin-rights).
 - An item that is not a file or folder of its own has a name as `path`: `Recycle Bin`.
 - An item has `target`, `path`, `bytes`, `approval` (`free` or `ask`) and `reason` (why it asks, else null).
 - Approval belongs to the item, not the target: one old and one fresh build folder differ.
@@ -117,11 +117,132 @@ Emptying removes only what was put in before the second in which the plan was ma
 ### Windows Update cache
 The job empties the folder and keeps it. It stops no service: files in use stay, and the item's `error` says how many (`skipped` when nothing was deleted, else `done`). While Windows waits for a restart to finish an update, the item is `failed` and nothing is deleted.
 
+## Debloat
+`cclean debloat` lists a fixed set of Windows extras, compiled into cclean: 16 settings and 19 built-in Store apps. `cclean debloat <id>...` turns the named settings off and removes the named apps, always after a yes (see [Approval](#approval)); `cclean plan debloat <id>...` only saves what that would do. It takes ids only. An id that is not on the list is a usage error. `check`, `clean` and `run` take none of them; naming one is a usage error that points at `debloat`. `list` names them with `group` `debloat`.
+
+Not on the list: the Store, Defender, Windows Update, codecs, drivers, runtimes, App Installer, Terminal, Notepad, Photos, Camera, language packs, Edge, everything entertainment, and apps that hold your own work only on this PC (Sticky Notes, Mail and Calendar, Sound Recorder). Windows Settings removes other apps. cclean turns off no Windows service or scheduled task, and restarts neither Explorer nor the PC.
+
+| Id | What goes | Admin | Undo |
+|---|---|---|---|
+| `advertising-id` | Apps using your advertising id | no | yes |
+| `start-suggestions` | Recommendations in Start | no | yes |
+| `suggested-apps` | Apps that Windows installs on its own | no | yes |
+| `settings-suggestions` | Suggested content in Settings | no | yes |
+| `windows-tips` | Tips as notifications | no | yes |
+| `lock-screen-tips` | Tips on the lock screen | no | yes |
+| `welcome-page` | The welcome page after updates | no | yes |
+| `finish-setup` | "Finish setting up your PC" screens | no | yes |
+| `explorer-ads` | Offers in File Explorer | no | yes |
+| `tailored-experiences` | Tips and ads based on diagnostic data | no | yes |
+| `app-launch-tracking` | Notes of which apps you start | no | yes |
+| `feedback-questions` | Feedback questions | no | yes |
+| `typing-data` | Typing and handwriting data | no | yes |
+| `diagnostic-data` | Optional diagnostic data | yes | yes |
+| `recall` | Recall snapshots of the screen (the saved ones are deleted) | yes | yes |
+| `web-search` | Web results in the search of Start | yes | yes |
+| `copilot-app` | Copilot app | no | yes |
+| `microsoft-365-copilot` | Microsoft 365 Copilot app | no | yes |
+| `bing-search-app` | Bing results in Windows Search | no | yes |
+| `news-app` | Microsoft News | no | yes |
+| `weather-app` | Weather | no | yes |
+| `get-help` | Get Help | no | yes |
+| `feedback-hub` | Feedback Hub | no | yes |
+| `phone-link` | Phone Link | no | yes |
+| `outlook-app` | Outlook (new) | no | yes |
+| `to-do` | Microsoft To Do | no | yes |
+| `power-automate` | Power Automate | no | yes |
+| `quick-assist` | Quick Assist | no | yes |
+| `family-safety` | Microsoft Family | no | yes |
+| `teams` | Microsoft Teams | no | yes |
+| `linkedin` | LinkedIn | no | yes |
+| `cortana` | Cortana | no | no |
+| `maps` | Windows Maps | no | no |
+| `people` | People | no | no |
+| `mixed-reality-portal` | Mixed Reality Portal | no | no |
+
+### Debloat list
+`kind` is `setting` or `store_app`. `state` is `on` or `off`: a setting is `off` when all its values are, a Store app when it is not installed. A Store app that Windows does not let be removed is left out. `unreadable` counts settings that could not be read, plus 1 when the Store apps could not be read. Here three of the 35 items:
+
+```json
+{"items":[{"id":"advertising-id","kind":"setting","title":"Advertising id for apps","why":"Apps can no longer use one number for you to choose ads. You still see ads, but they fit you less.","state":"on","admin":false,"undo":true},{"id":"diagnostic-data","kind":"setting","title":"Optional diagnostic data","why":"Windows no longer sends Microsoft the optional data about how you use this PC. It still sends the required part.","state":"on","admin":true,"undo":true},{"id":"phone-link","kind":"store_app","title":"Phone Link","why":"Messages, calls, notifications and photos of your phone are no longer shown on this PC. A new Windows account or a big update of Windows can bring it back.","state":"on","admin":false,"undo":true}],"unreadable":0}
+```
+
+### Debloat items
+In `plan`, `asked` and `history <plan>` a setting item has `change`: each registry value that is not off, with `key`, `name`, `from` and `to`. A missing value is null, a number a number, any other type `{"type","data"}`. A Store app item has `package`, the full name that was found; another one installed by the time of the yes is `skipped`. `path` is the title, `bytes` 0. Here `plan debloat advertising-id diagnostic-data phone-link`:
+
+```json
+{"plan":"p11","made_at_ms":1798524576879,"used_by":null,"items":[{"target":"advertising-id","path":"Advertising id for apps","bytes":0,"approval":"ask","reason":"It changes a setting of Windows.","change":[{"key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo","name":"Enabled","from":1,"to":0}]},{"target":"diagnostic-data","path":"Optional diagnostic data","bytes":0,"approval":"ask","reason":"It changes a setting of Windows.","change":[{"key":"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection","name":"AllowTelemetry","from":3,"to":1}]},{"target":"phone-link","path":"Phone Link","bytes":0,"approval":"ask","reason":"Data that the app kept only on this PC is deleted. `undo` gets the app back from the Store, and winget then accepts the agreements of the Store for you.","package":"Microsoft.YourPhone_1.0.0.0_x64__8wekyb3d8bbwe"}]}
+```
+
+The same without `plan` answers [asked](#asked), exit 3 (`{"asked":{"plan","state","items","window"}}`, items as above).
+
+What is off or not installed gets no item and is no error. When nothing is left, `--json` gives a run without items and nothing is asked:
+
+```json
+{"run":"r12","plan":"p15","state":"done","started_at_ms":1798524577804,"ended_at_ms":1798524577814,"freed_bytes":0,"items":[]}
+```
+
+### Changed settings and removed Store apps
+A run that changed settings has `changed_settings`, and one that removed Store apps `removed_store_apps`. Both are saved before the first change, so an interrupted run can be undone. An entry is there also when its change failed.
+
+```json
+{"run":"r9","plan":"p12","state":"done","started_at_ms":1798524576940,"ended_at_ms":1798524576980,"freed_bytes":0,"items":[{"target":"advertising-id","path":"Advertising id for apps","result":"done","freed_bytes":0,"error":null},{"target":"phone-link","path":"Phone Link","result":"done","freed_bytes":0,"error":null},{"target":"diagnostic-data","path":"Optional diagnostic data","result":"done","freed_bytes":0,"error":null}],"changed_settings":[{"target":"advertising-id","values":[{"key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo","name":"Enabled","from":1,"to":0}]},{"target":"diagnostic-data","values":[{"key":"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection","name":"AllowTelemetry","from":3,"to":1}]}],"removed_store_apps":[{"target":"phone-link","family":"Microsoft.YourPhone_8wekyb3d8bbwe","package":"Microsoft.YourPhone_1.0.0.0_x64__8wekyb3d8bbwe"}]}
+```
+
+A setting is `done` only after a read that shows the new value. One whose value is no longer as the plan says is `skipped`. An admin setting with an old value that cclean does not know, and so could not put back, is `failed` and left alone. A Store app is removed for this user only.
+
+## Undo
+`cclean undo <run>` puts back what a run changed, always after a yes: settings, Store apps that the Store still offers, and autostart entries that `leftovers` removed. `cclean plan undo <run>` only saves the plan. An undo is a plan with `undo_of` (part of what the yes covers) and gives a run of its own with `undo_of`. It is kept as long as the run is: the newest 200 runs.
+
+- A setting value is put back only while it still is what cclean wrote. When a value changes between the plan and the yes, the whole setting is `skipped`.
+- A Store app is installed again with winget from the Store, in its newest version and without its old data; winget accepts the agreements of the Store for you, and the question says so. An app that is there again is left alone.
+- An autostart entry is put back only when nothing with its name is there.
+- Deleted files, removed programs, and the apps that the Store no longer has (`cortana`, `maps`, `people`, `mixed-reality-portal`) do not come back.
+
+`not_put_back` names what stays, with a sentence, in the answer of `undo` and `plan undo` (absent when nothing stays). Here `undo` after `debloat advertising-id diagnostic-data phone-link`:
+
+```json
+{"asked":{"plan":"p13","state":"waiting","undo_of":"r9","items":[{"target":"advertising-id","path":"Advertising id for apps","bytes":0,"approval":"ask","reason":"It changes a setting of Windows back.","change":[{"key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo","name":"Enabled","from":0,"to":1}]},{"target":"diagnostic-data","path":"Optional diagnostic data","bytes":0,"approval":"ask","reason":"It changes a setting of Windows back.","change":[{"key":"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection","name":"AllowTelemetry","from":1,"to":3}]},{"target":"phone-link","path":"Phone Link","bytes":0,"approval":"ask","reason":"It installs the app again from the Store, in its newest version and without its old data. winget accepts the agreements of the Store for you."}],"window":"none"}}
+```
+
+`history <plan>` of it has `undo_of` too, and its run:
+
+```json
+{"run":"r10","plan":"p13","undo_of":"r9","state":"done","started_at_ms":1798524577223,"ended_at_ms":1798524577262,"freed_bytes":0,"items":[{"target":"advertising-id","path":"Advertising id for apps","result":"done","freed_bytes":0,"error":null},{"target":"phone-link","path":"Phone Link","result":"done","freed_bytes":0,"error":null},{"target":"diagnostic-data","path":"Optional diagnostic data","result":"done","freed_bytes":0,"error":null}],"changed_settings":[{"target":"advertising-id","values":[{"key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo","name":"Enabled","from":0,"to":1}]},{"target":"diagnostic-data","values":[{"key":"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection","name":"AllowTelemetry","from":1,"to":3}]}]}
+```
+
+`plan undo` of a run that also removed Windows Maps:
+
+```json
+{"plan":"p18","made_at_ms":1798524577970,"used_by":null,"items":[{"target":"advertising-id","path":"Advertising id for apps","bytes":0,"approval":"ask","reason":"It changes a setting of Windows back.","change":[{"key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo","name":"Enabled","from":0,"to":1}]}],"undo_of":"r13","not_put_back":[{"target":"maps","why":"The Store no longer has this app, so it cannot come back."}]}
+```
+
+These are usage errors (exit 2), with the message saying why: the run does not exist, is still going on, only deleted files or removed programs, is itself an undo, or has nothing left to put back (also after a successful undo).
+
+```json
+{"error":{"code":"usage","message":"run r9 has nothing left to put back"}}
+```
+```json
+{"error":{"code":"usage","message":"run r10 is itself an undo; `cclean debloat advertising-id diagnostic-data phone-link` turns off again what it put back"}}
+```
+```json
+{"error":{"code":"usage","message":"run r1 only deleted files or removed programs; deleted files and removed programs cannot come back"}}
+```
+
+### Limits of debloat and undo
+- Windows updates can turn settings on again, and a new account or a big update can bring Store apps back.
+- Recall deletes its saved snapshots, and app data is gone with its app; undo brings neither back.
+- On Windows Pro the required diagnostic data is always sent; `diagnostic-data` only stops the optional part.
+- Some changes show only after you sign in again.
+
 ## Commands
 | Command | Does | JSON document |
 |---|---|---|
 | `cclean check [target...]` | Looks at all or the named targets, changes nothing | [check](#check) |
 | `cclean list` | Names the targets without looking for files | [list](#list) |
+| `cclean debloat` | Lists the Windows extras that can go off, changes nothing | [debloat](#debloat-list) |
+| `cclean debloat <id>...`, `cclean plan debloat <id>...` | Asks for a yes to turn them off; `plan` only saves it | [asked](#asked), [plan](#plan) |
+| `cclean undo <run>`, `cclean plan undo <run>` | Asks for a yes to put back what a run changed; `plan` only saves it | [asked](#asked), [plan](#plan) |
 | `cclean apps` | Names the installed programs that can be removed | [apps](#apps) |
 | `cclean apps remove <app>...` | Asks for a yes to remove the named programs | [asked](#asked) |
 | `cclean plan apps remove <app>...` | Saves what that would do, changes nothing | [plan](#plan) |
@@ -136,7 +257,7 @@ The job empties the folder and keeps it. It stops no service: files in use stay,
 `--json` works in every position and gives exactly one JSON document on stdout. `--paths` adds the paths to text output. `--version` and `--help` print text.
 
 ## Approval
-- A **free** item is a safe cache or old build output. An **ask** item is everything else. An admin item always needs a yes, also when a saved plan calls it free.
+- A **free** item is a safe cache or old build output. An **ask** item is everything else. An admin item always needs a yes, also when a saved plan calls it free. Every debloat item and every undo asks; `run` and `clean` never take one.
 - In a terminal (stdin and stderr are terminals, no `--json`) `run`, `clean`, `apply` and `answer` show what they would do and ask `[y/N]`. That yes covers free and ask items. Anything but yes changes nothing and records nothing, so a waiting question stays open.
 - With `--json` or without a terminal the caller is never asked and there is no flag that says yes. `run`, and `clean` without a target, take only free items: they never ask and never answer `asked`. `clean <target...>` applies the free items of those targets at once and puts their ask items in a plan of their own, which waits. `apply <plan>` of a plan with an ask item waits as a whole, because a plan works once. The answer is [asked](#asked), exit 3.
 
@@ -168,7 +289,7 @@ The window is what runs the hidden command `ask <plan>` with a one-time ticket t
 ## Admin rights
 `cclean` runs as a normal user. After the yes, all admin items of a plan run after the other items in one short-lived elevated copy of cclean, behind one Windows prompt.
 
-The elevated copy (the hidden command `elevated`) accepts only the hash of a plan, a port, a one-time number and ids of admin targets that are compiled into cclean. It takes no path, command or registry key from an argument or a file. It goes on only when a run of that plan is going on and the admin targets of the plan are exactly the ids it got. It writes to no folder of the user and reports over `127.0.0.1`.
+The elevated copy (the hidden command `elevated`) accepts only the hash of a plan, a port, a one-time number and ids of admin targets that are compiled into cclean. It takes no path, command or registry key from an argument or a file. It goes on only when a run of that plan is going on and all the ids it got are among the admin targets of the plan (cclean leaves out a setting that changed since the plan). The values it writes for a [debloat](#debloat) setting are compiled in too; in an [undo](#undo) it takes the old value from the agreed plan, writes it only over the value that cclean wrote, and only when it is on the compiled list of old values. It writes to no folder of the user and reports over `127.0.0.1`.
 
 A declined prompt makes the admin items `failed`, with a sentence that says so. Limit: when another account gives its password at the prompt, the copy sees the folders of that account, finds no plan and does nothing; the items are `failed`. The approval above applies here too: a hostile program of the same user can replace the `cclean` program before the prompt.
 
@@ -178,13 +299,15 @@ A declined prompt makes the admin items `failed`, with a sentence that says so. 
 A **test home** is `CCLEAN_HOME` set and the folders of `USERPROFILE`, `LOCALAPPDATA` and `APPDATA` all existing inside it (real paths are compared), with no real Windows profile inside it. There:
 - No window opens and nothing is elevated.
 - `<CCLEAN_HOME>\stand-ins\answer.txt`, when it exists, is what a person types in the window. The call still answers `waiting` and exit 3; read `history <plan>` for the outcome. Without the file the question waits.
-- `<CCLEAN_HOME>\stand-ins\<id>.txt` (`admin-test.txt`, `windows-update-cache.txt`) holding `done` makes that admin job succeed without doing anything; else the item fails.
+- `<CCLEAN_HOME>\stand-ins\<id>.txt` (`admin-test.txt`, `windows-update-cache.txt`) holding `done` makes that admin job succeed without doing anything; else the item fails. An admin debloat setting needs no file: the stand-in copy writes it in the test key, and a file with other text makes it fail.
 - `<CCLEAN_HOME>\stand-ins\running.txt`, one program path or name per line, is the list of running programs for `uv-cache`, `cargo-registry` and `leftovers`. Without the file nothing runs. `running-models.txt`, one full path per line, is the programs that have an AI model loaded.
 - Installed programs are read from `HKCU\Software\cclean-test\<hash of the test home>`, subkeys `user`, `pc`, `pc32` and `Run` (the autostart values), never from the real keys. The hash is the first 32 hex digits of SHA-256 over the canonical path of `CCLEAN_HOME` in lower case (`\\?\c:\...`). Whoever fills the key removes it.
 - No uninstaller, `msiexec`, `winget`, `schtasks` or PowerShell is started. `stand-ins\uninstall.txt`, lines of `<id>=done|restart|cancelled|stays` (default `stays`), says what an uninstaller would have done; `stand-ins\started.txt` gets the command. Scheduled tasks are `stand-ins\tasks.xml`; `stand-ins\tasks-denied.txt` names those that cannot be deleted.
+- Windows settings are values below `<test key>\HKCU\...` and `<test key>\HKLM\...`, where the test key is the one above, also for the copy that stands in for the elevated one. The real keys are never read or written.
+- Store apps are `stand-ins\store-apps.txt`, one package full name per line (`<name>_<version>_<arch>_<resource>_<publisher>`; with `=stays` at the end, Windows cannot remove it). `stand-ins\store-refused.txt`, one Store id per line, names those that winget cannot install. No PowerShell and no winget starts; `stand-ins\started.txt` gets the command.
 - Downloads is `Downloads` in the profile, the Recycle Bin is the folder `<CCLEAN_HOME>\RecycleBin` (what is directly in it was put in when last changed), the Windows folder of the update cache is `<CCLEAN_HOME>\Windows` and `%PROGRAMDATA%` is `<CCLEAN_HOME>\ProgramData`.
 
-When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin item, no update cache item, no installed app and no leftover, no window opens, no stand-in is read, nothing is elevated and admin items fail with a sentence.
+When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin item, no update cache item, no installed app and no leftover, no debloat item and no undo of settings or Store apps, no window opens, no stand-in is read, nothing is elevated and admin items fail with a sentence.
 
 ## What a plan guarantees
 - `apply` acts only on paths that are in the plan. It looks for them again first; a path that is gone or no longer qualifies is `skipped`. What appeared as a new item is ignored.
@@ -200,7 +323,7 @@ When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin item, 
 - `freed_bytes` counts only files that are gone after their delete.
 
 ## Limits of that guarantee
-- Deletion is permanent: nothing goes to the Recycle Bin, and there is no undo.
+- Deletion is permanent: nothing goes to the Recycle Bin, and a delete has no undo. Only [debloat](#debloat) changes and removed autostart entries can be [undone](#undo).
 - A file of the uv cache or the pnpm store that is hard-linked into a `.venv` or `node_modules` frees no space when it goes from the cache, though `freed_bytes` counts it.
 - Only the default cache places are looked at: `UV_CACHE_DIR`, `PIP_CACHE_DIR`, `CARGO_HOME` and moved browser or editor profiles are not read.
 - A tool that starts after the check of running programs can meet a cache that is being deleted.

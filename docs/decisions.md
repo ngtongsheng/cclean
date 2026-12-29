@@ -299,3 +299,80 @@ Why: a test must never remove a real program.
 On top of "What a leftover is": the publisher of an installed app claims the folder of its name, an app counts only when its run item is `done` or it has none, and the folders of AI tools count as tool folders.
 
 Why: a maker's folder is shared by its apps, a declined or failed removal removed nothing, and models and settings outlive an app of the same name.
+
+## 2026-12-29 · Each debloat item is a target
+Each item has its own id in a group `debloat`. `debloat` alone lists and changes nothing; `debloat <id>...` takes ids only; `check`, `clean` and `run` never take one.
+
+Why: all of them ask, and the elevated copy accepts only compiled ids.
+
+Rejected: One target `debloat` with `--item`.
+
+## 2026-12-29 · A setting is a compiled list of registry values
+Key, name, off value, the values that count as off and, for admin ones, the old values that may be put back. An item that is off gives no change.
+
+Why: a stricter value than ours, such as `AllowTelemetry` 0, must not be raised.
+
+## 2026-12-29 · Admin settings are policy values only
+The normal cclean writes user settings. The elevated copy writes `HKLM\SOFTWARE\Policies` and `HKCU\Software\Policies` from compiled keys and values.
+
+Why: only admins can change those keys; a key the user can write could be a link that leads an admin program elsewhere.
+
+## 2026-12-29 · Old values are saved before the first write
+The plan holds `from` and `to`; a value that is no longer `from` skips the item; `done` needs a read after the write.
+
+Why: a crash in the middle can still be undone.
+
+## 2026-12-29 · Undo is a plan and a run of its own
+`undo_of` is inside the plan hash, it always asks, and a value goes back only while it still is what cclean wrote. The undo of an undo is a usage error.
+
+Why: a later change of the owner must not be overwritten.
+
+Rejected: Undo without a yes.
+
+## 2026-12-29 · Undo trusts only the old value from the run file
+Keys and names are compiled in. The elevated copy restores only values on the compiled list; an admin setting with another current value is not turned off.
+
+Why: any program of the user can write the run file.
+
+Rejected: A second store in `HKLM`.
+
+## 2026-12-29 · Store apps go for this user only
+`Remove-AppxPackage` by exact package family name; undo installs with `winget --source msstore`, which accepts the Store agreements. App data is gone, and the question says both.
+
+Why: the registry list of packages also holds old versions.
+
+Rejected: Removing for all users and from the Windows image.
+
+## 2026-12-29 · Apps the Store no longer offers are listed
+Cortana, Maps, People and Mixed Reality Portal, with `undo` false.
+
+Why: undo exists only where the app is still offered.
+
+## 2026-12-29 · What is never on the debloat list
+The Store, Defender, Windows Update, codecs, drivers, runtimes, App Installer, Terminal, Notepad, Photos, Camera, language packs, Edge, entertainment, and apps that hold the owner's work only on this PC.
+
+Why: removing a package deletes its local data.
+
+Rejected: Offering them with a warning.
+
+## 2026-12-29 · What tracking means
+Diagnostic data to the required minimum, tailored experiences, advertising id, app launch tracking, feedback questions, typing and inking data. No service or scheduled task, no widgets.
+
+Why: these are settings that can be set and set back.
+
+Rejected: Turning off DiagTrack.
+
+## 2026-12-29 · No restart of Explorer or the PC
+An item that shows only after signing in again says so.
+
+Why: a restart of Explorer closes the owner's folders.
+
+## 2026-12-29 · Undo also puts back autostart entries
+Those that `leftovers` removed, each only when nothing with its name is there.
+
+Why: the run saved them for this.
+
+## 2026-12-29 · Debloat in a test home
+Settings live below the test key, Store apps are a stand-in file. With a moved state folder there are no debloat items and no undo.
+
+Why: tests never touch real settings.

@@ -347,3 +347,49 @@ gone "yes deletes the leftover folders" "${leftovers[@]}"
 ! reg query "$apps_key\\Run" /v SmokeTool >/dev/null 2>&1 || fail "the Run value is still there"
 echo "pass  yes deletes the Run value"
 there "the folder of another app is kept" AppData/Roaming/Smoke\ Stays/keep.ini
+
+# Debloat and undo. The settings are values below the test key, the Store apps a stand-in file. The
+# copy that stands in for the elevated one writes the admin value.
+advertising="$apps_key\\HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo"
+collection="$apps_key\\HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection"
+reg add "$advertising" /v Enabled /t REG_DWORD /d 1 /f >/dev/null
+reg add "$collection" /v AllowTelemetry /t REG_DWORD /d 3 /f >/dev/null
+printf '%s\n' Microsoft.YourPhone_1.0.0.0_x64__8wekyb3d8bbwe >"$h/stand-ins/store-apps.txt"
+settings() { reg query "$apps_key\\HKCU" /s && reg query "$apps_key\\HKLM" /s; }
+# number <key> <name> <value as reg.exe shows it> <what>
+number() {
+  reg query "$1" /v "$2" | tr -d '\r' | grep -Eq "REG_DWORD +$3\$" || fail "$4"
+  echo "pass  $4"
+}
+start="$(settings)"
+
+expect 0 list --json
+has '"id":"phone-link","group":"debloat"' "list names the debloat items"
+expect 0 debloat --json
+has '"id":"advertising-id","kind":"setting"' "debloat lists the settings"
+has '"id":"phone-link","kind":"store_app"' "debloat lists the Store apps"
+[ "$(settings)" = "$start" ] || fail "the list changed a setting"
+
+expect 3 debloat advertising-id diagnostic-data phone-link --json
+has '"asked":{"plan":"p11"' "debloat waits for a yes"
+expect 0 history p11 --json
+has '"run":"r9"' "yes to debloat names its run"
+expect 0 history r9 --json
+has '"state":"done"' "debloat is done"
+number "$advertising" Enabled 0x0 "the user setting is off"
+number "$collection" AllowTelemetry 0x1 "the admin setting is off"
+! grep -Fq YourPhone "$h/stand-ins/store-apps.txt" || fail "the Store app is still there"
+echo "pass  the Store app is removed"
+
+expect 3 undo r9 --json
+has '"undo_of":"r9"' "undo waits for a yes"
+expect 0 history p12 --json
+has '"run":"r10"' "yes to the undo names its run"
+expect 0 history r10 --json
+has '"state":"done"' "the undo is done"
+[ "$(settings)" = "$start" ] || fail "undo did not put the settings back: $(settings)"
+echo "pass  undo puts the settings back as they were"
+grep -Fq Microsoft.YourPhone_ "$h/stand-ins/store-apps.txt" || fail "the Store app is not back"
+echo "pass  undo installs the Store app again"
+expect 2 undo r9 --json
+has 'nothing left to put back' "a second undo has nothing to do"
