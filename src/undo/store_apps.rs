@@ -93,6 +93,7 @@ pub(crate) fn install_store_apps(
             path: PathBuf::from(app.title),
             result,
             freed_bytes: 0,
+            freed_memory_bytes: None,
             error,
         });
         save(run)?;

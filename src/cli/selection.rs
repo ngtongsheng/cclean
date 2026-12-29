@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cclean::{
-    AI_MODELS, APPS, Approval, Group, Item, LEFTOVERS, ModelFile, ModelsReport, OLD_INSTALLERS,
-    Target, delete_models, find_items, is_autostart_entry, is_optimise, is_startup, listed_targets,
-    setting, store_app, targets,
+    AI_MODELS, APPS, Approval, Group, Item, LEFTOVERS, MEMORY, ModelFile, ModelsReport,
+    OLD_INSTALLERS, Target, delete_models, find_items, is_autostart_entry, is_optimise, is_startup,
+    listed_targets, setting, store_app, targets,
 };
 
 use super::CliError;
@@ -243,6 +243,13 @@ pub fn target_ids(
         return Err(CliError::Usage(format!(
             "\"{name}\" is not something to check or clean: `cclean optimise {name}` does it"
         )));
+    }
+    if names.iter().any(|name| name == MEMORY) {
+        return Err(CliError::Usage(
+            "\"memory\" is not something to check or clean: `cclean memory` lists the programs, and \
+             `cclean memory close <app>` closes one"
+                .to_owned(),
+        ));
     }
     let known: Vec<&str> = known.map(|target| target.id).collect();
     names

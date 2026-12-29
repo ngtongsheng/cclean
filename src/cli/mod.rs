@@ -11,6 +11,7 @@ mod elevated;
 mod history;
 mod layout;
 mod list;
+mod memory;
 mod optimise;
 mod output;
 mod plan;
@@ -78,6 +79,8 @@ pub enum Command {
     Debloat(debloat::DebloatArgs),
     /// List what starts at sign-in, or turn the named entries off or on
     Startup(startup::StartupArgs),
+    /// List which programs use the memory, or close the named ones
+    Memory(memory::MemoryArgs),
     /// Empty the DNS, icon and thumbnail caches
     Optimise(optimise::OptimiseArgs),
     /// Put back the Windows settings that a run changed
@@ -184,6 +187,7 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Apps(ref args) => apps::run(args, cli.json, cli.paths),
         Command::Debloat(ref args) => debloat::run(args, cli.json, cli.paths),
         Command::Startup(ref args) => startup::run(args, cli.json, cli.paths),
+        Command::Memory(ref args) => memory::run(args, cli.json, cli.paths),
         Command::Optimise(ref args) => optimise::run(args, cli.json, cli.paths),
         Command::Undo(ref args) => undo::run(args, cli.json, cli.paths),
         Command::Big(ref args) => big::run(args, cli.json),

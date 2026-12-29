@@ -52,6 +52,7 @@ pub(crate) fn apply_autostart(
             path: planned.path.clone(),
             result,
             freed_bytes: 0,
+            freed_memory_bytes: None,
             error,
         });
         save(run)?;

@@ -6,6 +6,7 @@ use clap::{Args, Subcommand};
 use super::CliError;
 use super::action::CleanArgs;
 use super::apps::{self, AppsAction};
+use super::memory::{self, MemoryAction};
 use super::optimise::{self, OptimiseArgs};
 use super::session::Session;
 use super::startup::{self, StartupAction};
@@ -31,6 +32,8 @@ pub enum PlanAction {
     Debloat(PlanDebloatArgs),
     /// Turning the named startup entries off or on
     Startup(PlanStartupArgs),
+    /// Closing the named programs
+    Memory(PlanMemoryArgs),
     /// The named optimise items, or all that is free
     Optimise(OptimiseArgs),
     /// Putting back the settings that a run changed
@@ -56,6 +59,12 @@ pub struct PlanStartupArgs {
     pub action: StartupAction,
 }
 
+#[derive(Debug, Args)]
+pub struct PlanMemoryArgs {
+    #[command(subcommand)]
+    pub action: MemoryAction,
+}
+
 pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let session = Session::from_env()?;
     let made = SystemTime::now();
@@ -79,6 +88,7 @@ pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
             }
             selection
         }
+        PlanAction::Memory(PlanMemoryArgs { action }) => memory::selection(action, &session)?,
         PlanAction::Optimise(args) => optimise::selection(&args.ids, &session)?,
         PlanAction::Undo(args) => return undo::save(args, &session, made, json, paths),
     };

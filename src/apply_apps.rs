@@ -114,6 +114,7 @@ fn remove(workplace: Workplace<'_>, known: &[RemovedApp], planned: &Item) -> Run
         path: planned.path.clone(),
         result,
         freed_bytes: folder.map_or(0, |folder| freed(folder, before)),
+        freed_memory_bytes: None,
         error,
     }
 }
@@ -159,6 +160,7 @@ fn entry(planned: &Item, result: ItemResult, error: impl Into<String>) -> RunIte
         path: planned.path.clone(),
         result,
         freed_bytes: 0,
+        freed_memory_bytes: None,
         error: Some(error.into()),
     }
 }

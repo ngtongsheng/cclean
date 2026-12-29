@@ -83,6 +83,7 @@ pub(crate) fn restore_entries(
             path: planned.path.clone(),
             result,
             freed_bytes: 0,
+            freed_memory_bytes: None,
             error,
         });
         save(run)?;

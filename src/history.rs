@@ -111,6 +111,9 @@ pub struct RunItem {
     pub path: PathBuf,
     pub result: ItemResult,
     pub freed_bytes: u64,
+    /// Only for a closed program: the memory that it used, never a part of `freed_bytes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freed_memory_bytes: Option<u64>,
     /// Why it was skipped or failed, or for a removed app that Windows wants a restart.
     pub error: Option<String>,
 }

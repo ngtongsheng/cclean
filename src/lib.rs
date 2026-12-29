@@ -2,6 +2,7 @@ pub mod apply;
 mod apply_apps;
 mod apply_autostart;
 mod apply_debloat;
+mod apply_memory;
 mod apply_models;
 mod apply_optimise;
 mod apply_startup;
@@ -13,6 +14,7 @@ pub mod debloat;
 pub mod disk;
 pub mod elevate;
 pub mod history;
+pub mod memory;
 pub mod models;
 mod optimise;
 pub mod plan;
@@ -48,6 +50,7 @@ pub use history::{
     ChangedSetting, ChangedStartup, History, ItemResult, RemovedApp, RemovedStoreApp, Run, RunItem,
     RunState, history, read_run,
 };
+pub use memory::{AppMemory, MemoryList, WSL, WhyNot, list_memory};
 pub use models::{
     LauncherUpdate, ModelClean, ModelCleanReport, ModelError, ModelFailure, ModelFile,
     ModelsReport, ProcessError, ProcessList, delete_models, list_models, running_model_paths,
@@ -61,8 +64,9 @@ pub use startup::{StartupEntry, StartupList, StartupSource, StartupState, list_s
 pub use state::{StateError, StateFolder};
 pub use target::{
     AI_MODELS, APPS, Approval, ApprovalRule, COMPONENT_CLEANUP, Effect, FLUSH_DNS, Group,
-    ICON_CACHE, Item, LEFTOVERS, ModelUse, OLD_INSTALLERS, PlannedApp, PlannedStartup, STARTUP,
-    STARTUP_PC, SYSTEM_FILES, Source, TRIM, Target, app_item, approval, is_optimise, is_startup,
-    listed_targets, setting_item, source, startup_item, store_app_item, targets,
+    ICON_CACHE, Item, LEFTOVERS, MEMORY, ModelUse, OLD_INSTALLERS, PlannedApp, PlannedStartup,
+    STARTUP, STARTUP_PC, SYSTEM_FILES, Source, TRIM, Target, app_item, approval, is_optimise,
+    is_startup, listed_targets, memory_item, setting_item, source, startup_item, store_app_item,
+    targets,
 };
 pub use undo::{NotPutBack, Undo, UndoError, find_undo};

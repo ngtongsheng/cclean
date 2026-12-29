@@ -21,7 +21,7 @@ use crate::roots::Roots;
 use crate::startup::StartupState;
 use crate::state::{StateError, StateFolder};
 use crate::target::{
-    ADMIN_TEST, APPS, COMPONENT_CLEANUP, Item, LEFTOVERS, SYSTEM_FILES, TRIM, is_optimise,
+    ADMIN_TEST, APPS, COMPONENT_CLEANUP, Item, LEFTOVERS, MEMORY, SYSTEM_FILES, TRIM, is_optimise,
     is_startup,
 };
 
@@ -158,6 +158,8 @@ pub fn find_undo(
     for item in run.items.iter().filter(|item| is_gone(item)) {
         let why = if item.target == APPS {
             "A removed program cannot come back."
+        } else if item.target == MEMORY {
+            "cclean does not start a closed program again; its owner does."
         } else if has_record(item) {
             continue;
         } else {
@@ -228,14 +230,14 @@ fn put_back_by(run: &Run) -> Vec<&'static str> {
     settings.chain(installed).collect()
 }
 
-/// Whether the run deleted or removed what this entry is about.
+/// Whether the run deleted, removed or closed what this entry is about.
 fn is_gone(item: &RunItem) -> bool {
     let is_done = item.result == ItemResult::Done && item.target != ADMIN_TEST;
     // A setting, a startup entry and what a repair works on are changed, not deleted.
     let is_changed = setting(&item.target).is_some()
         || is_startup(&item.target)
         || [SYSTEM_FILES, TRIM].contains(&item.target.as_str());
-    !is_changed && (is_done || item.freed_bytes > 0)
+    !is_changed && (is_done || item.freed_bytes > 0 || item.freed_memory_bytes.is_some())
 }
 
 fn only_deleted(run: &Run) -> bool {
@@ -243,7 +245,10 @@ fn only_deleted(run: &Run) -> bool {
         && run.removed_autostart.is_empty()
         && run.removed_store_apps.is_empty()
         && run.changed_startup.is_empty()
-        && run.items.iter().any(is_gone)
+        && run
+            .items
+            .iter()
+            .any(|item| is_gone(item) && item.target != MEMORY)
 }
 
 /// Whether all that is gone is what Windows makes again.

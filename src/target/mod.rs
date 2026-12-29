@@ -5,6 +5,7 @@ mod cache_folders;
 mod clean;
 mod debloat;
 mod installers;
+mod memory;
 mod optimise;
 mod startup;
 
@@ -24,6 +25,7 @@ pub use clean::{Source, source};
 pub(crate) use debloat::change_item;
 pub use debloat::{setting_item, store_app_item};
 pub(crate) use installers::{is_old_installer, old_installers};
+pub use memory::{MEMORY, memory_item};
 pub(crate) use optimise::optimise_item;
 pub use optimise::{COMPONENT_CLEANUP, FLUSH_DNS, ICON_CACHE, SYSTEM_FILES, TRIM, is_optimise};
 pub use startup::{PlannedStartup, STARTUP, STARTUP_PC, is_startup, startup_item};
@@ -56,6 +58,7 @@ pub enum Group {
     Debloat,
     Startup,
     Optimise,
+    Memory,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +129,7 @@ pub fn targets() -> impl Iterator<Item = &'static Target> {
         .chain(&debloat::TARGETS)
         .chain(&startup::TARGETS)
         .chain(&optimise::TARGETS)
+        .chain([&memory::TARGET])
 }
 
 /// The targets that cclean tells about.

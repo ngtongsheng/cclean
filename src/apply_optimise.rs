@@ -92,6 +92,7 @@ fn run_item(
         path: planned.path.clone(),
         result,
         freed_bytes,
+        freed_memory_bytes: None,
         error,
     }
 }

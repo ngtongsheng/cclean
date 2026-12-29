@@ -4,7 +4,7 @@ use std::path::Path;
 
 use cclean::{
     AI_MODELS, APPS, Approval, Effect, FLUSH_DNS, FoundStoreApp, Item, ItemResult, LEFTOVERS,
-    LauncherUpdate, Listing, ModelCleanReport, NotPutBack, OLD_INSTALLERS, OldValue, Plan,
+    LauncherUpdate, Listing, MEMORY, ModelCleanReport, NotPutBack, OLD_INSTALLERS, OldValue, Plan,
     PlannedApp, ProtectedPaths, Run, RunItem, RunState, SYSTEM_FILES, Setting, SettingChange,
     SettingsListing, StartupList, StoreApp, TRIM, Target, Topic, is_autostart_entry, is_startup,
     setting, store_app, targets,
@@ -12,6 +12,7 @@ use cclean::{
 
 use super::answer::WindowWord;
 use super::layout::{self, Block, Row};
+use super::memory;
 use super::optimise;
 use super::output::human_bytes;
 use super::startup;
@@ -26,7 +27,8 @@ pub struct Show {
     pub picks: bool,
 }
 
-/// Each file once: a model inside another folder that is listed too counts with the folder.
+/// Each file once: a model inside another folder that is listed too counts with the folder. The
+/// memory of a program is no space on a drive.
 pub fn counted(items: &[Item]) -> Vec<&Item> {
     let caches = ProtectedPaths::new(
         items
@@ -37,6 +39,7 @@ pub fn counted(items: &[Item]) -> Vec<&Item> {
     );
     items
         .iter()
+        .filter(|item| item.target != MEMORY)
         .filter(|item| item.target != AI_MODELS || !caches.protects(&item.path))
         .collect()
 }
@@ -69,6 +72,7 @@ fn rows<'a>(items: impl Iterator<Item = &'a Item> + Clone, show: Show) -> Vec<Ro
                 .clone()
                 .filter(|item| {
                     item.target == target.id
+                        && item.target != MEMORY
                         && planned_app(item).is_none()
                         // An empty leftover takes no space, but it can still be picked.
                         && (item.bytes > 0 || item.target == LEFTOVERS)
@@ -289,6 +293,8 @@ pub fn amount(items: &[Item]) -> String {
             ("Store app", "Store apps")
         } else if ids().all(is_startup) {
             ("startup entry", "startup entries")
+        } else if ids().all(|id| id == MEMORY) {
+            ("program", "programs")
         } else {
             ("item", "items")
         };
@@ -338,6 +344,7 @@ pub fn preview(
             continue;
         }
         text.push_str(&optimise::block(item));
+        text.push_str(&memory::block(item));
         if let Some(run) = undo_of {
             if let Some(app) = store_app(&item.target) {
                 text.push_str(&format!(
@@ -408,6 +415,8 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>, paths: bool) -> 
             "remove this"
         } else if ids().all(is_startup) {
             startup::asks_to(&plan.items)
+        } else if ids().all(|id| id == MEMORY) {
+            "close this"
         } else {
             "do this"
         }
@@ -419,6 +428,10 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>, paths: bool) -> 
         if is_startup(&item.target) {
             let block = startup::block(item, plan.undo_of.as_deref());
             text.push_str(&format!("{block}\n"));
+            continue;
+        }
+        if item.target == MEMORY {
+            text.push_str(&format!("{}\n", memory::block(item)));
             continue;
         }
         // The words of cclean, whatever the plan file says.
@@ -550,7 +563,7 @@ fn is_extra(id: &str) -> bool {
     setting(id).is_some()
         || store_app(id).is_some()
         || is_startup(id)
-        || [FLUSH_DNS, SYSTEM_FILES, TRIM].contains(&id)
+        || [FLUSH_DNS, MEMORY, SYSTEM_FILES, TRIM].contains(&id)
 }
 
 /// Whether these targets are such extras and nothing else, so that no space gets free.
@@ -681,6 +694,10 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
         }
         if is_startup(&item.target) {
             text.push_str(&startup::result(run, item, paint));
+            continue;
+        }
+        if item.target == MEMORY {
+            text.push_str(&memory::result(item, paint));
             continue;
         }
         if let Some(setting) = setting(&item.target) {
