@@ -501,6 +501,7 @@ fn only_the_newest_plans_are_kept() {
         newest: None,
         approval: Approval::Free,
         model: None,
+        app: None,
     };
     for _ in 0..52 {
         save_plan(&home.state, vec![item.clone()], None, SystemTime::now()).unwrap();

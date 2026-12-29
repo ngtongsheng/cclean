@@ -1,4 +1,5 @@
 pub mod apply;
+mod apply_apps;
 mod apply_models;
 pub mod approve;
 pub mod apps;
@@ -29,7 +30,7 @@ pub use big::{BigFile, BigReport, ParseSizeError, find_big_files, parse_size};
 pub use clean::ProtectedPaths;
 pub use disk::{Disk, disk_of};
 pub use elevate::{CopyError, Order, carry_out};
-pub use history::{History, ItemResult, Run, RunItem, RunState, history, read_run};
+pub use history::{History, ItemResult, RemovedApp, Run, RunItem, RunState, history, read_run};
 pub use models::{
     LauncherUpdate, ModelClean, ModelCleanReport, ModelError, ModelFailure, ModelFile,
     ModelsReport, ProcessError, ProcessList, delete_models, list_models, running_model_paths,
@@ -40,6 +41,6 @@ pub use roots::{MissingEnvVar, Roots};
 pub use scan::{Findings, Progress, find_items};
 pub use state::{StateError, StateFolder};
 pub use target::{
-    AI_MODELS, Approval, ApprovalRule, Effect, Group, Item, ModelUse, OLD_INSTALLERS, Source,
-    Target, approval, listed_targets, source, targets,
+    AI_MODELS, APPS, Approval, ApprovalRule, Effect, Group, Item, ModelUse, OLD_INSTALLERS,
+    PlannedApp, Source, Target, app_item, approval, listed_targets, source, targets,
 };

@@ -1,4 +1,5 @@
 use std::env;
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use crate::roots::Roots;
@@ -56,11 +57,29 @@ impl ProtectedPaths {
         Self { paths }
     }
 
+    /// Whether one of these paths fits.
+    pub(crate) fn any(&self, fits: impl Fn(&Path) -> bool) -> bool {
+        self.paths.iter().any(|path| fits(path))
+    }
+
     pub fn protects(&self, path: &Path) -> bool {
         let candidate = normalize_path(path);
         self.paths
             .iter()
             .any(|protected| is_within(&candidate, protected))
+    }
+}
+
+/// Tells whether a path is `folder` or lies in it. Also by the real paths, because either can be
+/// written with a link or a short name.
+pub(crate) fn lies_in(folder: &Path) -> impl Fn(&Path) -> bool {
+    let mut spellings = vec![folder.to_path_buf()];
+    spellings.extend(fs::canonicalize(folder));
+    let folder = ProtectedPaths::new(spellings);
+    move |path| {
+        path.is_absolute()
+            && (folder.protects(path)
+                || fs::canonicalize(path).is_ok_and(|real| folder.protects(&real)))
     }
 }
 

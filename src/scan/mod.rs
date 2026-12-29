@@ -166,6 +166,7 @@ fn item(found: &Found, now: SystemTime) -> Item {
         newest,
         approval: approval(target, newest, now),
         model: model.clone(),
+        app: None,
     }
 }
 

@@ -6,9 +6,10 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use cclean::{
-    ApplyError, Approval, Consent, Item, ModelUse, Place, Plan, ProtectedPaths, QuestionState,
-    Roots, Run, StateError, StateFolder, Ticket, Workplace, apply, decline, find_items, history,
-    make_ticket, plan_hash, question_state, read_plan, save_plan, take_ticket, waiting_plans,
+    ApplyError, Approval, Consent, Item, ModelUse, Place, Plan, PlannedApp, ProtectedPaths,
+    QuestionState, Roots, Run, StateError, StateFolder, Ticket, Workplace, apply, decline,
+    find_items, history, make_ticket, plan_hash, question_state, read_plan, save_plan, take_ticket,
+    waiting_plans,
 };
 use serde_json::{Value, json};
 use shared_roots::roots;
@@ -166,6 +167,14 @@ fn full_plan() -> Plan {
                 active: Some(false),
                 launchers: vec![PathBuf::from("start.bat")],
             }),
+            app: Some(PlannedApp {
+                id: "user/Tool".to_owned(),
+                publisher: Some("Publisher".to_owned()),
+                version: Some("1.2".to_owned()),
+                program: "un.exe /S".to_owned(),
+                uninstall: Some("un.exe".to_owned()),
+                quiet_uninstall: Some("un.exe /S".to_owned()),
+            }),
         }],
         repoint_to: Some(PathBuf::from("b.gguf")),
     }
@@ -178,7 +187,7 @@ fn every_saved_field_but_two_changes_the_hash() {
     let saved = serde_json::to_value(&plan).unwrap();
     let mut places = Vec::new();
     leaves(&saved, "", &mut places);
-    assert_eq!(places.len(), 12, "{places:?}");
+    assert_eq!(places.len(), 18, "{places:?}");
 
     for place in places {
         let mut changed = saved.clone();

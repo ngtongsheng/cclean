@@ -45,8 +45,8 @@ fn every_target_says_why() {
 #[test]
 fn every_folder_target_has_a_folder() {
     let roots = roots(PathBuf::from("local"), PathBuf::from("profile"));
-    // Models are chosen one by one and are not found as a folder.
-    for target in targets().filter(|target| target.id != "ai-models") {
+    // Models and apps are chosen one by one and are not found as a folder.
+    for target in targets().filter(|target| !["ai-models", "apps"].contains(&target.id)) {
         assert!(source(target, &roots).is_some(), "no folder: {}", target.id);
     }
 }
@@ -153,6 +153,7 @@ fn json_has_the_agreed_fields() {
         newest: None,
         approval: Approval::Free,
         model: None,
+        app: None,
     };
     let ask = Item {
         approval: Approval::Ask {

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize, Serializer};
 
 pub use active::{ProcessError, ProcessList, running_model_paths};
-pub(crate) use active::{active_model_paths, paths_match};
+pub(crate) use active::{active_model_paths, model_programs, paths_match};
 pub(crate) use delete::ACTIVE_ERROR;
 pub use delete::delete_models;
 pub use discover::list_models;

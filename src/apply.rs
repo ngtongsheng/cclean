@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::apply_apps::apply_apps;
 use crate::apply_models::apply_models;
 use crate::approve::Place;
 use crate::clean::{
@@ -20,7 +21,8 @@ use crate::roots::Roots;
 use crate::scan::find_items;
 use crate::state::{RUNS, StateError, StateFolder, unix_ms};
 use crate::target::{
-    AI_MODELS, Approval, Item, Source, Target, approval, needs_admin, source, targets, tool_cache,
+    AI_MODELS, APPS, Approval, Item, Source, Target, approval, needs_admin, source, targets,
+    tool_cache,
 };
 
 /// Who agreed to the plan.
@@ -157,6 +159,7 @@ pub fn apply(
         freed_bytes: 0,
         items: Vec::new(),
         launcher_updates: Vec::new(),
+        apps: Vec::new(),
     })?;
     mark_used(state, &mut plan, &run.run)?;
     on_saved(&run);
@@ -167,6 +170,8 @@ pub fn apply(
         .iter()
         .cloned()
         .partition(|item| needs_admin(&item.target));
+    let (apps, others): (Vec<Item>, Vec<Item>) =
+        others.into_iter().partition(|item| item.target == APPS);
     let (models, folders): (Vec<Item>, Vec<Item>) = others
         .into_iter()
         .partition(|item| item.target == AI_MODELS);
@@ -205,6 +210,14 @@ pub fn apply(
         run.items.extend(outcome.entries);
         save_run(state, &run)?;
         on_saved(&run);
+    }
+
+    if !apps.is_empty() {
+        deleted_something |= apply_apps(workplace, &apps, &mut run, |run| {
+            save_run(state, run)?;
+            on_saved(run);
+            Ok(())
+        })?;
     }
 
     // Last and in one call, so that Windows asks once. What they do is compiled into cclean, so
@@ -282,9 +295,9 @@ pub fn check_usable(
 }
 
 /// Whether a person has to say yes before this item is done. The plan file can be edited, and
-/// admin rights are never free.
+/// admin rights and apps are never free.
 pub fn needs_yes(item: &Item) -> bool {
-    item.approval != Approval::Free || needs_admin(&item.target)
+    item.approval != Approval::Free || item.target == APPS || needs_admin(&item.target)
 }
 
 /// The state folder, also in the spelling it has when it is reached through an item:

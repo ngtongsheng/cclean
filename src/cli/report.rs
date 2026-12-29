@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use cclean::{
-    AI_MODELS, Approval, Effect, Item, ItemResult, LauncherUpdate, Listing, ModelCleanReport,
-    OLD_INSTALLERS, Plan, ProtectedPaths, Run, RunItem, RunState, Target, targets,
+    AI_MODELS, APPS, Approval, Effect, Item, ItemResult, LauncherUpdate, Listing, ModelCleanReport,
+    OLD_INSTALLERS, Plan, PlannedApp, ProtectedPaths, Run, RunItem, RunState, Target, targets,
 };
 
 use super::answer::WindowWord;
@@ -62,7 +62,9 @@ fn rows<'a>(items: impl Iterator<Item = &'a Item> + Clone, show: Show) -> Vec<Ro
         .filter_map(|target| {
             let mut found: Vec<&Item> = items
                 .clone()
-                .filter(|item| item.target == target.id && item.bytes > 0)
+                .filter(|item| {
+                    item.target == target.id && planned_app(item).is_none() && item.bytes > 0
+                })
                 .collect();
             if found.is_empty() {
                 return None;
@@ -158,6 +160,9 @@ pub fn amount(items: &[Item]) -> String {
         1 => "1 item".to_owned(),
         count => format!("{count} items"),
     };
+    if bytes == 0 && items.iter().any(|item| planned_app(item).is_some()) {
+        return format!("{count}, size unknown");
+    }
     format!("{count}, {}", human_bytes(bytes))
 }
 
@@ -173,6 +178,11 @@ pub fn preview(
         models: true,
     };
     let mut text = items(chosen, show, paint);
+    for item in chosen {
+        if let Some(app) = planned_app(item) {
+            text.push_str(&app_block(item, app));
+        }
+    }
     let admin = admin_note(chosen);
     if text.is_empty() && admin.is_empty() {
         text.push_str("Nothing that takes space.\n");
@@ -192,18 +202,20 @@ pub fn preview(
 
 /// A plan as the yes window shows it: each item with its reason, then what all of it means.
 pub fn question(plan: &Plan, models: Option<&ModelCleanReport>) -> String {
-    let mut text = format!("cclean asks: may it delete this? (plan {})\n\n", plan.plan);
+    let removes_apps = plan.items.iter().any(|item| planned_app(item).is_some());
+    let verb = if removes_apps { "remove" } else { "delete" };
+    let mut text = format!("cclean asks: may it {verb} this? (plan {})\n\n", plan.plan);
     for item in &plan.items {
-        let reason = match &item.approval {
-            Approval::Free => "This is safe to clean.",
-            Approval::Ask { reason } => reason,
-        };
+        if let Some(app) = planned_app(item) {
+            text.push_str(&format!("{}\n", app_block(item, app)));
+            continue;
+        }
         text.push_str(&format!(
             "{}\n  Path: {}\n  Size: {}\n  Why it asks: {}\n\n",
             one_line(title(&item.target)),
             one_line(&item.path.to_string_lossy()),
             human_bytes(item.bytes),
-            one_line(reason)
+            one_line(reason(item))
         ));
     }
     if let Some(models) = models {
@@ -234,6 +246,36 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>) -> String {
     text.push_str(&admin_note(&plan.items));
     text.push_str(&format!("Total: {}.\n", amount(&plan.items)));
     text
+}
+
+fn reason(item: &Item) -> &str {
+    match &item.approval {
+        Approval::Free => "This is safe to clean.",
+        Approval::Ask { reason } => reason,
+    }
+}
+
+/// The app that this item removes. A plan file can be edited, so an app in another target does not
+/// count: it would hide the path that is deleted.
+fn planned_app(item: &Item) -> Option<&PlannedApp> {
+    item.app.as_ref().filter(|_| item.target == APPS)
+}
+
+/// An app that would be removed and the program that does it. All of it is text of the app.
+fn app_block(item: &Item, app: &PlannedApp) -> String {
+    let known = |text: &Option<String>| one_line(text.as_deref().unwrap_or("unknown"));
+    let size = match item.bytes {
+        0 => "unknown".to_owned(),
+        bytes => human_bytes(bytes),
+    };
+    format!(
+        "{}\n  Publisher: {}\n  Version: {}\n  Size: {size}\n  Runs: {}\n  Why it asks: {}\n",
+        one_line(&item.path.to_string_lossy()),
+        known(&app.publisher),
+        known(&app.version),
+        one_line(&app.program),
+        one_line(reason(item))
+    )
 }
 
 /// The titles of the targets of `items` that fit, each once.
@@ -296,6 +338,11 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
     let mut text = layout::blocks(&[block], paint);
     text.push_str(&left(run));
     for item in &run.items {
+        if item.target == APPS && item.result == ItemResult::Done {
+            let restart = item.error.as_deref().unwrap_or_default();
+            let line = format!("Removed: {}. {restart}", item.path.display());
+            text.push_str(&format!("{}\n", one_line(line.trim_end())));
+        }
         if item.result == ItemResult::Failed {
             let line = format!(
                 "Failed: {}: {}: {}",
@@ -303,7 +350,7 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
                 item.path.display(),
                 item.error.as_deref().unwrap_or("no reason given")
             );
-            text.push_str(&format!("{}\n", paint.bad(&line)));
+            text.push_str(&format!("{}\n", paint.bad(&one_line(&line))));
         }
     }
     for update in &run.launcher_updates {
@@ -327,7 +374,11 @@ fn left(run: &Run) -> String {
             in_use += 1;
             continue;
         }
-        let reason = format!("{}: {error}", title(&item.target));
+        let reason = if item.target == APPS {
+            one_line(&format!("{}: {error}", item.path.display()))
+        } else {
+            format!("{}: {error}", title(&item.target))
+        };
         match others.iter_mut().find(|(known, _)| *known == reason) {
             Some((_, count)) => *count += 1,
             None => others.push((reason, 1)),

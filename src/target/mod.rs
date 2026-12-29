@@ -1,4 +1,5 @@
 mod approval;
+mod apps;
 mod build_proof;
 mod cache_folders;
 mod clean;
@@ -10,6 +11,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 pub use approval::{Approval, approval};
+pub use apps::{APPS, PlannedApp, app_item};
 pub use build_proof::BuildFolder;
 pub(crate) use clean::{ADMIN_TEST, DeleteOrder, UPDATE_CACHE, tool_cache, update_cache_folder};
 pub use clean::{AI_MODELS, OLD_INSTALLERS};
@@ -40,6 +42,7 @@ pub struct Target {
 #[serde(rename_all = "snake_case")]
 pub enum Group {
     Clean,
+    Apps,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +76,9 @@ pub struct Item {
     /// Only for the items of `ai-models`.
     #[serde(flatten)]
     pub model: Option<ModelUse>,
+    /// Only for the items of `apps`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<PlannedApp>,
 }
 
 /// Who uses a model file.
@@ -86,7 +92,7 @@ pub struct ModelUse {
 
 /// Every target, also the hidden ones, in the order it is listed.
 pub fn targets() -> impl Iterator<Item = &'static Target> {
-    clean::TARGETS.iter()
+    clean::TARGETS.iter().chain([&apps::TARGET])
 }
 
 /// The targets that cclean tells about.

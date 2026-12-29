@@ -5,6 +5,7 @@ use clap::{Args, Subcommand};
 
 use super::CliError;
 use super::action::CleanArgs;
+use super::apps::{self, AppsAction};
 use super::session::Session;
 use super::style::Paint;
 use super::{output, report, selection};
@@ -21,17 +22,26 @@ pub enum PlanAction {
     Run,
     /// The named targets, or all that is free
     Clean(CleanArgs),
+    /// The named installed apps
+    Apps(PlanAppsArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct PlanAppsArgs {
+    #[command(subcommand)]
+    pub action: AppsAction,
 }
 
 pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
-    let all_free = CleanArgs::default();
-    let wanted = match &args.action {
-        PlanAction::Run => &all_free,
-        PlanAction::Clean(clean) => clean,
-    };
     let session = Session::from_env()?;
     let made = SystemTime::now();
-    let selection = selection::items(wanted, &session, made, json)?;
+    let selection = match &args.action {
+        PlanAction::Run => selection::items(&CleanArgs::default(), &session, made, json)?,
+        PlanAction::Clean(clean) => selection::items(clean, &session, made, json)?,
+        PlanAction::Apps(PlanAppsArgs {
+            action: AppsAction::Remove(remove),
+        }) => apps::selection(&remove.apps, &session)?,
+    };
     let preview = preview_models(
         &session.roots,
         &session.protected,

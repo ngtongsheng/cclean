@@ -28,11 +28,11 @@ impl fmt::Display for ProcessError {
 
 impl std::error::Error for ProcessError {}
 
-/// A path is relative when the working folder of its process is unknown.
-pub fn running_model_paths() -> Result<Vec<PathBuf>, ProcessError> {
+fn read_processes() -> Result<System, ProcessError> {
     let system = System::new_with_specifics(
         RefreshKind::nothing().with_processes(
             ProcessRefreshKind::nothing()
+                .with_exe(UpdateKind::Always)
                 .with_cmd(UpdateKind::Always)
                 .with_cwd(UpdateKind::Always),
         ),
@@ -42,6 +42,32 @@ pub fn running_model_paths() -> Result<Vec<PathBuf>, ProcessError> {
     if system.processes().is_empty() {
         return Err(ProcessError("it is empty".to_owned()));
     }
+    Ok(system)
+}
+
+/// The programs that run with a model, and these models.
+pub(crate) fn model_programs() -> Result<Vec<PathBuf>, ProcessError> {
+    let system = read_processes()?;
+    let mut paths = Vec::new();
+    for process in system.processes().values() {
+        let models = parse_model_args(process.cmd(), process.cwd());
+        if models.is_empty() {
+            continue;
+        }
+        let program = process
+            .exe()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .or_else(|| process.cmd().first().map(PathBuf::from));
+        paths.extend(program);
+        paths.extend(models);
+    }
+    Ok(paths)
+}
+
+/// A path is relative when the working folder of its process is unknown.
+pub fn running_model_paths() -> Result<Vec<PathBuf>, ProcessError> {
+    let system = read_processes()?;
 
     let mut paths: Vec<PathBuf> = Vec::new();
     for process in system.processes().values() {

@@ -31,9 +31,19 @@ pub fn run(args: &CleanArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let session = Session::from_env()?;
     let made = SystemTime::now();
     let selection = selection::items(args, &session, made, json)?;
+    carry_out(&session, selection, made, json, paths)
+}
 
+/// Asks what has to be asked and does the rest. `made` is the time from before the selection.
+pub fn carry_out(
+    session: &Session,
+    selection: Selection,
+    made: SystemTime,
+    json: bool,
+    paths: bool,
+) -> Result<(), CliError> {
     if !prompt::can_ask(json) {
-        return without_person(&session, selection, made, json, paths);
+        return without_person(session, selection, made, json, paths);
     }
     if selection.items.is_empty() {
         return output::line("Nothing to clean.");
@@ -52,7 +62,7 @@ pub fn run(args: &CleanArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let plan = save_plan(&session.state, selection.items, selection.repoint_to, made)?;
     // The plan holds the items that were shown, whatever is in its file by now.
     let consent = Consent::Person(plan_hash(&plan)?);
-    apply::execute(&session, &plan.plan, consent, json, paths)
+    apply::execute(session, &plan.plan, consent, json, paths)
 }
 
 /// Free items are done at once. Those that need a yes go into a plan of their own, which waits.

@@ -68,8 +68,8 @@ pub enum Command {
     History(history::HistoryArgs),
     /// List the targets without looking for files
     List,
-    /// List the installed apps that may be removed, and change nothing
-    Apps,
+    /// List the installed apps that may be removed, or remove the named ones
+    Apps(apps::AppsArgs),
     /// List files at or above a size threshold without deleting anything
     Big(big::BigArgs),
 }
@@ -168,7 +168,7 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Elevated(ref args) => elevated::run(args),
         Command::History(ref args) => history::run(args, cli.json, cli.paths),
         Command::List => list::run(cli.json),
-        Command::Apps => apps::run(cli.json, cli.paths),
+        Command::Apps(ref args) => apps::run(args, cli.json, cli.paths),
         Command::Big(ref args) => big::run(args, cli.json),
     }
 }

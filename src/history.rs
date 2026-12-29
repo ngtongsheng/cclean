@@ -22,6 +22,23 @@ pub struct Run {
     /// Scripts that now point at another model, and where the old text of each was saved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub launcher_updates: Vec<LauncherUpdate>,
+    /// The apps to remove. Saved before the first uninstaller starts, because one can restart
+    /// the PC, and the registry no longer has an app that is gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<RemovedApp>,
+}
+
+/// What is known about an app before its uninstaller starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedApp {
+    /// As in the plan: `user/`, `pc/` or `pc32/` and the key.
+    pub id: String,
+    pub name: String,
+    /// The name of its registry key.
+    pub key: String,
+    pub folder: Option<PathBuf>,
+    /// `None` when a program of Windows removes it.
+    pub uninstaller_folder: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,7 +61,7 @@ pub struct RunItem {
     pub path: PathBuf,
     pub result: ItemResult,
     pub freed_bytes: u64,
-    /// Why it was skipped or failed.
+    /// Why it was skipped or failed, or for a removed app that Windows wants a restart.
     pub error: Option<String>,
 }
 

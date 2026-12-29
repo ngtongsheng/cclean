@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cclean::{
-    AI_MODELS, Approval, Group, Item, ModelFile, ModelsReport, OLD_INSTALLERS, Target,
+    AI_MODELS, APPS, Approval, Group, Item, ModelFile, ModelsReport, OLD_INSTALLERS, Target,
     delete_models, find_items, listed_targets, targets,
 };
 
@@ -160,8 +160,8 @@ fn report(found: &[Item]) -> ModelsReport {
     }
 }
 
-/// The ids of `names`, which have to be among `known`. Without a name all listed targets that are
-/// for cleaning.
+/// The ids of `names`, which have to be cleaning targets among `known`. Without a name all listed
+/// ones.
 pub fn target_ids(
     names: &[String],
     known: impl Iterator<Item = &'static Target>,
@@ -171,6 +171,13 @@ pub fn target_ids(
             .filter(|target| target.group == Group::Clean)
             .map(|target| target.id)
             .collect());
+    }
+    if names.iter().any(|name| name == APPS) {
+        return Err(CliError::Usage(
+            "apps are removed by name: `cclean apps` lists them, and `cclean apps remove <app>` \
+             removes one"
+                .to_owned(),
+        ));
     }
     let known: Vec<&str> = known.map(|target| target.id).collect();
     names
@@ -187,6 +194,7 @@ pub fn target_ids(
 
 fn unknown(name: &str) -> CliError {
     let closest = listed_targets()
+        .filter(|target| target.group == Group::Clean)
         .map(|target| target.id)
         .min_by_key(|id| distance(name, id))
         .map_or_else(String::new, |id| format!("; did you mean \"{id}\"?"));

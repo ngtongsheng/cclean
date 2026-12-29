@@ -6,12 +6,14 @@ use std::path::{Path, PathBuf};
 
 use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
 
-use super::protect::ProtectedPaths;
+use super::protect::lies_in;
 use crate::approve::Place;
-use crate::models::ProcessError;
+use crate::models::{ProcessError, model_programs};
 
 /// The running programs of a test home, one full path or name per line.
 const STAND_IN: &str = "stand-ins/running.txt";
+/// The same for programs that run with an AI model, and for the files of these models.
+const MODELS_STAND_IN: &str = "stand-ins/running-models.txt";
 
 /// The program files that run now. One whose path Windows does not tell is only a name.
 pub(crate) fn running_programs(place: &Place) -> Result<Vec<PathBuf>, ProcessError> {
@@ -19,6 +21,14 @@ pub(crate) fn running_programs(place: &Place) -> Result<Vec<PathBuf>, ProcessErr
         Place::TestHome(home) => programs_from_file(&home.join(STAND_IN)),
         // A moved state folder does not move the caches, so the real programs count.
         Place::Pc | Place::MovedState => programs_of_this_pc(),
+    }
+}
+
+/// The programs that run with an AI model, and these models.
+pub(crate) fn running_models(place: &Place) -> Result<Vec<PathBuf>, ProcessError> {
+    match place {
+        Place::TestHome(home) => programs_from_file(&home.join(MODELS_STAND_IN)),
+        Place::Pc | Place::MovedState => model_programs(),
     }
 }
 
@@ -63,15 +73,7 @@ pub(crate) fn program_using<'a>(
     tools: &[&str],
     folder: &Path,
 ) -> Option<&'a Path> {
-    // Also by its real path, because a program can be started through a link or a short name.
-    let mut spellings = vec![folder.to_path_buf()];
-    spellings.extend(fs::canonicalize(folder));
-    let folder = ProtectedPaths::new(spellings);
-    let lies_inside = |program: &Path| {
-        program.is_absolute()
-            && (folder.protects(program)
-                || fs::canonicalize(program).is_ok_and(|real| folder.protects(&real)))
-    };
+    let lies_inside = lies_in(folder);
     let is_tool = |program: &Path| {
         program
             .file_stem()
