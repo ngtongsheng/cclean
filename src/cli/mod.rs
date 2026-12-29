@@ -7,7 +7,7 @@ pub(crate) mod check;
 mod choose;
 pub(crate) mod debloat;
 mod elevated;
-mod explore;
+pub(crate) mod explore;
 mod history;
 mod layout;
 mod list;

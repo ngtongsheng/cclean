@@ -7,7 +7,8 @@ use std::thread::{self, JoinHandle};
 use std::time::SystemTime;
 
 use cclean::{
-    Disk, Findings, Item, Packages, STORE_APPS, SettingsListing, disk_of, list_settings, package_of,
+    Disk, Findings, FolderSizes, Item, Packages, STORE_APPS, SettingsListing, disk_of,
+    list_settings, package_of,
 };
 
 use super::apps;
@@ -36,6 +37,8 @@ pub enum Answer {
         findings: Findings,
         made: SystemTime,
     },
+    /// The sizes of all folders below the one that Explore read.
+    Explored { reading: u64, sizes: FolderSizes },
     /// The installed apps, or why they could not be read.
     Apps {
         reading: u64,

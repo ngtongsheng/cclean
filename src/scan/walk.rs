@@ -126,12 +126,21 @@ fn spawn_measure<'s>(
 type Tree = Mutex<Vec<(PathBuf, usize, u64)>>;
 
 /// The bytes of everything in and below `start` and every folder below it, and how many folders
-/// could not be read.
-pub(crate) fn measure_folders(start: &Path) -> (HashMap<PathBuf, u64>, u64) {
+/// could not be read. `tell` gets the folders and bytes read so far after each folder.
+pub(crate) fn measure_folders(
+    start: &Path,
+    tell: &(dyn Fn(u64, u64) + Sync),
+) -> (HashMap<PathBuf, u64>, u64) {
     let tree = Tree::new(vec![(start.to_path_buf(), 0, 0)]);
     let unreadable = AtomicU64::new(0);
+    let (folders_read, bytes_read) = (AtomicU64::new(0), AtomicU64::new(0));
+    let done = |bytes| {
+        let folders = folders_read.fetch_add(1, Ordering::Relaxed) + 1;
+        let bytes = bytes_read.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        tell(folders, bytes);
+    };
     rayon::in_place_scope(|scope| {
-        spawn_folder(scope, start.to_path_buf(), 0, &tree, &unreadable);
+        spawn_folder(scope, start.to_path_buf(), 0, &tree, &unreadable, &done);
     });
     let mut folders = tree.into_inner().expect(PANICKED);
     for place in (1..folders.len()).rev() {
@@ -151,6 +160,7 @@ fn spawn_folder<'s>(
     place: usize,
     tree: &'s Tree,
     unreadable: &'s AtomicU64,
+    done: &'s (dyn Fn(u64) + Sync),
 ) {
     scope.spawn(move |scope| {
         let mut own = 0;
@@ -163,11 +173,12 @@ fn spawn_folder<'s>(
                 let child = folders.len();
                 folders.push((path.clone(), place, 0));
                 drop(folders);
-                spawn_folder(scope, path, child, tree, unreadable);
+                spawn_folder(scope, path, child, tree, unreadable, done);
             }
         });
         tree.lock().expect(PANICKED)[place].2 += own;
         unreadable.fetch_add(failed, Ordering::Relaxed);
+        done(own);
     });
 }
 

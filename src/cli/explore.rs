@@ -208,7 +208,7 @@ fn files_text(doc: &FilesDoc) -> String {
     text
 }
 
-fn unread(skipped_dirs: u64) -> String {
+pub(crate) fn unread(skipped_dirs: u64) -> String {
     match skipped_dirs {
         0 => String::new(),
         1 => "\n1 folder could not be read.\n".to_owned(),
@@ -216,7 +216,7 @@ fn unread(skipped_dirs: u64) -> String {
     }
 }
 
-fn refused(err: StartError) -> CliError {
+pub(crate) fn refused(err: StartError) -> CliError {
     let quoted = |path: &Path| format!("\"{}\"", path.display());
     let message = match err {
         StartError::Missing(path) => format!("there is no folder {}", quoted(&path)),
@@ -237,7 +237,7 @@ fn refused(err: StartError) -> CliError {
     CliError::Usage(one_line(&message))
 }
 
-fn unreadable(folder: &Path, err: &std::io::Error) -> CliError {
+pub(crate) fn unreadable(folder: &Path, err: &std::io::Error) -> CliError {
     let message = format!("could not read \"{}\": {err}", folder.display());
     CliError::Failed(one_line(&message))
 }
@@ -250,16 +250,8 @@ fn text(doc: &FolderDoc, paths: bool, paint: Paint) -> String {
     );
     let mut text = format!("{}\n", paint.heading(&heading));
     for entry in doc.entries.iter().map(|listed| listed.found) {
-        let name = match entry.path.file_name() {
-            Some(name) if !paths => name,
-            _ => entry.path.as_os_str(),
-        };
-        let slash = match entry.kind {
-            EntryKind::Folder => "\\",
-            EntryKind::File | EntryKind::Link => "",
-        };
-        let (size, name) = (human_bytes(entry.bytes), one_line(&name.to_string_lossy()));
-        text.push_str(&format!("  {size:>9}  {name}{slash}\n"));
+        let (size, name) = (human_bytes(entry.bytes), entry_name(entry, paths));
+        text.push_str(&format!("  {size:>9}  {name}\n"));
     }
     match doc.total_entries - doc.entries.len() {
         0 => {}
@@ -268,6 +260,19 @@ fn text(doc: &FolderDoc, paths: bool, paint: Paint) -> String {
     }
     text.push_str(&unread(doc.skipped_dirs));
     text
+}
+
+/// The name of an entry on one line, or with `full` its path. A folder ends in a separator.
+pub(crate) fn entry_name(entry: &FolderEntry, full: bool) -> String {
+    let name = match entry.path.file_name() {
+        Some(name) if !full => name,
+        _ => entry.path.as_os_str(),
+    };
+    let slash = match entry.kind {
+        EntryKind::Folder => "\\",
+        EntryKind::File | EntryKind::Link => "",
+    };
+    format!("{}{slash}", one_line(&name.to_string_lossy()))
 }
 
 const HOW_TO_FREE: &str = "The space is free only after `cclean clean recycle-bin`.";

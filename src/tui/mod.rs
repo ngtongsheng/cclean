@@ -5,6 +5,7 @@ mod apps;
 mod change;
 mod clean;
 mod debloat;
+mod explore;
 mod history;
 mod jobs;
 mod kept_model;

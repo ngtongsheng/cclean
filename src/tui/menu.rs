@@ -14,6 +14,7 @@ const TITLES: usize = 11;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opens {
     Clean,
+    Explore,
     Apps,
     Debloat,
     Optimise,
@@ -35,6 +36,11 @@ pub const ROWS: &[Row] = &[
         title: "Clean",
         hint: "caches, temp, build output",
         opens: Opens::Clean,
+    },
+    Row {
+        title: "Explore",
+        hint: "what fills the disk",
+        opens: Opens::Explore,
     },
     Row {
         title: "Apps",

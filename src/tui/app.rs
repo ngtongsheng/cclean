@@ -12,6 +12,7 @@ use super::apps::Apps;
 use super::change;
 use super::clean::Clean;
 use super::debloat;
+use super::explore::{self, Explore};
 use super::history::{self, History, RunShown};
 use super::jobs::{self, Answer, Work};
 use super::kept_model::{self, KeptModel, Next};
@@ -30,6 +31,7 @@ use crate::cli::session::Session;
 
 enum Screen {
     Clean(Clean),
+    Explore(Explore),
     Apps(Apps),
     Startup(Startup),
     Memory(Memory),
@@ -112,9 +114,14 @@ impl App {
     pub fn receive(&mut self, answer: Answer) {
         match answer {
             Answer::Drive(drive) => self.drive = drive,
-            Answer::Looking { reading, line } => {
-                if let Some(Screen::Clean(clean)) = self.reader(reading) {
-                    clean.looking(line);
+            Answer::Looking { reading, line } => match self.reader(reading) {
+                Some(Screen::Clean(clean)) => clean.looking(line),
+                Some(Screen::Explore(explore)) => explore.looking(line),
+                _ => {}
+            },
+            Answer::Explored { reading, sizes } => {
+                if let Some(Screen::Explore(explore)) = self.reader(reading) {
+                    explore.explored(sizes);
                 }
             }
             Answer::Found {
@@ -271,6 +278,16 @@ impl App {
                     let models = clean.models();
                     let next = kept_model::next(chosen, models, &self.session.protected);
                     self.follow(next);
+                }
+            },
+            Screen::Explore(explore) => match explore.key(key.code) {
+                explore::Reply::Stay => {}
+                explore::Reply::Back => self.back(),
+                explore::Reply::Read(start) => {
+                    let reading = opened.reading;
+                    self.work.push(Box::new(move |updates| {
+                        explore::read(&start, reading, updates)
+                    }));
                 }
             },
             Screen::Apps(apps) => match apps.key(key.code) {
@@ -497,6 +514,14 @@ impl App {
         let session = Arc::clone(&self.session);
         let screen = match opens {
             Opens::Clean => return self.open_clean(Clean::new(), selection::clean_ids()),
+            Opens::Explore => {
+                let start = session.roots.user_profile.clone();
+                let screen = Explore::new(start.clone());
+                self.work.push(Box::new(move |updates| {
+                    explore::read(&start, reading, updates)
+                }));
+                Screen::Explore(screen)
+            }
             Opens::Apps => {
                 self.work
                     .push(Box::new(move |_| jobs::read_apps(&session, reading)));
@@ -552,6 +577,7 @@ impl App {
         match self.screens.last_mut() {
             Some(opened) => match &mut opened.screen {
                 Screen::Clean(clean) => clean.draw(frame, self.look),
+                Screen::Explore(explore) => explore.draw(frame, self.look),
                 Screen::Apps(apps) => apps.draw(frame, self.look),
                 Screen::Startup(startup) => startup.draw(frame, self.look),
                 Screen::Memory(memory) => memory.draw(frame, self.look),

@@ -70,6 +70,11 @@ impl TickList {
         self.marked
     }
 
+    /// Moves the cursor to this row, or to the last one.
+    pub fn mark(&mut self, row: usize) {
+        self.marked = row.min(self.rows.len().saturating_sub(1));
+    }
+
     /// Whether Space does something on the marked row.
     pub fn can_tick(&self) -> bool {
         self.rows
