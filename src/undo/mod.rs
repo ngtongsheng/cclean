@@ -57,6 +57,10 @@ pub enum UndoError {
     OnlyDeleted {
         run: String,
     },
+    /// It ran repairs of Windows.
+    Repaired {
+        run: String,
+    },
     /// It only emptied caches, as `optimise` does.
     OnlyEmptied {
         run: String,
@@ -91,6 +95,10 @@ impl fmt::Display for UndoError {
                 f,
                 "run {run} only deleted files or removed programs; deleted files and removed \
                  programs cannot come back"
+            ),
+            Self::Repaired { run } => write!(
+                f,
+                "run {run} ran repairs of Windows, which cannot be undone; there is nothing to put back"
             ),
             Self::OnlyEmptied { run } => write!(
                 f,
@@ -170,7 +178,9 @@ pub fn find_undo(
     if !items.is_empty() {
         return Ok(Undo { items, left });
     }
-    Err(if only_emptied(&run) {
+    Err(if repaired(&run) {
+        UndoError::Repaired { run: id }
+    } else if only_emptied(&run) {
         UndoError::OnlyEmptied { run: id }
     } else if only_deleted(&run) {
         UndoError::OnlyDeleted { run: id }
@@ -249,6 +259,16 @@ fn only_deleted(run: &Run) -> bool {
             .items
             .iter()
             .any(|item| is_gone(item) && item.target != MEMORY)
+}
+
+/// Whether an optimise run did at least one repair.
+fn repaired(run: &Run) -> bool {
+    let repairs = [COMPONENT_CLEANUP, SYSTEM_FILES, TRIM];
+    run.items.iter().all(|item| is_optimise(&item.target))
+        && run
+            .items
+            .iter()
+            .any(|item| item.result == ItemResult::Done && repairs.contains(&item.target.as_str()))
 }
 
 /// Whether all that is gone is what Windows makes again.

@@ -218,7 +218,7 @@ A setting is `done` only after a read that shows the new value. One whose value 
 {"plan":"p18","made_at_ms":1798524577970,"used_by":null,"items":[{"target":"advertising-id","path":"Advertising id for apps","bytes":0,"approval":"ask","reason":"It changes a setting of Windows back.","change":[{"key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo","name":"Enabled","from":0,"to":1}]}],"undo_of":"r13","not_put_back":[{"target":"maps","why":"The Store no longer has this app, so it cannot come back."}]}
 ```
 
-These are usage errors (exit 2), with the message saying why: the run does not exist, is still going on, only deleted files or removed programs, is itself an undo, or has nothing left to put back (also after a successful undo).
+These are usage errors (exit 2), with the message saying why: the run does not exist, is still going on, only deleted files or removed programs, ran repairs of Windows, is itself an undo, or has nothing left to put back (also after a successful undo).
 
 ```json
 {"error":{"code":"usage","message":"run r9 has nothing left to put back"}}
@@ -550,7 +550,7 @@ Every target asked for, each with its `items`. `total_bytes` counts each file on
 ### run
 The answer of `apply`, `run` and `clean`. `state` is `done`, `partial` (something failed, something was deleted), `failed` (something failed, nothing was deleted), `running` or `interrupted` (the two last only in `history`). `ended_at_ms` is null until the run ends.
 
-`items` has one entry for each item of the plan, followed by one for each file in it that was skipped or failed. `result` is `done`, `skipped` or `failed`; `error` says why, else null. A file in use (Windows errors 5 and 32) is `skipped` in a free item and `failed` in an ask item.
+`items` has one entry for each item of the plan, followed by one for each file in it that was skipped or failed. `result` is `done`, `skipped` or `failed`; `error` says why, else null. A `done` item has an `error` too when Windows wants a restart to finish it (a repair or a removed app). A file in use (Windows errors 5 and 32) is `skipped` in a free item and `failed` in an ask item.
 
 ```json
 {"run":"r1","plan":"p1","state":"done","started_at_ms":1798492125011,"ended_at_ms":1798492125029,"freed_bytes":2048,"items":[

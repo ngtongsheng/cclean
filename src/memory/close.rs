@@ -1,5 +1,6 @@
-//! Asks a program to close and looks whether it did. Nothing is ever ended by force: `taskkill`
-//! sends the close message of Windows, and a program can answer it with a question.
+//! Asks a program to close and looks whether it did. A program is never ended by force: `taskkill`
+//! sends the close message of Windows, and a program can answer it with a question. WSL is the
+//! exception: `wsl --shutdown` stops it, with all that runs in it.
 
 use std::process::{Command, Stdio};
 use std::thread;

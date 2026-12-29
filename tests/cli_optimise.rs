@@ -210,6 +210,22 @@ fn each_repair_asks_and_runs_after_a_yes() {
 }
 
 #[test]
+fn undo_of_a_repair_says_that_it_was_a_repair() {
+    for id in REPAIRS {
+        let home = with_repairs("yes\n");
+        asked(&home.run(&["optimise", id, "--json"]), 3);
+
+        let refused = json(&home.run(&["undo", "r1", "--json"]), 2);
+
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("ran repairs of Windows"),
+            "{id}: {message}"
+        );
+    }
+}
+
+#[test]
 fn a_declined_repair_starts_nothing() {
     let home = with_repairs("no\n");
 

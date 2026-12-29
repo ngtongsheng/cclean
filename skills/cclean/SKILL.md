@@ -18,7 +18,7 @@ Windows only. Pass `--json` on every call: stdout is then one JSON document. Eve
 
 ## Optimise and repairs
 - Free, done at once: `flush-dns`, `icon-cache` (`cclean optimise --json`). Some icon files are in use and stay.
-- Repairs, only when the user asks for them: `component-cleanup` (cannot be undone), `system-files`, `trim`: `cclean optimise <id...> --json`. They ask (exit 3): say that a window waits for `yes`, then a Windows admin prompt follows, and that a repair can take up to an hour. A `failed` item tells why in `error`, such as a restart Windows waits for.
+- Repairs, only when the user asks for them: `component-cleanup` (cannot be undone), `system-files`, `trim`: `cclean optimise <id...> --json`. They ask (exit 3): say that a window waits for `yes`, then a Windows admin prompt follows, and that a repair can take up to an hour. A `failed` item tells why in `error`, such as a restart Windows waits for. A `done` item with an `error` wants a restart to finish.
 
 Entertainment apps (games, players) may be named in the lists of `startup` and `memory`, because nothing is removed there.
 

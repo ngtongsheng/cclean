@@ -93,7 +93,19 @@ fn findings_name_the_command_that_helps() {
     );
     let said = all_within_the_screen(&home.run(&["status"]));
     assert!(
-        said.contains("Under 10 % free on C: and 3 more: cclean check"),
+        said.contains("Under 10 % free on C: and 3 more (cclean check)"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_full_drive_keeps_its_one_colon() {
+    let home = pc(|pc| pc["drives"][0]["available_bytes"] = 1.into());
+
+    let said = all_within_the_screen(&home.run(&["status"]));
+
+    assert!(
+        said.contains("Under 10 % free on C: (cclean check)"),
         "{said}"
     );
 }

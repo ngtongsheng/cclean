@@ -113,7 +113,7 @@ fn text(status: &Status, paint: Paint) -> String {
     for finding in &status.findings {
         let command = finding
             .command
-            .map_or_else(String::new, |command| format!(": {command}"));
+            .map_or_else(String::new, |command| format!(" ({command})"));
         text.push_str(&format!("  {}{command}\n", one_line(&finding.text)));
     }
     text
