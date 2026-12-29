@@ -4,7 +4,8 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 ## Words
 - A **target** is something cclean knows, with a stable id (`temp`, `cargo-target`, `ai-models`).
 - An **item** is one thing found for a target: a folder or a file.
-- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. All targets today are in group `clean` and have `undo` false. The listed ones have `admin` false; see [Admin rights](#admin-rights).
+- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. All targets today are in group `clean` and have `undo` false. Only `windows-update-cache` has `admin` true; see [Admin rights](#admin-rights).
+- An item that is not a file or folder of its own has a name as `path`: `Recycle Bin`.
 - An item has `target`, `path`, `bytes`, `approval` (`free` or `ask`) and `reason` (why it asks, else null).
 - Approval belongs to the item, not the target: one old and one fresh build folder differ.
 
@@ -16,16 +17,66 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 | `dxcache` | `%LOCALAPPDATA%\NVIDIA\DXCache` | free |
 | `npm-cache` | `%LOCALAPPDATA%\npm-cache` | free |
 | `agent-browser` | `%USERPROFILE%\.agent-browser` | free |
+| `browser-cache` | the cache folders of browsers, see [Browser and editor caches](#browser-and-editor-caches) | free |
+| `editor-cache` | the cache folders of editors, see the same | free |
+| `pip-cache` | `%LOCALAPPDATA%\pip\cache` | free |
+| `uv-cache` | `%LOCALAPPDATA%\uv\cache`, see [uv and Cargo](#uv-and-cargo) | free |
+| `cargo-registry` | `%USERPROFILE%\.cargo\registry\cache` and `src`, one item each | free |
 | `huggingface` | `%USERPROFILE%\.cache\huggingface` | ask |
 | `torch` | `%USERPROFILE%\.cache\torch` | ask |
 | `cargo-target` | each Cargo `target` folder under `%USERPROFILE%\projects` and `%USERPROFILE%\worktrees` | by age |
 | `node-modules` | each `node_modules` folder under the same two | by age |
+| `next-build` | each `.next` folder under the same two | by age |
+| `python-venv` | each `.venv` folder under the same two | ask |
+| `build-output` | each `dist` and `build` folder under the same two | ask |
+| `old-installers` | setup files in Downloads, one item per file, see [Old installers](#old-installers) | ask |
+| `recycle-bin` | the Recycle Bin of all drives, one item | ask |
+| `windows-update-cache` | `SoftwareDistribution\Download` in the Windows folder; admin | ask |
 | `pnpm-store` | `%LOCALAPPDATA%\pnpm\store` | free |
 | `ai-models` | model files, see [AI models](#ai-models) | ask |
 
 `admin-test` is a hidden target that only `clean admin-test` and `plan clean admin-test` take. It is not in `list`, `check` or `run`, and exists to try the way to admin rights: its job opens `HKLM\SOFTWARE` for writing, writes nothing and closes it. It asks.
 
-**By age**: free when the newest file in the folder is 7 or more days old. Newer, unknown (no file, or a folder that could not be read) or a date in the future: ask. A `target` folder counts only when a `Cargo.toml` sits next to it or it holds `CACHEDIR.TAG` or `.rustc_info.json`.
+**By age**: free when the newest file in the folder is 7 or more days old. Newer, unknown (no file, or a folder that could not be read) or a date in the future: ask.
+
+`python-venv`, `build-output`, `old-installers`, `recycle-bin` and `windows-update-cache` have `effect` `cannot_undo`. A `.venv`, `dist` or `build` is back only after an install or a build.
+
+### Proof for build output
+A folder is an item only with proof that a tool makes it again. The name alone counts only for `node_modules`.
+
+| Folder | Proof |
+|---|---|
+| `target` | a `Cargo.toml` next to it, or it holds `CACHEDIR.TAG` or `.rustc_info.json` |
+| `.next` | a `package.json` next to it |
+| `.venv` | it holds `pyvenv.cfg`, and `pyproject.toml`, `requirements.txt`, `setup.py` or `Pipfile` sits next to it |
+| `dist`, `build` | all of: a `pyproject.toml`, a `setup.py` or a `package.json` with a `build` script next to it; git says it is ignored; git tracks no file inside; no `.git` in it at any depth |
+
+For `dist` and `build`, `git` must be on `PATH`. No repository, no `git` or an unclear answer: no item. The proof is checked again right before the delete.
+
+### Browser and editor caches
+One item per folder that is there. Only these names count; a link or junction on the way is passed over.
+
+- Chrome, Edge, Brave, Vivaldi and Chromium (below `%LOCALAPPDATA%`): in `User Data`, the shared `ShaderCache`, `GrShaderCache`, `GraphiteDawnCache` and `GPUPersistentCache`; in each profile (`Default`, `Guest Profile`, `Profile *`), `Cache`, `Code Cache`, `GPUCache`, `DawnCache`, `DawnGraphiteCache` and `DawnWebGPUCache`.
+- Firefox and Zen (below `%LOCALAPPDATA%`): `cache2` and `startupCache` in each profile.
+- VS Code, VS Code Insiders, VSCodium, Cursor and Windsurf (below `%APPDATA%`): `Cache`, `CachedData`, `CachedExtensionVSIXs`, `Code Cache`, `GPUCache`, `DawnGraphiteCache` and `DawnWebGPUCache`.
+
+Everything else in a profile stays: cookies, history, passwords and website storage (`Service Worker`, `IndexedDB`, `Local Storage`, `Network`).
+
+### uv and Cargo
+`uv-cache` is skipped as a whole while `uv` or `uvx` runs, `cargo-registry` while `cargo` or `rustc` runs, and both while a program runs from inside the folder: the item is `skipped` and its `error` names the program. When the list of running programs cannot be read, the item is `failed`.
+
+What proves a part complete is deleted before the part. A crate folder loses `.cargo-ok` first and stays when that cannot be deleted. The `archive-v*` folders of uv go last, and stay (`skipped`) when anything else in the cache stayed. The index and `git` folders of Cargo are not touched.
+
+### Old installers
+A file directly in Downloads (not in a subfolder) of type `.msi`, `.msix`, `.msixbundle`, `.appx`, `.appxbundle`, or `.exe` with `setup` or `install` in its name, whose created and changed times are both 30 or more days old. Downloads is where Windows says it is. A Downloads folder that is a link gives no item.
+
+`--item <path>` (repeatable) takes only those files of `old-installers`; without it all of them are taken. It needs the target to be named. A path that `check old-installers` does not list is a usage error.
+
+### Recycle Bin
+Emptying removes only what was put in before the second in which the plan was made. When everything in it is newer, the item is `skipped`; when something stays, it is `failed`. An empty bin gives no item.
+
+### Windows Update cache
+The job empties the folder and keeps it. It stops no service: files in use stay, and the item's `error` says how many (`skipped` when nothing was deleted, else `done`). While Windows waits for a restart to finish an update, the item is `failed` and nothing is deleted.
 
 ## Commands
 | Command | Does | JSON document |
@@ -80,27 +131,33 @@ The elevated copy (the hidden command `elevated`) accepts only the hash of a pla
 A declined prompt makes the admin items `failed`, with a sentence that says so. Limit: when another account gives its password at the prompt, the copy sees the folders of that account, finds no plan and does nothing; the items are `failed`. The approval above applies here too: a hostile program of the same user can replace the `cclean` program before the prompt.
 
 ## Test homes
-`CCLEAN_HOME` moves **only cclean's own state** (plans and runs, else `%LOCALAPPDATA%\cclean`). It does **not** move the folders that get cleaned: those come from `LOCALAPPDATA` and `USERPROFILE`. With `CCLEAN_HOME` alone, `run` cleans the real PC.
+`CCLEAN_HOME` moves **only cclean's own state** (plans and runs, else `%LOCALAPPDATA%\cclean`). It does **not** move the folders that get cleaned: those come from `LOCALAPPDATA`, `APPDATA` and `USERPROFILE`. With `CCLEAN_HOME` alone, `run` cleans the real PC.
 
 A **test home** is `CCLEAN_HOME` set and the folders of `USERPROFILE`, `LOCALAPPDATA` and `APPDATA` all existing inside it (real paths are compared), with no real Windows profile inside it. There:
 - No window opens and nothing is elevated.
 - `<CCLEAN_HOME>\stand-ins\answer.txt`, when it exists, is what a person types in the window. The call still answers `waiting` and exit 3; read `history <plan>` for the outcome. Without the file the question waits.
-- `<CCLEAN_HOME>\stand-ins\admin-test.txt` holding `done` makes the admin job succeed; else the item fails.
+- `<CCLEAN_HOME>\stand-ins\<id>.txt` (`admin-test.txt`, `windows-update-cache.txt`) holding `done` makes that admin job succeed without doing anything; else the item fails.
+- `<CCLEAN_HOME>\stand-ins\running.txt`, one program path or name per line, is the list of running programs for `uv-cache` and `cargo-registry`. Without the file nothing runs.
+- Downloads is `Downloads` in the profile, the Recycle Bin is the folder `<CCLEAN_HOME>\RecycleBin` (what is directly in it was put in when last changed) and the Windows folder of the update cache is `<CCLEAN_HOME>\Windows`.
 
-When `CCLEAN_HOME` is set and it is no test home, no window opens, no stand-in is read, nothing is elevated and admin items fail with a sentence.
+When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin and no update cache item, no window opens, no stand-in is read, nothing is elevated and admin items fail with a sentence.
 
 ## What a plan guarantees
 - `apply` acts only on paths that are in the plan. It looks for them again first; a path that is gone or no longer qualifies is `skipped`. What appeared as a new item is ignored.
 - An item that was free in the plan and asks now is `skipped`.
 - A plan works once, for 24 hours. A declined plan is refused. One change runs at a time.
 - In a cache folder it decides per file: a file created after the plan stays without a word, a file changed after it is `skipped`, the rest goes. The folder itself stays.
-- A build folder goes as a whole or not at all: if something in it changed after the plan, is in use or is protected, all of it stays.
+- A build folder (`target`, `node_modules`, `.next`, `.venv`, `dist`, `build`) goes as a whole or not at all: if something in it changed after the plan, is in use or is protected, all of it stays.
 - A model changed after the plan is `skipped`. A model that a running program was started with is never deleted.
-- Protected, in code: `vault`, `.ssh`, `Pictures`, `Documents` and `Desktop` in the user profile, the Windows folder, `Windows.old` and both Program Files folders. Links and junctions are never followed or deleted.
+- An old installer changed after the plan is `skipped`.
+- Protected, in code: `vault`, `.ssh`, `Pictures`, `Documents` and `Desktop` in the user profile, the Windows folder, `Windows.old` and both Program Files folders. Links and junctions are never followed or deleted. Two targets reach further: the admin job of `windows-update-cache` deletes in that one folder of Windows, and emptying the Recycle Bin removes what is in it wherever it came from, links as links.
 - `freed_bytes` counts only files that are gone after their delete.
 
 ## Limits of that guarantee
-- Deletion is permanent: no Recycle Bin, no undo.
+- Deletion is permanent: nothing goes to the Recycle Bin, and there is no undo.
+- A file of the uv cache or the pnpm store that is hard-linked into a `.venv` or `node_modules` frees no space when it goes from the cache, though `freed_bytes` counts it.
+- Only the default cache places are looked at: `UV_CACHE_DIR`, `PIP_CACHE_DIR`, `CARGO_HOME` and moved browser or editor profiles are not read.
+- A tool that starts after the check of running programs can meet a cache that is being deleted.
 - A plan records folders, not each file. A file that was already in a cache folder when the plan was made and has not changed is deleted, whether or not anybody looked at it.
 - "Changed" is read from the times Windows keeps for the file. A program that sets them back is not seen.
 - A program can open a file of a build folder between the check and the delete; then part of the folder can stay.

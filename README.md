@@ -2,6 +2,8 @@
 
 Finds and clears the files that fill a Windows drive, such as caches, build output and big files.
 
+It knows temp files, crash dumps, the caches of browsers, editors, npm, pnpm, pip, uv and Cargo, build output of projects, old installers, the Recycle Bin, the Windows Update cache and AI models. `cclean list` names them all.
+
 ## Install
 `bash scripts/install.sh`
 

@@ -38,6 +38,41 @@ file "$h/vault/keep.bin" 1024
 file "$h/ai/models/drop.gguf" 512
 touch -d '10 days ago' "$h/projects/old/target/out.bin"
 
+# One thing for each other kind of target. All under 1 KB, so big finds what it found before.
+chrome="AppData/Local/Google/Chrome/User Data/Default"
+installers="Downloads"
+mkdir -p "$h/$chrome/Cache" "$h/$chrome/Network" "$h/AppData/Roaming/Code/CachedData" \
+  "$h/AppData/Local/pip/cache" "$h/AppData/Local/uv/cache" "$h/.cargo/registry/cache" \
+  "$h/projects/web/.next" "$h/projects/py/.venv" "$h/projects/app/dist" "$h/projects/src/build" \
+  "$h/$installers" "$h/RecycleBin" "$h/Windows/SoftwareDistribution/Download"
+for made in "$chrome/Cache/c.bin" "$chrome/Network/Cookies" AppData/Roaming/Code/CachedData/e.bin \
+  AppData/Local/pip/cache/p.bin AppData/Local/uv/cache/u.bin .cargo/registry/cache/r.crate \
+  projects/web/.next/n.bin projects/py/.venv/pyvenv.cfg projects/app/dist/out.js \
+  "$installers/old-setup.exe" RecycleBin/gone.txt Windows/SoftwareDistribution/Download/u.cab; do
+  file "$h/$made" 512
+done
+: >"$h/projects/web/package.json"
+: >"$h/projects/py/requirements.txt"
+: >"$h/$installers/new-setup.msi"
+touch -d '10 days ago' "$h/projects/web/.next/n.bin"
+touch -d '1 day ago' "$h/RecycleBin/gone.txt"
+# An installer is old only when also its time of creation is, which touch cannot set.
+OLD="$(windows_path "$h/$installers/old-setup.exe")" powershell.exe -NoProfile -NonInteractive -Command '
+  $file = Get-Item $env:OLD
+  $file.CreationTime = $file.LastWriteTime = (Get-Date).AddDays(-40)
+'
+# app: an ignored dist. src: a build folder that git tracks, ignored all the same.
+# A git hook that runs this sets variables which point to the repository of cclean.
+unset $(git rev-parse --local-env-vars)
+for repo in app src; do
+  git init -q --template= "$h/projects/$repo"
+  printf '{"scripts":{"build":"make"}}\n' >"$h/projects/$repo/package.json"
+done
+printf 'dist/\n' >"$h/projects/app/.gitignore"
+printf 'build/\n' >"$h/projects/src/.gitignore"
+printf 'int main;\n' >"$h/projects/src/build/main.c"
+git -C "$h/projects/src" -c core.autocrlf=false add -f build/main.c
+
 # All three, or a run would clean the folders of the real PC: CCLEAN_HOME only moves cclean's own state.
 home="$(windows_path "$h")"
 export CCLEAN_HOME="$home"
@@ -86,8 +121,13 @@ gone() {
   echo "pass  $what"
 }
 
-free_files=(AppData/Local/Temp/a.bin AppData/Local/npm-cache/b.bin projects/old/target/out.bin)
-kept_files=(projects/fresh/target/out.bin AppData/Local/Temp/claude/keep.bin vault/keep.bin ai/models/drop.gguf)
+free_files=(AppData/Local/Temp/a.bin AppData/Local/npm-cache/b.bin projects/old/target/out.bin
+  "$chrome/Cache/c.bin" AppData/Roaming/Code/CachedData/e.bin AppData/Local/pip/cache/p.bin
+  AppData/Local/uv/cache/u.bin .cargo/registry/cache/r.crate projects/web/.next)
+ask_files=(projects/py/.venv projects/app/dist "$installers/old-setup.exe" RecycleBin/gone.txt)
+never_files=(projects/src/build/main.c "$chrome/Network/Cookies" "$installers/new-setup.msi")
+kept_files=(projects/fresh/target/out.bin AppData/Local/Temp/claude/keep.bin vault/keep.bin ai/models/drop.gguf
+  "${ask_files[@]}" "${never_files[@]}")
 
 expect 0 --version
 has 'cclean ' "version"
@@ -97,8 +137,12 @@ expect 2 --no-such-flag --json
 has '"code":"usage"' "usage error, --json last"
 
 expect 0 check --json
-has '"total_bytes":10752' "check measures every target"
-has '"free_bytes":6144' "check says what is free"
+has '"total_bytes":16384' "check measures every target"
+has '"free_bytes":9216' "check says what is free"
+for id in browser-cache editor-cache pip-cache uv-cache cargo-registry next-build python-venv \
+  build-output old-installers recycle-bin windows-update-cache; do
+  has "\"target\":\"$id\"" "check finds $id"
+done
 has '"approval":"ask"' "check marks the fresh build folder and the model"
 
 expect 0 big --min-size 1K --limit 2 --json
@@ -110,9 +154,9 @@ there "a plan changes nothing" "${free_files[@]}" "${kept_files[@]}"
 
 expect 0 apply p1 --json
 has '"state":"done"' "apply p1 is done"
-has '"freed_bytes":6144' "apply p1 frees the free items"
+has '"freed_bytes":9216' "apply p1 frees the free items"
 gone "apply deletes the free files" "${free_files[@]}"
-there "apply keeps fresh build output, Temp/claude, vault and the model" "${kept_files[@]}"
+there "apply keeps what asks, fresh build output, Temp/claude, vault and the model" "${kept_files[@]}"
 
 expect 2 apply p1 --json
 has 'already used by run r1' "a plan works once"
@@ -194,6 +238,19 @@ expect 0 history r5 --json
 has '"state":"done"' "admin-test runs through the copy"
 has '"target":"admin-test"' "the run names admin-test"
 
+# One yes for all the other items that ask. The admin job answers from its stand-in.
+printf 'done\n' >"$h/stand-ins/windows-update-cache.txt"
+expect 3 clean python-venv build-output old-installers recycle-bin windows-update-cache --json
+has '"asked":{"plan":"p7"' "the other ask items wait in one plan"
+expect 0 history p7 --json
+has '"state":"yes"' "one yes is recorded"
+has '"run":"r6"' "it names its run"
+expect 0 history r6 --json
+has '"state":"done"' "the run of the ask items is done"
+has '"target":"windows-update-cache"' "the update cache runs through the copy"
+gone "yes deletes what asked" "${ask_files[@]}"
+there "tracked build output, cookies and the new installer are kept" "${never_files[@]}"
+
 # A profile outside CCLEAN_HOME: no test home, so the answer file must not count.
 o="$work/other"
 mkdir -p "$o/AppData/Local" "$o/AppData/Roaming" "$o/.cache/torch"
@@ -204,7 +261,7 @@ USERPROFILE="$other" LOCALAPPDATA="$other/AppData/Local" APPDATA="$other/AppData
 has '"window":"none"' "no window with a moved state folder"
 warned 'CCLEAN_HOME is set' "stderr names CCLEAN_HOME"
 [ -e "$o/.cache/torch/w.pt" ] || fail "a profile outside CCLEAN_HOME was cleaned"
-expect 0 history p7 --json
+expect 0 history p8 --json
 has '"state":"waiting"' "the stand-in does not answer for a profile outside"
 there "vault and Temp/claude are kept" vault/keep.bin AppData/Local/Temp/claude/keep.bin
 

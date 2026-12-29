@@ -179,3 +179,57 @@ Rejected: one prompt per item.
 
 Why: no real admin target exists yet, and the owner needs something harmless to try the prompt.
 Rejected: testing first with a real delete.
+
+## 2026-12-29 · Browser caches come from a fixed list
+Fixed browsers (Chrome, Edge, Brave, Vivaldi, Chromium, Firefox, Zen) and fixed folder names, one item per folder. Website storage, `Network` and the rest of a profile are never touched.
+
+Why: cookies, history and passwords must stay, and a site can keep offline work in its storage.
+Rejected: every folder with "cache" in its name.
+
+## 2026-12-29 · Only the default cache places count
+`UV_CACHE_DIR`, `PIP_CACHE_DIR` and `CARGO_HOME` are not read.
+
+Why: such a variable could point the delete at any folder.
+Rejected: following the variables.
+
+## 2026-12-29 · The uv and Cargo caches wait for their tool
+Each is skipped as a whole while its tool runs or a program runs from inside it. What proves a part complete is deleted first; `archive-v*` of uv stays whole when anything else stayed.
+
+Why: `uvx` programs run from the cache, builds run at any time, and Cargo trusts a crate folder with `.cargo-ok` even when files are missing.
+Rejected: deleting per file as in Temp.
+
+## 2026-12-29 · `dist` and `build` need proof from git
+A build tool next to the folder, git says ignored, git tracks nothing inside, and no repository in it. `.venv` needs `pyvenv.cfg` and a dependency file next to it, `.next` a `package.json`.
+
+Why: a folder with source files must never be taken for build output.
+Rejected: a `package.json` next to it as the only proof.
+
+## 2026-12-29 · What an old installer is
+A file directly in Downloads, 30 or more days old by the later of its created and changed time: an install package, or an `.exe` with `setup` or `install` in its name. Deleted for good.
+
+Why: these are the files that are safe to call installers, and the Recycle Bin would free nothing.
+Rejected: every `.exe`; `.zip` and `.iso`; subfolders.
+
+## 2026-12-29 · `--item` narrows old installers
+Without it all old installers are taken.
+
+Why: they are the owner's own files, and one yes covers a whole plan.
+Rejected: all or nothing.
+
+## 2026-12-29 · The Recycle Bin is one item
+Emptied through the `trash` crate, and only of what was put in before the plan.
+
+Why: the yes was for what was shown.
+Rejected: deleting files in `$Recycle.Bin` directly.
+
+## 2026-12-29 · The update cache job stops no service
+It empties `SoftwareDistribution\Download`, leaves files in use and refuses while Windows waits for a restart. The elevated copy protects nothing inside that one folder, which it finds itself.
+
+Why: the files may be needed for a pending update, and Windows services stay alone.
+Rejected: stopping `wuauserv`.
+
+## 2026-12-29 · `admin-test` stays for now
+It goes once the owner test of an admin item has passed.
+
+Why: that test still uses it, and no real admin delete is proven before it.
+Rejected: removing it with the first real admin target.
