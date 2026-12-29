@@ -8,12 +8,15 @@ use crate::roots::Roots;
 /// The one target whose items are chosen one by one, not found as a folder.
 pub const AI_MODELS: &str = "ai-models";
 
+/// Its items are files, and `--item` can narrow them.
+pub const OLD_INSTALLERS: &str = "old-installers";
+
 /// Proves that admin items work. See `docs/debt.md`.
 pub(crate) const ADMIN_TEST: &str = "admin-test";
 
 const TEMP_SKIP_CHILD_DIRS: &[&str] = &["claude", "opencode"];
 
-pub(super) const TARGETS: [Target; 20] = [
+pub(super) const TARGETS: [Target; 21] = [
     Target {
         id: "temp",
         group: Group::Clean,
@@ -202,6 +205,17 @@ pub(super) const TARGETS: [Target; 20] = [
         rule: ApprovalRule::Ask(BUILD_AGAIN),
     },
     Target {
+        id: OLD_INSTALLERS,
+        group: Group::Clean,
+        title: "Old installers",
+        why: "These are setup files in Downloads that are 30 days old or more, and the programs they installed stay.",
+        effect: Effect::CannotUndo,
+        undo: false,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::Ask(INSTALLER_GONE),
+    },
+    Target {
         id: "pnpm-store",
         group: Group::Clean,
         title: "pnpm store",
@@ -238,6 +252,9 @@ pub(super) const TARGETS: [Target; 20] = [
 
 const MODEL_GONE: &str = "A model is deleted for good, and getting it back means a large download.";
 
+const INSTALLER_GONE: &str =
+    "It is deleted for good. The program that it installed stays installed.";
+
 const INSTALL_AGAIN: &str = "The project does not run without it until you install the project again, which brings it back.";
 
 const BUILD_AGAIN: &str =
@@ -262,6 +279,8 @@ pub enum Source {
         /// How many places could not be looked into.
         unreadable_dirs: u64,
     },
+    /// The old installers directly in this folder, each file its own item.
+    Installers { folder: PathBuf },
     /// Not a folder, so it takes no space and is always there.
     Thing { name: &'static str },
 }
@@ -352,6 +371,9 @@ pub fn source(target: &Target, roots: &Roots) -> Option<Source> {
         "pnpm-store" => Some(Source::Root {
             path: local.join("pnpm").join("store"),
             skip_child_dirs: &[],
+        }),
+        OLD_INSTALLERS => Some(Source::Installers {
+            folder: roots.downloads.clone(),
         }),
         "cargo-target" => Some(Source::Nested {
             roots: dev_search_roots(roots),

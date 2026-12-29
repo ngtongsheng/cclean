@@ -87,6 +87,7 @@ fn what_a_person_may_still_use_asks_at_any_age_and_says_what_brings_it_back() {
     for (id, words) in [
         ("python-venv", "install the project again"),
         ("build-output", "building the project again"),
+        ("old-installers", "stays installed"),
     ] {
         let target = target(id);
         assert_eq!(target.effect, Effect::CannotUndo, "{id}");

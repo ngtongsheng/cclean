@@ -2,6 +2,7 @@ mod approval;
 mod build_proof;
 mod cache_folders;
 mod clean;
+mod installers;
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -10,9 +11,10 @@ use serde::{Deserialize, Serialize};
 
 pub use approval::{Approval, approval};
 pub use build_proof::BuildFolder;
-pub use clean::AI_MODELS;
 pub(crate) use clean::{ADMIN_TEST, DeleteOrder, tool_cache};
+pub use clean::{AI_MODELS, OLD_INSTALLERS};
 pub use clean::{Source, source};
+pub(crate) use installers::{is_old_installer, old_installers};
 
 /// Something cclean knows how to deal with. It need not be a folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

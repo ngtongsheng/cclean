@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use cclean::{
-    AI_MODELS, Approval, Effect, Item, ItemResult, LauncherUpdate, ModelCleanReport, Plan,
-    ProtectedPaths, Run, RunItem, RunState, Target, targets,
+    AI_MODELS, Approval, Effect, Item, ItemResult, LauncherUpdate, ModelCleanReport,
+    OLD_INSTALLERS, Plan, ProtectedPaths, Run, RunItem, RunState, Target, targets,
 };
 
 use super::answer::WindowWord;
@@ -17,7 +17,7 @@ use super::wrap::one_line;
 #[derive(Debug, Clone, Copy)]
 pub struct Show {
     pub paths: bool,
-    /// Models are picked by path, so a person has to see them.
+    /// Models and old installers are picked by path, so a person has to see them.
     pub models: bool,
 }
 
@@ -69,12 +69,13 @@ fn rows<'a>(items: impl Iterator<Item = &'a Item> + Clone, show: Show) -> Vec<Ro
             }
             found.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
             let is_models = target.id == AI_MODELS;
+            let is_files = is_models || target.id == OLD_INSTALLERS;
             let note = match found.len() {
                 1 => String::new(),
-                count if is_models => format!("{count} files"),
+                count if is_files => format!("{count} files"),
                 count => format!("{count} folders"),
             };
-            let details = if show.paths || (show.models && is_models) {
+            let details = if show.paths || (show.models && is_files) {
                 found.iter().flat_map(|item| details(item)).collect()
             } else {
                 Vec::new()

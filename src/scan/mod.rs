@@ -3,14 +3,16 @@ mod walk;
 
 use std::fs;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::SystemTime;
 
 use crate::models::list_running_models;
 use crate::roots::Roots;
-use crate::target::{AI_MODELS, Item, ModelUse, Source, Target, approval, source, targets};
+use crate::target::{
+    AI_MODELS, Item, ModelUse, Source, Target, approval, old_installers, source, targets,
+};
 
 pub(crate) use links::{is_link, is_link_entry};
 pub(crate) use walk::is_skip_child_dir;
@@ -52,6 +54,11 @@ enum Search {
     Models {
         target: &'static Target,
         roots: Roots,
+    },
+    Installers {
+        target: &'static Target,
+        folder: PathBuf,
+        now: SystemTime,
     },
     Thing {
         target: &'static Target,
@@ -97,7 +104,7 @@ pub fn find_items(
 
     thread::scope(|threads| {
         let (sender, results) = mpsc::channel();
-        for search in searches(roots, ids) {
+        for search in searches(roots, ids, now) {
             let sender = sender.clone();
             threads.spawn(move || {
                 // Fails only when `on_progress` panicked, and then nobody needs the result.
@@ -157,7 +164,7 @@ fn item(found: &Found, now: SystemTime) -> Item {
     }
 }
 
-fn searches(roots: &Roots, ids: &[&str]) -> Vec<Search> {
+fn searches(roots: &Roots, ids: &[&str], now: SystemTime) -> Vec<Search> {
     let mut searches = Vec::new();
     let mut nested_roots = Vec::new();
     let mut kinds = Vec::new();
@@ -194,6 +201,13 @@ fn searches(roots: &Roots, ids: &[&str]) -> Vec<Search> {
                     target,
                     kind,
                     chosen,
+                });
+            }
+            Some(Source::Installers { folder }) if chosen => {
+                searches.push(Search::Installers {
+                    target,
+                    folder,
+                    now,
                 });
             }
             Some(Source::Thing { name }) if chosen => {
@@ -265,6 +279,11 @@ impl Search {
                 }
             }
             Self::Models { target, roots } => models(target, &roots),
+            Self::Installers {
+                target,
+                folder,
+                now,
+            } => installers(target, &folder, now),
             Self::Thing { target, name } => SearchResult {
                 finished: vec![target],
                 found: vec![Found::without_model(
@@ -292,6 +311,26 @@ fn folder(
     };
     let skipped_dirs = size.unreadable_dirs;
     (Some(Found::without_model(target, path, size)), skipped_dirs)
+}
+
+fn installers(target: &'static Target, folder: &Path, now: SystemTime) -> SearchResult {
+    let (installers, skipped_dirs) = old_installers(folder, now);
+    let found = installers
+        .into_iter()
+        .map(|installer| {
+            let size = FolderSize {
+                bytes: installer.bytes,
+                newest: installer.modified,
+                unreadable_dirs: 0,
+            };
+            Found::without_model(target, installer.path, size)
+        })
+        .collect();
+    SearchResult {
+        finished: vec![target],
+        found,
+        skipped_dirs,
+    }
 }
 
 fn models(target: &'static Target, roots: &Roots) -> SearchResult {

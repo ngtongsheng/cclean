@@ -9,6 +9,7 @@ pub fn roots(local_appdata: PathBuf, user_profile: PathBuf) -> Roots {
     Roots {
         roaming_appdata: local_appdata.with_file_name("AppData"),
         local_appdata,
+        downloads: user_profile.join("Downloads"),
         user_profile,
         processes: cclean::running_model_paths,
     }

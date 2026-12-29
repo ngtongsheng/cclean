@@ -1,7 +1,8 @@
 use std::env;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::approve::Place;
 use crate::models::{ProcessList, running_model_paths};
 
 #[derive(Debug, Clone)]
@@ -9,6 +10,8 @@ pub struct Roots {
     pub local_appdata: PathBuf,
     pub roaming_appdata: PathBuf,
     pub user_profile: PathBuf,
+    /// Can be moved on a real PC, see `locate_folders`.
+    pub downloads: PathBuf,
     /// Which models running programs use.
     pub processes: ProcessList,
 }
@@ -35,11 +38,79 @@ impl Roots {
         let user_profile = env::var_os("USERPROFILE").ok_or(MissingEnvVar {
             name: "USERPROFILE",
         })?;
+        let user_profile = PathBuf::from(user_profile);
         Ok(Self {
             local_appdata: PathBuf::from(local_appdata),
             roaming_appdata: PathBuf::from(roaming_appdata),
-            user_profile: PathBuf::from(user_profile),
+            downloads: user_profile.join("Downloads"),
+            user_profile,
             processes: running_model_paths,
         })
+    }
+
+    /// Fills in the folders that depend on where cclean runs. Only on the real PC is Windows
+    /// asked: its answer does not follow the environment, so a test would reach real folders.
+    pub fn locate_folders(&mut self, place: &Place) {
+        if *place == Place::Pc
+            && let Some(downloads) = moved_downloads(&self.user_profile)
+        {
+            self.downloads = downloads;
+        }
+    }
+}
+
+/// Where the registry says that Downloads is.
+#[cfg(windows)]
+fn moved_downloads(user_profile: &Path) -> Option<PathBuf> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    const FOLDERS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
+    const DOWNLOADS: &str = "{374DE290-123F-4565-9164-39C4925E467B}";
+    let value: String = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(FOLDERS)
+        .and_then(|key| key.get_value(DOWNLOADS))
+        .ok()?;
+    expand_folder(&value, user_profile)
+}
+
+#[cfg(not(windows))]
+fn moved_downloads(_user_profile: &Path) -> Option<PathBuf> {
+    None
+}
+
+/// `value` with `%USERPROFILE%` filled in, or `None` when that gives no full path.
+#[cfg(any(windows, test))]
+fn expand_folder(value: &str, user_profile: &Path) -> Option<PathBuf> {
+    const PROFILE: &str = "%USERPROFILE%";
+    let path = match value.get(..PROFILE.len()) {
+        Some(start) if start.eq_ignore_ascii_case(PROFILE) => {
+            let rest = value[PROFILE.len()..].trim_start_matches(['\\', '/']);
+            user_profile.join(rest)
+        }
+        _ => PathBuf::from(value),
+    };
+    path.is_absolute().then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::env;
+
+    use super::expand_folder;
+
+    #[test]
+    fn fills_in_the_profile_and_refuses_what_is_no_full_path() {
+        let profile = env::temp_dir();
+        let expand = |value| expand_folder(value, &profile);
+
+        assert_eq!(
+            expand("%UserProfile%/Downloads"),
+            Some(profile.join("Downloads"))
+        );
+        let elsewhere = profile.join("elsewhere");
+        assert_eq!(expand(elsewhere.to_str().unwrap()), Some(elsewhere.clone()));
+        assert_eq!(expand("%OneDrive%/Downloads"), None);
+        assert_eq!(expand(""), None);
     }
 }

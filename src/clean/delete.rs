@@ -8,7 +8,9 @@ use crate::clean::protect::{ProtectedPaths, normalize_path};
 use crate::roots::Roots;
 use crate::scan::{is_link, is_skip_child_dir};
 use crate::state::is_in_use;
-use crate::target::{BuildFolder, DeleteOrder, Source, Target, source, tool_cache};
+use crate::target::{
+    BuildFolder, DeleteOrder, Source, Target, is_old_installer, source, tool_cache,
+};
 
 pub(super) const PROTECTED_MESSAGE: &str = "protected path";
 
@@ -149,6 +151,11 @@ pub(crate) fn delete_target(
                 delete_nested(path, &search_roots, kind, deletion);
             }
         }
+        Some(Source::Installers { folder }) => {
+            for path in planned_paths {
+                delete_installer(path, &folder, deletion);
+            }
+        }
         Some(Source::Thing { .. }) | None => {}
     }
 }
@@ -254,6 +261,33 @@ fn delete_nested(
         return;
     }
     delete_path(path, deletion);
+}
+
+/// Deletes one planned file, when it still is what `folder` lists as an old installer.
+fn delete_installer(path: &Path, folder: &Path, deletion: &mut Deletion<'_>) {
+    if path.parent() != Some(folder) {
+        deletion.refuse(path, "not directly in the Downloads folder");
+        return;
+    }
+    if fs::symlink_metadata(folder).is_ok_and(|meta| is_link(&meta)) {
+        deletion.refuse(path, "the Downloads folder is a link");
+        return;
+    }
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return,
+        Err(err) => {
+            deletion.fail(path, &err);
+            return;
+        }
+    };
+    if is_newer(&meta, deletion.unchanged_since) {
+        deletion.left.push(Left::changed(path));
+    } else if !is_old_installer(path, &meta, SystemTime::now()) {
+        deletion.refuse(path, "not an old installer");
+    } else {
+        delete_path(path, deletion);
+    }
 }
 
 /// Whether `path` is gone now.

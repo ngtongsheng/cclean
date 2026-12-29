@@ -48,7 +48,8 @@ fn catalog(roots: &Roots, items: &[Item]) -> ModelsReport {
         .flat_map(|target| match source(target, roots) {
             Some(Source::Root { path, .. }) => vec![path],
             Some(Source::Folders { paths, .. }) => paths,
-            Some(Source::Nested { .. } | Source::Thing { .. }) | None => Vec::new(),
+            Some(Source::Nested { .. } | Source::Installers { .. } | Source::Thing { .. })
+            | None => Vec::new(),
         })
         .collect();
     let removed = ProtectedPaths::new(folders);

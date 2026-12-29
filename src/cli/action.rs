@@ -16,7 +16,8 @@ pub struct CleanArgs {
     #[arg(value_name = "TARGET")]
     pub targets: Vec<String>,
 
-    /// A model file for ai-models, from cclean check ai-models (repeatable)
+    /// A model for ai-models or a file for old-installers, as cclean check lists it (repeatable);
+    /// without it all old installers are taken
     #[arg(long, value_name = "PATH")]
     pub item: Vec<PathBuf>,
 

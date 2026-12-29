@@ -33,6 +33,6 @@ pub use roots::{MissingEnvVar, Roots};
 pub use scan::{Findings, Progress, find_items};
 pub use state::{StateError, StateFolder};
 pub use target::{
-    AI_MODELS, Approval, ApprovalRule, Effect, Group, Item, ModelUse, Source, Target, approval,
-    listed_targets, source, targets,
+    AI_MODELS, Approval, ApprovalRule, Effect, Group, Item, ModelUse, OLD_INSTALLERS, Source,
+    Target, approval, listed_targets, source, targets,
 };

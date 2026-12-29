@@ -17,14 +17,16 @@ pub struct Session {
 
 impl Session {
     pub fn from_env() -> Result<Self, CliError> {
-        let roots = Roots::from_env().map_err(|err| CliError::Failed(err.to_string()))?;
+        let mut roots = Roots::from_env().map_err(|err| CliError::Failed(err.to_string()))?;
         let program = env::current_exe()
             .map_err(|err| CliError::Failed(format!("could not find cclean itself: {err}")))?;
+        let place = Place::from_env(&roots);
+        roots.locate_folders(&place);
         Ok(Self {
             program,
             protected: ProtectedPaths::from_env(&roots),
             state: StateFolder::from_env(&roots),
-            place: Place::from_env(&roots),
+            place,
             roots,
         })
     }

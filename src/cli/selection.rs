@@ -1,9 +1,10 @@
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cclean::{
-    AI_MODELS, Approval, Group, Item, ModelFile, ModelsReport, Target, delete_models, find_items,
-    listed_targets, targets,
+    AI_MODELS, Approval, Group, Item, ModelFile, ModelsReport, OLD_INSTALLERS, Target,
+    delete_models, find_items, listed_targets, targets,
 };
 
 use super::CliError;
@@ -22,7 +23,7 @@ pub struct Selection {
 
 /// The items of `args`. Without a name these are the free items of the clean group; a named
 /// target brings all its items, those that need a yes too. Models are only those that `--item`
-/// names, or that a person picks from the list.
+/// names, or that a person picks from the list. `--item` also narrows the old installers.
 pub fn items(
     args: &CleanArgs,
     session: &Session,
@@ -35,9 +36,16 @@ pub fn items(
         ids.retain(|id| *id != AI_MODELS);
     }
     let with_models = ids.contains(&AI_MODELS);
-    if !with_models && (!args.item.is_empty() || args.repoint_to.is_some()) {
+    // Only when it is named: without a name no item that needs a yes is taken.
+    let with_installers = !names.is_empty() && ids.contains(&OLD_INSTALLERS);
+    if !with_models && !with_installers && !args.item.is_empty() {
         return Err(CliError::Usage(
-            "--item and --repoint-to go with the ai-models target".to_owned(),
+            "--item goes with the ai-models and old-installers targets".to_owned(),
+        ));
+    }
+    if !with_models && args.repoint_to.is_some() {
+        return Err(CliError::Usage(
+            "--repoint-to goes with the ai-models target".to_owned(),
         ));
     }
     let picks = args.item.is_empty() && with_models;
@@ -62,6 +70,24 @@ pub fn items(
     if names.is_empty() {
         items.retain(|item| item.approval == Approval::Free);
     }
+    let mut named = args.item.clone();
+    if with_installers && !named.is_empty() {
+        items.retain(|item| {
+            item.target != OLD_INSTALLERS || named.iter().any(|path| same_file(path, &item.path))
+        });
+        named.retain(|path| {
+            !items
+                .iter()
+                .any(|item| item.target == OLD_INSTALLERS && same_file(path, &item.path))
+        });
+        if !with_models && let Some(path) = named.first() {
+            return Err(CliError::Usage(format!(
+                "{} is not an old installer in Downloads; `cclean check old-installers --paths` \
+                 lists them",
+                path.display()
+            )));
+        }
+    }
     if !with_models {
         return Ok(Selection {
             items,
@@ -77,7 +103,7 @@ pub fn items(
             .map(|item| item.path)
             .collect()
     } else {
-        args.item.clone()
+        named
     };
     // Refuses paths that are no model file, and a wrong --repoint-to. Nothing is changed.
     let checked = delete_models(
@@ -104,6 +130,14 @@ pub fn items(
     });
     items.extend(found.iter().filter(|item| chosen(item)).cloned());
     Ok(Selection { items, repoint_to })
+}
+
+/// Whether both name the same file that is there, however they are spelled.
+fn same_file(named: &Path, found: &Path) -> bool {
+    matches!(
+        (fs::canonicalize(named), fs::canonicalize(found)),
+        (Ok(named), Ok(found)) if named == found
+    )
 }
 
 fn report(found: &[Item]) -> ModelsReport {
