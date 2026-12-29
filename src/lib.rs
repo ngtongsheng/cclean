@@ -3,6 +3,7 @@ mod apply_apps;
 mod apply_autostart;
 mod apply_debloat;
 mod apply_models;
+mod apply_optimise;
 mod apply_startup;
 pub mod approve;
 pub mod apps;
@@ -13,6 +14,7 @@ pub mod disk;
 pub mod elevate;
 pub mod history;
 pub mod models;
+mod optimise;
 pub mod plan;
 mod recycle_bin;
 pub mod roots;
@@ -50,6 +52,7 @@ pub use models::{
     LauncherUpdate, ModelClean, ModelCleanReport, ModelError, ModelFailure, ModelFile,
     ModelsReport, ProcessError, ProcessList, delete_models, list_models, running_model_paths,
 };
+pub use optimise::optimise_items;
 pub use plan::{Plan, PlanHash, plan_hash, read_plan, save_plan, save_undo_plan};
 pub use recycle_bin::RecycleBin;
 pub use roots::{MissingEnvVar, Roots};
@@ -57,9 +60,9 @@ pub use scan::{Findings, Progress, find_items};
 pub use startup::{StartupEntry, StartupList, StartupSource, StartupState, list_startup};
 pub use state::{StateError, StateFolder};
 pub use target::{
-    AI_MODELS, APPS, Approval, ApprovalRule, Effect, Group, Item, LEFTOVERS, ModelUse,
-    OLD_INSTALLERS, PlannedApp, PlannedStartup, STARTUP, STARTUP_PC, Source, Target, app_item,
-    approval, is_startup, listed_targets, setting_item, source, startup_item, store_app_item,
-    targets,
+    AI_MODELS, APPS, Approval, ApprovalRule, Effect, FLUSH_DNS, Group, ICON_CACHE, Item, LEFTOVERS,
+    ModelUse, OLD_INSTALLERS, PlannedApp, PlannedStartup, STARTUP, STARTUP_PC, Source, Target,
+    app_item, approval, is_optimise, is_startup, listed_targets, setting_item, source,
+    startup_item, store_app_item, targets,
 };
 pub use undo::{NotPutBack, Undo, UndoError, find_undo};

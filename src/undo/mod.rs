@@ -20,7 +20,7 @@ use crate::history::{ItemResult, Run, RunItem, RunState, read_run};
 use crate::roots::Roots;
 use crate::startup::StartupState;
 use crate::state::{StateError, StateFolder};
-use crate::target::{ADMIN_TEST, APPS, Item, LEFTOVERS, is_startup};
+use crate::target::{ADMIN_TEST, APPS, Item, LEFTOVERS, is_optimise, is_startup};
 
 /// What an undo of one run would do.
 #[derive(Debug)]
@@ -54,6 +54,10 @@ pub enum UndoError {
     OnlyDeleted {
         run: String,
     },
+    /// It only emptied caches, as `optimise` does.
+    OnlyEmptied {
+        run: String,
+    },
     NothingLeft {
         run: String,
         left: Vec<NotPutBack>,
@@ -84,6 +88,11 @@ impl fmt::Display for UndoError {
                 f,
                 "run {run} only deleted files or removed programs; deleted files and removed \
                  programs cannot come back"
+            ),
+            Self::OnlyEmptied { run } => write!(
+                f,
+                "run {run} only emptied caches that Windows fills again by itself; there is nothing \
+                 to put back"
             ),
             Self::NothingLeft { run, left } => {
                 write!(f, "run {run} has nothing left to put back")?;
@@ -156,7 +165,9 @@ pub fn find_undo(
     if !items.is_empty() {
         return Ok(Undo { items, left });
     }
-    Err(if only_deleted(&run) {
+    Err(if only_emptied(&run) {
+        UndoError::OnlyEmptied { run: id }
+    } else if only_deleted(&run) {
         UndoError::OnlyDeleted { run: id }
     } else {
         UndoError::NothingLeft { run: id, left }
@@ -228,6 +239,12 @@ fn only_deleted(run: &Run) -> bool {
         && run.removed_store_apps.is_empty()
         && run.changed_startup.is_empty()
         && run.items.iter().any(is_gone)
+}
+
+/// Whether all that is gone is what Windows makes again.
+fn only_emptied(run: &Run) -> bool {
+    let mut gone = run.items.iter().filter(|item| is_gone(item)).peekable();
+    gone.peek().is_some() && gone.all(|item| is_optimise(&item.target))
 }
 
 /// The same reason once for each target.

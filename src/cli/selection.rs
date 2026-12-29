@@ -4,8 +4,8 @@ use std::time::SystemTime;
 
 use cclean::{
     AI_MODELS, APPS, Approval, Group, Item, LEFTOVERS, ModelFile, ModelsReport, OLD_INSTALLERS,
-    Target, delete_models, find_items, is_autostart_entry, is_startup, listed_targets, setting,
-    store_app, targets,
+    Target, delete_models, find_items, is_autostart_entry, is_optimise, is_startup, listed_targets,
+    setting, store_app, targets,
 };
 
 use super::CliError;
@@ -237,6 +237,11 @@ pub fn target_ids(
         return Err(CliError::Usage(format!(
             "\"{name}\" is what starts at sign-in, not something to check or clean: `cclean startup` \
              lists it, and `cclean startup off <name>` turns an entry off"
+        )));
+    }
+    if let Some(name) = names.iter().find(|name| is_optimise(name)) {
+        return Err(CliError::Usage(format!(
+            "\"{name}\" is not something to check or clean: `cclean optimise {name}` does it"
         )));
     }
     let known: Vec<&str> = known.map(|target| target.id).collect();

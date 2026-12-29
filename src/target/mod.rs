@@ -5,6 +5,7 @@ mod cache_folders;
 mod clean;
 mod debloat;
 mod installers;
+mod optimise;
 mod startup;
 
 use std::path::PathBuf;
@@ -23,6 +24,8 @@ pub use clean::{Source, source};
 pub(crate) use debloat::change_item;
 pub use debloat::{setting_item, store_app_item};
 pub(crate) use installers::{is_old_installer, old_installers};
+pub(crate) use optimise::optimise_item;
+pub use optimise::{FLUSH_DNS, ICON_CACHE, is_optimise};
 pub use startup::{PlannedStartup, STARTUP, STARTUP_PC, is_startup, startup_item};
 
 /// Something cclean knows how to deal with. It need not be a folder.
@@ -52,6 +55,7 @@ pub enum Group {
     Apps,
     Debloat,
     Startup,
+    Optimise,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +125,7 @@ pub fn targets() -> impl Iterator<Item = &'static Target> {
         .chain([&apps::TARGET])
         .chain(&debloat::TARGETS)
         .chain(&startup::TARGETS)
+        .chain(&optimise::TARGETS)
 }
 
 /// The targets that cclean tells about.

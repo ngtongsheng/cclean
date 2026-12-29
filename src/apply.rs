@@ -9,6 +9,7 @@ use crate::apply_debloat::{
     apply_debloat, changed_by_copy, drop_unchanged_records, prepare_admin_items, remove_store_apps,
 };
 use crate::apply_models::apply_models;
+use crate::apply_optimise::apply_optimise;
 use crate::apply_startup::{apply_startup, drop_unchanged_startup, prepare_startup_of_pc};
 use crate::approve::Place;
 use crate::apps::is_autostart_entry;
@@ -28,8 +29,8 @@ use crate::roots::Roots;
 use crate::scan::find_items;
 use crate::state::{RUNS, StateError, StateFolder, unix_ms};
 use crate::target::{
-    AI_MODELS, APPS, Approval, Item, LEFTOVERS, STARTUP, Source, Target, approval, is_startup,
-    needs_admin, source, targets, tool_cache,
+    AI_MODELS, APPS, Approval, Item, LEFTOVERS, STARTUP, Source, Target, approval, is_optimise,
+    is_startup, needs_admin, source, targets, tool_cache,
 };
 use crate::undo::{install_store_apps, restore_entries};
 
@@ -192,12 +193,15 @@ pub fn apply(
     on_saved(&run);
 
     let mut deleted_something = false;
-    // These four first, so that what is no file never gets to the code that scans and deletes.
+    // These five first, so that what is no file never gets to the code that scans and deletes.
     let (startup, others): (Vec<Item>, Vec<Item>) = plan
         .items
         .iter()
         .cloned()
         .partition(|item| item.target == STARTUP);
+    let (optimise, others): (Vec<Item>, Vec<Item>) = others
+        .into_iter()
+        .partition(|item| is_optimise(&item.target));
     let (admin, others): (Vec<Item>, Vec<Item>) = others
         .into_iter()
         .partition(|item| needs_admin(&item.target));
@@ -266,6 +270,14 @@ pub fn apply(
 
     if !startup.is_empty() {
         deleted_something |= apply_startup(roots, &startup, &mut run, |run| {
+            save_run(state, run)?;
+            on_saved(run);
+            Ok(())
+        })?;
+    }
+
+    if !optimise.is_empty() {
+        deleted_something |= apply_optimise(roots, place, protected, &optimise, &mut run, |run| {
             save_run(state, run)?;
             on_saved(run);
             Ok(())

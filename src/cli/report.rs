@@ -3,14 +3,16 @@
 use std::path::Path;
 
 use cclean::{
-    AI_MODELS, APPS, Approval, Effect, FoundStoreApp, Item, ItemResult, LEFTOVERS, LauncherUpdate,
-    Listing, ModelCleanReport, NotPutBack, OLD_INSTALLERS, OldValue, Plan, PlannedApp,
-    ProtectedPaths, Run, RunItem, RunState, Setting, SettingChange, SettingsListing, StartupList,
-    StoreApp, Target, Topic, is_autostart_entry, is_startup, setting, store_app, targets,
+    AI_MODELS, APPS, Approval, Effect, FLUSH_DNS, FoundStoreApp, Item, ItemResult, LEFTOVERS,
+    LauncherUpdate, Listing, ModelCleanReport, NotPutBack, OLD_INSTALLERS, OldValue, Plan,
+    PlannedApp, ProtectedPaths, Run, RunItem, RunState, Setting, SettingChange, SettingsListing,
+    StartupList, StoreApp, Target, Topic, is_autostart_entry, is_startup, setting, store_app,
+    targets,
 };
 
 use super::answer::WindowWord;
 use super::layout::{self, Block, Row};
+use super::optimise;
 use super::output::human_bytes;
 use super::startup;
 use super::style::Paint;
@@ -335,6 +337,7 @@ pub fn preview(
             text.push_str(&startup::block(item, undo_of));
             continue;
         }
+        text.push_str(&optimise::block(item));
         if let Some(run) = undo_of {
             if let Some(app) = store_app(&item.target) {
                 text.push_str(&format!(
@@ -544,7 +547,7 @@ fn app_block(item: &Item, app: &PlannedApp) -> String {
 
 /// Whether this is changed and takes no space.
 fn is_extra(id: &str) -> bool {
-    setting(id).is_some() || store_app(id).is_some() || is_startup(id)
+    setting(id).is_some() || store_app(id).is_some() || is_startup(id) || id == FLUSH_DNS
 }
 
 /// Whether these targets are such extras and nothing else, so that no space gets free.
@@ -685,6 +688,7 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
             text.push_str(&store_app_result(run, item, app, paths, paint));
             continue;
         }
+        text.push_str(&optimise::result(item));
         if item.result == ItemResult::Failed {
             let line = format!(
                 "Failed: {}: {}: {}",

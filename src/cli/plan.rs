@@ -6,6 +6,7 @@ use clap::{Args, Subcommand};
 use super::CliError;
 use super::action::CleanArgs;
 use super::apps::{self, AppsAction};
+use super::optimise::{self, OptimiseArgs};
 use super::session::Session;
 use super::startup::{self, StartupAction};
 use super::style::Paint;
@@ -30,6 +31,8 @@ pub enum PlanAction {
     Debloat(PlanDebloatArgs),
     /// Turning the named startup entries off or on
     Startup(PlanStartupArgs),
+    /// The named optimise items, or all that is free
+    Optimise(OptimiseArgs),
     /// Putting back the settings that a run changed
     Undo(UndoArgs),
 }
@@ -76,6 +79,7 @@ pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
             }
             selection
         }
+        PlanAction::Optimise(args) => optimise::selection(&args.ids, &session)?,
         PlanAction::Undo(args) => return undo::save(args, &session, made, json, paths),
     };
     let preview = preview_models(
