@@ -5,7 +5,10 @@ use std::time::SystemTime;
 
 use crate::apply_models::apply_models;
 use crate::approve::Place;
-use crate::clean::{Deletion, Left, LeftReason, ProtectedPaths, delete_target, inspect_unused};
+use crate::clean::{
+    Deletion, Left, LeftReason, ProtectedPaths, delete_target, inspect_unused, program_using,
+    running_programs,
+};
 use crate::elevate::run_admin_items;
 use crate::history::{
     ItemResult, Run, RunItem, RunState, close_interrupted, running_run, save_run,
@@ -16,7 +19,7 @@ use crate::roots::Roots;
 use crate::scan::find_items;
 use crate::state::{RUNS, StateError, StateFolder, unix_ms};
 use crate::target::{
-    AI_MODELS, Approval, Item, Source, Target, approval, needs_admin, source, targets,
+    AI_MODELS, Approval, Item, Source, Target, approval, needs_admin, source, targets, tool_cache,
 };
 
 /// Who agreed to the plan.
@@ -188,6 +191,7 @@ pub fn apply(
     let changes = Changes {
         roots,
         protected,
+        place,
         own_state: own_state(state, &current)?,
         current,
         made,
@@ -301,6 +305,8 @@ fn own_state(state: &StateFolder, items: &[Item]) -> Result<Vec<PathBuf>, StateE
 struct Changes<'a> {
     roots: &'a Roots,
     protected: &'a ProtectedPaths,
+    /// Decides which running programs count.
+    place: &'a Place,
     own_state: Vec<PathBuf>,
     /// What a scan finds now for the targets of the plan.
     current: Vec<Item>,
@@ -378,6 +384,22 @@ impl Changes<'_> {
         } else {
             Vec::new()
         };
+        if let Some(cache) = tool_cache(target) {
+            let running = match running_programs(self.place) {
+                Ok(running) => running,
+                Err(err) => {
+                    let reason = format!("A running program can need it, and {err}.");
+                    return untouched(planned, ItemResult::Failed, reason);
+                }
+            };
+            if let Some(program) = program_using(&running, cache.programs, &planned.path) {
+                let reason = format!(
+                    "{} is running and can need it. Try again when it has ended.",
+                    program.display()
+                );
+                return untouched(planned, ItemResult::Skipped, reason);
+            }
+        }
         let protected = self.protected.with(&active);
         let mut deletion = Deletion::of_plan(&protected, &own_state, self.made);
         delete_target(
@@ -443,7 +465,7 @@ fn no_longer_free(planned: &Item, current: &Approval) -> Option<String> {
 /// Files in use are normal in a cache and no reason to call a run failed.
 fn result_of(left: &Left, is_free: bool) -> ItemResult {
     match left.reason {
-        LeftReason::Changed => ItemResult::Skipped,
+        LeftReason::Changed | LeftReason::StillNeeded => ItemResult::Skipped,
         LeftReason::InUse if is_free => ItemResult::Skipped,
         LeftReason::InUse | LeftReason::Refused => ItemResult::Failed,
     }

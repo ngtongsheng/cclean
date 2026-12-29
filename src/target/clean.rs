@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use super::cache_folders::{browser_caches, editor_caches};
+use super::cache_folders::{browser_caches, cargo_registry, editor_caches};
 use super::{ApprovalRule, Effect, Group, Target};
 use crate::roots::Roots;
 
@@ -15,7 +15,7 @@ const CARGO_TARGET_DIR: &str = "target";
 
 const TEMP_SKIP_CHILD_DIRS: &[&str] = &["claude", "opencode"];
 
-pub(super) const TARGETS: [Target; 15] = [
+pub(super) const TARGETS: [Target; 17] = [
     Target {
         id: "temp",
         group: Group::Clean,
@@ -87,6 +87,28 @@ pub(super) const TARGETS: [Target; 15] = [
         group: Group::Clean,
         title: "pip cache",
         why: "These are copies of downloaded Python packages, and pip downloads them again when needed.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::Free,
+    },
+    Target {
+        id: "uv-cache",
+        group: Group::Clean,
+        title: "uv cache",
+        why: "These are copies of downloaded Python packages, and uv downloads them again when needed.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::Free,
+    },
+    Target {
+        id: "cargo-registry",
+        group: Group::Clean,
+        title: "Cargo registry",
+        why: "These are copies of downloaded Rust packages, and Cargo downloads them again when needed.",
         effect: Effect::Changes,
         undo: false,
         admin: false,
@@ -208,6 +230,38 @@ pub enum Source {
     Thing { name: &'static str },
 }
 
+/// A cache whose tool trusts what it finds in it, so it is left alone while the tool runs and
+/// deleted in an order that never leaves a broken part looking whole.
+pub(crate) struct ToolCache {
+    /// The programs that work in it, without `.exe`.
+    pub programs: &'static [&'static str],
+    pub order: DeleteOrder,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeleteOrder {
+    /// The file with this name says that its folder is complete. It goes before the rest of the
+    /// folder, and when it stays, the folder stays.
+    MarkFirst(&'static str),
+    /// Everything else in the cache can point into the folders whose names start like this. They
+    /// go last, and only when nothing else is left.
+    StoreLast(&'static str),
+}
+
+pub(crate) fn tool_cache(target: &Target) -> Option<ToolCache> {
+    match target.id {
+        "uv-cache" => Some(ToolCache {
+            programs: &["uv", "uvx"],
+            order: DeleteOrder::StoreLast("archive-v"),
+        }),
+        "cargo-registry" => Some(ToolCache {
+            programs: &["cargo", "rustc"],
+            order: DeleteOrder::MarkFirst(".cargo-ok"),
+        }),
+        _ => None,
+    }
+}
+
 /// Whether the directory at `path` is one a nested target may delete. A folder that is only
 /// named `target` can hold source files, so it also needs proof that Cargo made it.
 pub(crate) fn is_nested_match(dir_name: &str, path: &Path) -> bool {
@@ -256,6 +310,11 @@ pub fn source(target: &Target, roots: &Roots) -> Option<Source> {
             path: local.join("pip").join("cache"),
             skip_child_dirs: &[],
         }),
+        "uv-cache" => Some(Source::Root {
+            path: local.join("uv").join("cache"),
+            skip_child_dirs: &[],
+        }),
+        "cargo-registry" => Some(cargo_registry(profile)),
         "agent-browser" => Some(Source::Root {
             path: profile.join(".agent-browser"),
             skip_child_dirs: &[],

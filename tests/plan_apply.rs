@@ -62,13 +62,36 @@ impl Home {
     }
 
     fn apply_at(&self, plan: &str, consent: Consent, now: SystemTime) -> Result<Run, ApplyError> {
+        self.apply_in(&Place::MovedState, plan, consent, now)
+    }
+
+    /// The running programs are those of `stand-ins/running.txt`: `cargo` runs these tests.
+    fn apply_in_test_home(&self, plan: &Plan) -> Run {
+        let place = Place::TestHome(self.dir.path().to_path_buf());
+        self.apply_in(&place, &plan.plan, Consent::FreeOnly, SystemTime::now())
+            .unwrap()
+    }
+
+    fn running(&self, program: &str) {
+        let list = self.dir.path().join("stand-ins/running.txt");
+        fs::create_dir_all(list.parent().unwrap()).unwrap();
+        fs::write(list, format!("explorer.exe\n{program}\n")).unwrap();
+    }
+
+    fn apply_in(
+        &self,
+        place: &Place,
+        plan: &str,
+        consent: Consent,
+        now: SystemTime,
+    ) -> Result<Run, ApplyError> {
         let protected = ProtectedPaths::from_roots(&self.roots, &[]);
         apply(
             &self.state,
             Workplace {
                 roots: &self.roots,
                 protected: &protected,
-                place: &Place::MovedState,
+                place,
                 program: Path::new("cclean"),
             },
             plan,
@@ -648,6 +671,78 @@ mod in_use {
     }
 
     #[test]
+    fn a_crate_with_an_open_file_no_longer_counts_as_complete() {
+        let home = Home::new();
+        let [mark, source, other] = crate_files(&home, "serde-1.0.0");
+        let plan = home.plan(&["cargo-registry"]);
+        let _held = hold(&source);
+
+        let run = home.apply_in_test_home(&plan);
+
+        assert_eq!(run.state, RunState::Done);
+        assert_eq!(entry(&run, &source).result, ItemResult::Skipped);
+        assert!(source.exists() && !mark.exists() && !other.exists());
+    }
+
+    #[test]
+    fn a_crate_whose_mark_is_open_stays_whole() {
+        let home = Home::new();
+        let kept = crate_files(&home, "serde-1.0.0");
+        let gone = crate_files(&home, "toml-1.0.0");
+        let plan = home.plan(&["cargo-registry"]);
+        let _held = hold(&kept[0]);
+
+        let run = home.apply_in_test_home(&plan);
+
+        assert_eq!(run.state, RunState::Done);
+        assert_eq!(entry(&run, &kept[0]).result, ItemResult::Skipped);
+        assert!(kept.iter().all(|file| file.exists()));
+        assert!(!gone.iter().any(|file| file.exists()));
+    }
+
+    #[test]
+    fn an_open_uv_package_has_nothing_left_that_points_to_it() {
+        let home = Home::new();
+        let [pointer, open, closed] = uv_files(&home);
+        let plan = home.plan(&["uv-cache"]);
+        let _held = hold(&open);
+
+        let run = home.apply_in_test_home(&plan);
+
+        assert_eq!(run.state, RunState::Done);
+        assert_eq!(entry(&run, &open).result, ItemResult::Skipped);
+        assert!(open.exists() && !closed.exists() && !pointer.exists());
+        let cache = home.roots.local_appdata.join("uv/cache");
+        let left: Vec<_> = fs::read_dir(cache)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["archive-v0"]);
+    }
+
+    #[test]
+    fn uv_packages_stay_whole_while_something_can_point_to_them() {
+        let home = Home::new();
+        let [pointer, first, second] = uv_files(&home);
+        let plan = home.plan(&["uv-cache"]);
+        let _held = hold(&pointer);
+
+        let run = home.apply_in_test_home(&plan);
+
+        assert_eq!(run.state, RunState::Done);
+        assert!(pointer.exists() && first.exists() && second.exists());
+        let store = home
+            .roots
+            .local_appdata
+            .join("uv")
+            .join("cache")
+            .join("archive-v0");
+        let store = entry(&run, &store);
+        assert_eq!(store.result, ItemResult::Skipped);
+        assert!(error(store).contains("point to it"), "{store:?}");
+    }
+
+    #[test]
     fn build_output_in_use_stays_whole() {
         let home = Home::new();
         let object = home.build_output("app", DAY * 10);
@@ -731,4 +826,89 @@ fn a_plan_edited_to_name_another_profile_folder_deletes_nothing() {
     assert_eq!(run.items[0].result, ItemResult::Skipped);
     assert_eq!(run.freed_bytes, 0);
     assert!(cookies.exists() && cached.exists());
+}
+
+/// The mark of a complete crate and two of its files.
+fn crate_files(home: &Home, name: &str) -> [PathBuf; 3] {
+    [".cargo-ok", "src/lib.rs", "Cargo.toml"]
+        .map(|file| home.profile(&format!(".cargo/registry/src/index-1/{name}/{file}")))
+}
+
+/// A file that points to an unpacked package, and two files of that package.
+fn uv_files(home: &Home) -> [PathBuf; 3] {
+    [
+        "wheels-v6/pypi/six/six-1.0",
+        "archive-v0/abc/six.py",
+        "archive-v0/abc/six.pyd",
+    ]
+    .map(|file| home.local(&format!("uv/cache/{file}")))
+}
+
+#[test]
+fn the_cargo_index_and_git_checkouts_stay() {
+    let home = Home::new();
+    let unpacked = crate_files(&home, "serde-1.0.0");
+    let packed = home.profile(".cargo/registry/cache/index-1/serde-1.0.0.crate");
+    let kept = [
+        home.profile(".cargo/registry/index/index-1/config.json"),
+        home.profile(".cargo/git/db/a"),
+        home.profile(".cargo/bin/tool.exe"),
+    ];
+    let plan = home.plan(&["cargo-registry"]);
+
+    let run = home.apply_in_test_home(&plan);
+
+    assert_eq!((run.state, run.freed_bytes), (RunState::Done, 40));
+    assert!(!packed.exists() && !unpacked.iter().any(|file| file.exists()));
+    assert!(kept.iter().all(|file| file.exists()));
+}
+
+#[test]
+fn a_tool_cache_stays_whole_while_its_tool_runs() {
+    let home = Home::new();
+    let python = home.local("uv/cache/environments-v2/tool/Scripts/python.exe");
+    let packages = uv_files(&home);
+    let unpacked = crate_files(&home, "serde-1.0.0");
+    let packed = home.profile(".cargo/registry/cache/index-1/serde-1.0.0.crate");
+    let python = python.to_str().unwrap();
+
+    for (id, items, program) in [
+        ("cargo-registry", 2, "cargo.exe"),
+        ("cargo-registry", 2, r"C:\Rust\bin\RUSTC.EXE"),
+        ("uv-cache", 1, "uvx.exe"),
+        ("uv-cache", 1, python),
+    ] {
+        home.running(program);
+        let plan = home.plan(&[id]);
+
+        let run = home.apply_in_test_home(&plan);
+
+        assert_eq!((run.state, run.freed_bytes), (RunState::Done, 0));
+        assert_eq!(run.items.len(), items);
+        for item in &run.items {
+            assert_eq!(item.result, ItemResult::Skipped);
+            assert!(error(item).contains(program), "{item:?}");
+        }
+    }
+    assert!(packed.exists() && Path::new(python).exists());
+    assert!(packages.iter().chain(&unpacked).all(|file| file.exists()));
+
+    // Cargo does not work in the cache of uv.
+    home.running("cargo.exe");
+    let run = home.apply_in_test_home(&home.plan(&["uv-cache"]));
+    assert_eq!((run.state, run.freed_bytes), (RunState::Done, 40));
+}
+
+#[test]
+fn a_tool_cache_stays_when_the_running_programs_are_unknown() {
+    let home = Home::new();
+    let packages = uv_files(&home);
+    let plan = home.plan(&["uv-cache"]);
+    fs::create_dir_all(home.dir.path().join("stand-ins/running.txt")).unwrap();
+
+    let run = home.apply_in_test_home(&plan);
+
+    assert_eq!(run.state, RunState::Failed);
+    assert!(error(&run.items[0]).contains("could not be read"));
+    assert!(packages.iter().all(|file| file.exists()));
 }

@@ -1,5 +1,5 @@
-//! The cache folders of browsers and editors. Only the names listed here count: what else is in
-//! a profile, such as logins, history and website storage, is never touched.
+//! The cache folders of browsers, editors and Cargo. Only the names listed here count: what else
+//! is beside them, such as logins, history and website storage, is never touched.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -51,6 +51,9 @@ const EDITOR_CACHES: &[&str] = &[
     "DawnGraphiteCache",
     "DawnWebGPUCache",
 ];
+
+/// Downloaded packages and their unpacked files. The index and `git` stay.
+const CARGO_REGISTRY: &[&str] = &["cache", "src"];
 
 /// The cache folders that are there now. A link or junction on the way to one is passed over.
 #[derive(Default)]
@@ -149,6 +152,14 @@ pub(super) fn editor_caches(roaming_appdata: &Path) -> Source {
         if let Some(folder) = listing.folder(roaming_appdata, &[editor]) {
             listing.add(&folder, EDITOR_CACHES);
         }
+    }
+    listing.into_source()
+}
+
+pub(super) fn cargo_registry(user_profile: &Path) -> Source {
+    let mut listing = Listing::default();
+    if let Some(registry) = listing.folder(user_profile, &[".cargo", "registry"]) {
+        listing.add(&registry, CARGO_REGISTRY);
     }
     listing.into_source()
 }

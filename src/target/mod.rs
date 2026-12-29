@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub use approval::{Approval, approval};
 pub use clean::AI_MODELS;
-pub(crate) use clean::{ADMIN_TEST, is_nested_match};
+pub(crate) use clean::{ADMIN_TEST, DeleteOrder, is_nested_match, tool_cache};
 pub use clean::{Source, source};
 
 /// Something cclean knows how to deal with. It need not be a folder.

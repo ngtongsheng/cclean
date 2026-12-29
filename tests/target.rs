@@ -61,6 +61,8 @@ fn caches_are_free_at_any_age() {
         "browser-cache",
         "editor-cache",
         "pip-cache",
+        "uv-cache",
+        "cargo-registry",
         "agent-browser",
         "pnpm-store",
     ] {

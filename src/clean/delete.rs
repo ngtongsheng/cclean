@@ -8,7 +8,7 @@ use crate::clean::protect::{ProtectedPaths, normalize_path};
 use crate::roots::Roots;
 use crate::scan::{is_link, is_skip_child_dir};
 use crate::state::is_in_use;
-use crate::target::{Source, Target, is_nested_match, source};
+use crate::target::{DeleteOrder, Source, Target, is_nested_match, source, tool_cache};
 
 pub(super) const PROTECTED_MESSAGE: &str = "protected path";
 
@@ -19,6 +19,8 @@ pub(crate) struct Deletion<'a> {
     own_state: &'a ProtectedPaths,
     /// When the plan was made. Files that are newer stay, and so does what was created later.
     unchanged_since: SystemTime,
+    /// Name of the file that goes before the rest of its folder, see `DeleteOrder::MarkFirst`.
+    mark: Option<&'static str>,
     /// What should have gone but is still there. New files and the state of cclean are not in it.
     pub left: Vec<Left>,
     /// Size of the files that are really gone.
@@ -38,6 +40,8 @@ pub(crate) enum LeftReason {
     Changed,
     /// Windows says that a program uses it.
     InUse,
+    /// Something that is still there may need it.
+    StillNeeded,
     /// Protected, a link, or a delete that failed for another reason.
     Refused,
 }
@@ -48,6 +52,15 @@ impl Left {
             path: path.to_path_buf(),
             reason: LeftReason::Changed,
             message: "changed after the plan was made".to_owned(),
+        }
+    }
+
+    fn still_needed(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            reason: LeftReason::StillNeeded,
+            message: "kept, because other files of this cache that can point to it are still there"
+                .to_owned(),
         }
     }
 
@@ -83,6 +96,7 @@ impl<'a> Deletion<'a> {
             protected,
             own_state,
             unchanged_since: made,
+            mark: None,
             left: Vec::new(),
             freed_bytes: 0,
             deleted_something: false,
@@ -104,16 +118,24 @@ pub(crate) fn delete_target(
     planned_paths: &[PathBuf],
     deletion: &mut Deletion<'_>,
 ) {
+    let store = match tool_cache(target).map(|cache| cache.order) {
+        Some(DeleteOrder::StoreLast(prefix)) => Some(prefix),
+        Some(DeleteOrder::MarkFirst(mark)) => {
+            deletion.mark = Some(mark);
+            None
+        }
+        None => None,
+    };
     match source(target, roots) {
         Some(Source::Root {
             path,
             skip_child_dirs,
-        }) => delete_root_children(&path, skip_child_dirs, deletion),
+        }) => delete_root_children(&path, skip_child_dirs, store, deletion),
         // A planned path counts only when the target lists that folder now.
         Some(Source::Folders { paths, .. }) => {
             for path in planned_paths {
                 if paths.contains(path) {
-                    delete_root_children(path, &[], deletion);
+                    delete_root_children(path, &[], store, deletion);
                 } else if !is_gone(path) {
                     deletion.refuse(path, "not a cache folder of this target");
                 }
@@ -131,7 +153,13 @@ pub(crate) fn delete_target(
     }
 }
 
-fn delete_root_children(root: &Path, skip_child_dirs: &[&str], deletion: &mut Deletion<'_>) {
+/// The folders whose names start with `store` go last, and only when the rest is gone.
+fn delete_root_children(
+    root: &Path,
+    skip_child_dirs: &[&str],
+    store: Option<&str>,
+    deletion: &mut Deletion<'_>,
+) {
     let metadata = match fs::symlink_metadata(root) {
         Ok(metadata) => metadata,
         Err(err) if err.kind() == ErrorKind::NotFound => return,
@@ -156,11 +184,14 @@ fn delete_root_children(root: &Path, skip_child_dirs: &[&str], deletion: &mut De
             return;
         }
     };
+    let mut stores = Vec::new();
+    let mut rest_is_gone = true;
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
             Err(err) => {
                 deletion.fail(root, &err);
+                rest_is_gone = false;
                 continue;
             }
         };
@@ -168,7 +199,19 @@ fn delete_root_children(root: &Path, skip_child_dirs: &[&str], deletion: &mut De
         if is_dir && is_skip_child_dir(&entry.file_name(), skip_child_dirs) {
             continue;
         }
-        delete_path(&entry.path(), deletion);
+        let name = entry.file_name();
+        if store.is_some_and(|store| name.to_string_lossy().starts_with(store)) {
+            stores.push(entry.path());
+        } else if !delete_path(&entry.path(), deletion) {
+            rest_is_gone = false;
+        }
+    }
+    for path in stores {
+        if rest_is_gone {
+            delete_path(&path, deletion);
+        } else {
+            deletion.left.push(Left::still_needed(&path));
+        }
     }
 }
 
@@ -213,6 +256,7 @@ fn delete_nested(
     delete_path(path, deletion);
 }
 
+/// Whether `path` is gone now.
 fn delete_path(path: &Path, deletion: &mut Deletion<'_>) -> bool {
     if deletion.own_state.protects(path) {
         return false;
@@ -257,6 +301,11 @@ fn delete_path(path: &Path, deletion: &mut Deletion<'_>) -> bool {
         };
     }
     if meta.is_dir() {
+        if let Some(mark) = deletion.mark
+            && !delete_path(&path.join(mark), deletion)
+        {
+            return false;
+        }
         let entries = match fs::read_dir(path) {
             Ok(entries) => entries,
             Err(err) if err.kind() == ErrorKind::NotFound => return true,
