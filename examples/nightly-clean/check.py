@@ -6,7 +6,8 @@
 
 For each done item of cargo-target, next-build and node-modules, no file from before the run may
 be left in its folder. Links stay and do not count, and neither do the files that the report names
-as skipped. Caches are not checked, since programs fill them again at once.
+as skipped. Caches are not checked, since programs fill them again at once. A folder that cannot be
+read fails the check too, as nothing is known about what is in it.
 """
 
 import json
@@ -81,7 +82,12 @@ def check(report):
     for item in report["items"]:
         if item["result"] != "done" or item["target"] not in BUILD_FOLDERS:
             continue
-        left = left_over(long_path(item["path"]), started_ns, skipped)
+        folder = long_path(item["path"])
+        try:
+            left = left_over(folder, started_ns, skipped)
+        except OSError as error:
+            path = str(error.filename or folder).removeprefix(LONG)
+            return {"ok": False, "text": f"Could not be looked at, so not known to be deleted: {path}"}
         if left is not None:
             return {"ok": False, "text": f"Reported as deleted, but still there: {left.removeprefix(LONG)}"}
     return {"ok": True}
