@@ -70,6 +70,8 @@ The last line always names the keys that work now. Nothing is changed before the
 
 Every command takes `--json`. Items are `free` (safe caches, build output of 7 days or older) or need your yes. In a terminal you get a `[y/N]` question. When an agent or script asks, a small window opens where you type `yes` or `no`, and the caller does not wait. Items that need admin rights run after one Windows prompt. This guards against mistakes, not against a hostile program on your account. Cleaning deletes for good; only `explore delete` moves to the Recycle Bin, where Windows restores. `undo` brings back no file. Targets, approval, JSON documents and exit codes: [docs/contract.md](docs/contract.md).
 
+[examples/nightly-clean/](examples/nightly-clean/) is a nightly clean for aautomation; you start it by hand until aautomation has time starts.
+
 ## Development
 - `cargo run -- check` builds and runs the check
 - `bash scripts/check.sh` runs format, lint and tests

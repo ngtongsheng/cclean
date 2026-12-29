@@ -42,7 +42,7 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 
 **By age**: free when the newest file in the folder is 7 or more days old. Newer, unknown (no file, or a folder that could not be read) or a date in the future: ask.
 
-`python-venv`, `build-output`, `old-installers`, `recycle-bin`, `windows-update-cache`, `ai-models`, `leftovers` and `apps` have `effect` `cannot_undo`. A `.venv`, `dist` or `build` is back only after an install or a build.
+`huggingface`, `torch`, `python-venv`, `build-output`, `old-installers`, `recycle-bin`, `windows-update-cache`, `ai-models`, `leftovers` and `apps` have `effect` `cannot_undo`, as have `component-cleanup` and the four Store apps that cannot come back. A `.venv`, `dist` or `build` is back only after an install or a build.
 
 ### Proof for build output
 A folder is an item only with proof that a tool makes it again. The name alone counts only for `node_modules`.
@@ -477,6 +477,87 @@ When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin item, 
 - `bytes` in `check` and `plan` is what was measured then, not a promise of what will be freed. A file still open for writing can be measured too small or look older than it is.
 - Links inside `node_modules` stay, so a pnpm project keeps empty folders, and the item still says `done`.
 
+## Automations
+A call fits a `command` step of aautomation: `--json` gives one JSON document on stdout, and exit 0 means that it worked. [examples/nightly-clean/](../examples/nightly-clean/) is a nightly clean built this way: `cclean run --json`, a report of what was freed, and a check of the disk. aautomation finds a program through the `PATH` that Windows has on record for the user: when `cclean` is not on it, write the full path.
+
+| Call | Settings of the step |
+|---|---|
+| `check`, `status` and the lists: `list`, `apps`, `debloat`, `startup`, `memory`, `explore`, `history` | `effect = "reads"` |
+| `run`, and `clean` without a target | `effect = "changes"`, `again = "yes"` |
+| `clean <target>` of a target with `effect` `changes` | `effect = "changes"`, `again = "ask"`: a second call can ask a second time |
+| `clean <target>` of a target with `effect` `cannot_undo` | `effect = "cannot_undo"`: aautomation asks before the step, and cclean still asks too |
+
+- A file in use in a free item is `skipped`, so a nightly run still exits 0.
+- A run in which something failed exits 1 and fails the step, although the rest is cleaned. The error that aautomation shows is the [last line of stderr](#exit-codes).
+- A result over 1 MB fails the step after the work was done.
+
+### Items that ask
+`clean <target>` with an ask item ends with exit 3, which fails a `command` step. So a script of the automation runs the command, takes exit 3 as good and prints the document. A `wait` step then follows the answer with `history <plan>`. A yes to a question of aautomation never replaces the yes of cclean. `yes` means that the run began: a second `wait` reads its result with `history <run>`.
+
+`ask.py`:
+
+```python
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
+"""Runs cclean clean on the named targets. Exit 3, "something waits for a yes", counts as good."""
+
+import json
+import subprocess
+import sys
+
+done = subprocess.run(
+    ["cclean", "clean", *sys.argv[1:], "--json"], stdin=subprocess.DEVNULL, capture_output=True
+)
+sys.stderr.buffer.write(done.stderr)
+if done.returncode == 0:
+    print(json.dumps({"stop": "Nothing waits for a yes."}))
+else:
+    sys.stdout.buffer.write(done.stdout)
+    sys.exit(0 if done.returncode == 3 else done.returncode)
+```
+
+`automation.toml` (`aautomation check` accepts it, and warns only that it has no `[check]`):
+
+```toml
+format = 1
+name = "clean-builds"
+title = "Clean new build output"
+about = "Deletes Cargo build output; asks first about what is new."
+icon = "trash"
+double_start = "skip"
+
+[[steps]]
+id = "ask"
+kind = "command"
+run = ["uv", "run", "ask.py", "cargo-target"]
+effect = "changes"
+again = "ask"
+tell = "Answer in the window of cclean, or run: cclean answer {{steps.ask.asked.plan}}"
+
+[[steps]]
+id = "answer"
+kind = "wait"
+run = ["cclean", "history", "{{steps.ask.asked.plan}}", "--json"]
+read = "state"
+done = ["yes"]
+needs_you = ["waiting"]
+failed = ["no", "expired"]
+every = "1m"
+limit = "25h"
+
+[[steps]]
+id = "result"
+kind = "wait"
+run = ["cclean", "history", "{{steps.answer.run}}", "--json"]
+read = "state"
+done = ["done"]
+failed = ["partial", "failed", "interrupted"]
+every = "30s"
+limit = "2h"
+```
+
 ## Exit codes
 | Exit | Code | Means |
 |---|---|---|
@@ -496,6 +577,15 @@ Error documents:
 ```json
 {"error":{"code":"usage","message":"unknown target \"nope\"; did you mean \"temp\"? `cclean list` shows all targets"}}
 ```
+
+When stdout holds a [run](#run) report or [asked](#asked) and the exit code is 1 or 3, the last line of stderr says why in one sentence, with and without `--json`:
+
+```text
+error: 1 of 2 failed: C:\Apps\Teams\teams.exe: It still runs. It may ask you something, or it went to the tray. (for the rest: cclean history r6)
+plan p3 waits for a yes: cclean answer p3
+```
+
+The first names the first item that failed. When something failed and something waits too, the exit code is 1 and the line is about the failure.
 
 ## JSON documents
 

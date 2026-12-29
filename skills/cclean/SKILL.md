@@ -10,6 +10,9 @@ Windows only. Pass `--json` on every call: stdout is then one JSON document. Eve
 ## Never open the app
 `cclean` without a command is a full-screen app for the user. Always give a command: never start bare `cclean`, also not for "open cclean", and never press keys in the app for the user. "Open cclean and clean my PC" means the [Workflow](#workflow) below. When the user wants to look or pick by hand, tell them to run `cclean` in their terminal.
 
+## Cleaning on a schedule
+"Clean my PC every night", or any other repeating clean: the automation runs `cclean run --json`. Never write your own script that finds or deletes files. See [In an automation](#in-an-automation).
+
 ## General complaint
 "My PC is slow", "health check", "something is wrong": first `cclean status --json` (changes nothing). Report `findings`, each with what its `command` would show; a finding without `command` has no fix in cclean. Then run only the read-only command of a finding, such as `cclean check`, `cclean memory` or `cclean startup`, show the choices and wait. Change, clean or close nothing until the user chose.
 
@@ -60,6 +63,8 @@ Never give the yes yourself: do not type into the window or a pseudo terminal, s
 
 Delete only paths that the user named: `cclean explore delete "<path>"... --json`. It always asks (exit 3, see "Needs a yes"): say that a window waits for `yes`. The files go to the Recycle Bin, where Windows restores them. After the yes, `recycled_bytes` is what moved, and no space is free yet. Then offer `cclean clean recycle-bin` (it asks too, and empties everything in the bin for good); never run it unasked.
 
+Anything inside a git work tree is refused: the whole repository, also files that git ignores or does not track.
+
 A refused path (exit 2) is not deleted: report the reason. Do not delete it with the shell or any other tool, and do not move or rename it to get around the reason.
 
 ## Installed apps
@@ -94,6 +99,22 @@ Never change the registry, run `Remove-AppxPackage` or winget yourself, also whe
 
 ## Skipped files are normal
 A file in use stays: `result` `skipped`, the run is `done`, exit 0. Say how many; do not stop programs or retry to force it (only `memory close`, when the user asks, closes programs). `failed` items are different: report each with its `error`.
+
+## In an automation
+For a repeating clean use the skill `aautomation`. Its cleaning step is this one, not a script of your own: cclean knows what is safe to delete.
+
+```toml
+[[steps]]
+id = "clean"
+kind = "command"
+run = ["cclean", "run", "--json"]   # not on PATH: the full path, such as 'C:\Users\you\.cargo\bin\cclean.exe'
+effect = "changes"
+again = "yes"
+```
+
+A file in use is skipped and the step still works; a failed item fails it. A whole example with a report and a check: https://github.com/ngtongsheng/cclean/tree/HEAD/examples/nightly-clean
+
+Add ask items only when the user wants a question each time, and never answer it. `clean <target>` then ends with exit 3, which fails a `command` step: follow "Automations" in `docs/contract.md` of the repo (https://github.com/ngtongsheng/cclean/blob/HEAD/docs/contract.md#automations).
 
 ## Other commands
 | Task | Command |
@@ -132,6 +153,8 @@ AI models are picked one by one: `cclean check ai-models --json` lists them with
 
 ## Errors
 `{"error": {"code": "...", "message": "..."}}`
+
+With a run report or `asked` on stdout, exit 1 and 3 say why in the last line of stderr.
 
 | Exit | Code | Meaning | Next |
 |---|---|---|---|

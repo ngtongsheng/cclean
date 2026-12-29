@@ -651,3 +651,38 @@ Rejected: Trying it with a temporary file.
 Why: Source files are protected wherever the repository is, and nobody can bring back an untracked file from git.
 
 Rejected: Calling `git` for each path; allowing ignored files.
+
+## 2026-12-30 · Exit 1 and 3 say why on stderr
+With a run report or `asked` on stdout, the last line of stderr says why in one sentence. Stdout and exit codes stay.
+
+Why: aautomation shows that line; before, a failed step said only that it ended with exit code 1.
+
+Rejected: A new JSON field; changing aautomation.
+
+## 2026-12-30 · The example automation is a nightly clean
+`examples/nightly-clean/`: `cclean run --json` as `changes` with `again = "yes"`, a report of what was freed that ends quietly when nothing was, and a check of the disk.
+
+Why: Free cleaning needs no person, and a plan without scripts would show raw bytes and have no check.
+
+Rejected: A plan without scripts.
+
+## 2026-12-30 · The example has no start
+A comment shows the time start to add once aautomation has it.
+
+Why: aautomation refuses to save a plan with a time start today.
+
+Rejected: A folder start as a stand-in.
+
+## 2026-12-30 · The example calls `cclean` by name
+A comment says to write the full path when it is not on `PATH`.
+
+Why: A public example cannot hold the path of one user.
+
+Rejected: Changing `PATH` from cclean.
+
+## 2026-12-30 · Ask items in an automation are documented, not shipped
+`docs/contract.md` shows a script that takes exit 3 as good and a `wait` on `history <plan>`.
+
+Why: One example is enough, and exit 3 keeps its meaning.
+
+Rejected: A flag that makes exit 3 a success; a second example.
