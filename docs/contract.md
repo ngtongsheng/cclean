@@ -4,7 +4,7 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 ## Words
 - A **target** is something cclean knows, with a stable id (`temp`, `cargo-target`, `ai-models`).
 - An **item** is one thing found for a target: a folder or a file.
-- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. All targets today are in group `clean`, have `undo` false and `admin` false.
+- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. All targets today are in group `clean` and have `undo` false. The listed ones have `admin` false; see [Admin rights](#admin-rights).
 - An item has `target`, `path`, `bytes`, `approval` (`free` or `ask`) and `reason` (why it asks, else null).
 - Approval belongs to the item, not the target: one old and one fresh build folder differ.
 
@@ -23,6 +23,8 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 | `pnpm-store` | `%LOCALAPPDATA%\pnpm\store` | free |
 | `ai-models` | model files, see [AI models](#ai-models) | ask |
 
+`admin-test` is a hidden target that only `clean admin-test` and `plan clean admin-test` take. It is not in `list`, `check` or `run`, and exists to try the way to admin rights: its job opens `HKLM\SOFTWARE` for writing, writes nothing and closes it. It asks.
+
 **By age**: free when the newest file in the folder is 7 or more days old. Newer, unknown (no file, or a folder that could not be read) or a date in the future: ask. A `target` folder counts only when a `Cargo.toml` sits next to it or it holds `CACHEDIR.TAG` or `.rustc_info.json`.
 
 ## Commands
@@ -34,26 +36,63 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 | `cclean apply <plan>` | Does what a saved plan says | [run](#run) |
 | `cclean run` | Cleans all that is free | [run](#run) |
 | `cclean clean [target...] [--item <path>] [--repoint-to <model>]` | Without a target the same as `run`; a named target takes all its items, ask ones too | [run](#run) |
-| `cclean history [run]` | All runs, or one | [history](#history) |
+| `cclean answer <plan>` | Asks again about a plan that waits for a yes | [asked](#asked) |
+| `cclean history [run\|plan]` | All runs, one run, or what became of the question about a plan | [history](#history) |
 | `cclean big [path...] [--min-size <size>] [--limit <n>]` | Lists big files, changes nothing | [big](#big) |
 
 `--json` works in every position and gives exactly one JSON document on stdout. `--paths` adds the paths to text output. `--version` and `--help` print text.
 
 ## Approval
-- A **free** item is a safe cache or old build output. An **ask** item is everything else.
-- In a terminal (stdin and stderr are terminals, no `--json`) `run`, `clean` and `apply` show what they would do and ask `[y/N]`. That yes covers free and ask items.
-- With `--json` or without a terminal nothing is asked. `run` and `clean` apply free items at once. If one item needs a yes, `run`, `clean` and `apply` do **nothing at all** and exit 3, code `needs-yes`; the message names the command for a person to run. There is no flag that says yes.
-- A plan with one ask item is refused as a whole. To clean only free items, plan them without the others (`cclean plan run`).
-- There is no yes window yet. An ask item can only be approved at the `[y/N]` prompt.
-- The approval guards against mistakes, not against a hostile program running as the same user: such a program can type into a terminal it owns, or delete the files itself.
+- A **free** item is a safe cache or old build output. An **ask** item is everything else. An admin item always needs a yes, also when a saved plan calls it free.
+- In a terminal (stdin and stderr are terminals, no `--json`) `run`, `clean`, `apply` and `answer` show what they would do and ask `[y/N]`. That yes covers free and ask items. Anything but yes changes nothing and records nothing, so a waiting question stays open.
+- With `--json` or without a terminal the caller is never asked and there is no flag that says yes. `run`, and `clean` without a target, take only free items: they never ask and never answer `asked`. `clean <target...>` applies the free items of those targets at once and puts their ask items in a plan of their own, which waits. `apply <plan>` of a plan with an ask item waits as a whole, because a plan works once. The answer is [asked](#asked), exit 3.
+
+## Questions
+A question is a plan that waits for a yes. It has no number of its own: `answer p3` and `history p3` are about plan `p3`. Its state comes from the plan:
+
+| State | Means |
+|---|---|
+| `waiting` | Nobody has answered |
+| `yes` | The plan was used; `run` names the run |
+| `no` | A person said no. The plan can never be applied |
+| `expired` | The plan is more than 24 hours old, or was removed |
+
+A yes is for the exact items that were shown. A plan that changed after that is refused.
+
+### The yes window
+`cclean` opens a console window of its own that lists what waits. A person types the whole word `yes` or `no` and Enter (any case; spaces around it are ignored). What is typed in the first second is dropped. After `yes` the window does the work itself, shows the result and closes; the caller does not wait for it. Closing the window is no answer. One window is open on the PC at a time: another question gets `busy` and waits until `answer <plan>` opens it.
+
+`window` in [asked](#asked) says what happened:
+- `opened`: the window is on the screen.
+- `busy`: another question is on the screen.
+- `none`: a test home, a moved state folder, or the window could not open. The reason is on stderr.
+
+### What the window does not guarantee
+The approval guards against mistakes, not against a hostile program running as the same user. Such a program can type into the window or into a terminal it owns, write cclean's state files, replace the `cclean` program, or delete the files itself.
+
+The window is what runs the hidden command `ask <plan>` with a one-time ticket that cclean hands it in `CCLEAN_TICKET`. Callers never run `ask` or set that variable.
+
+## Admin rights
+`cclean` runs as a normal user. After the yes, all admin items of a plan run after the other items in one short-lived elevated copy of cclean, behind one Windows prompt.
+
+The elevated copy (the hidden command `elevated`) accepts only the hash of a plan, a port, a one-time number and ids of admin targets that are compiled into cclean. It takes no path, command or registry key from an argument or a file. It goes on only when a run of that plan is going on and the admin targets of the plan are exactly the ids it got. It writes to no folder of the user and reports over `127.0.0.1`.
+
+A declined prompt makes the admin items `failed`, with a sentence that says so. Limit: when another account gives its password at the prompt, the copy sees the folders of that account, finds no plan and does nothing; the items are `failed`. The approval above applies here too: a hostile program of the same user can replace the `cclean` program before the prompt.
 
 ## Test homes
-`CCLEAN_HOME` moves **only cclean's own state** (plans and runs, else `%LOCALAPPDATA%\cclean`). It does **not** move the folders that get cleaned: those come from `LOCALAPPDATA` and `USERPROFILE`. A test home sets all three. With `CCLEAN_HOME` alone, `run` cleans the real PC.
+`CCLEAN_HOME` moves **only cclean's own state** (plans and runs, else `%LOCALAPPDATA%\cclean`). It does **not** move the folders that get cleaned: those come from `LOCALAPPDATA` and `USERPROFILE`. With `CCLEAN_HOME` alone, `run` cleans the real PC.
+
+A **test home** is `CCLEAN_HOME` set and the folders of `USERPROFILE`, `LOCALAPPDATA` and `APPDATA` all existing inside it (real paths are compared), with no real Windows profile inside it. There:
+- No window opens and nothing is elevated.
+- `<CCLEAN_HOME>\stand-ins\answer.txt`, when it exists, is what a person types in the window. The call still answers `waiting` and exit 3; read `history <plan>` for the outcome. Without the file the question waits.
+- `<CCLEAN_HOME>\stand-ins\admin-test.txt` holding `done` makes the admin job succeed; else the item fails.
+
+When `CCLEAN_HOME` is set and it is no test home, no window opens, no stand-in is read, nothing is elevated and admin items fail with a sentence.
 
 ## What a plan guarantees
 - `apply` acts only on paths that are in the plan. It looks for them again first; a path that is gone or no longer qualifies is `skipped`. What appeared as a new item is ignored.
 - An item that was free in the plan and asks now is `skipped`.
-- A plan works once, for 24 hours. One change runs at a time.
+- A plan works once, for 24 hours. A declined plan is refused. One change runs at a time.
 - In a cache folder it decides per file: a file created after the plan stays without a word, a file changed after it is `skipped`, the rest goes. The folder itself stays.
 - A build folder goes as a whole or not at all: if something in it changed after the plan, is in use or is protected, all of it stays.
 - A model changed after the plan is `skipped`. A model that a running program was started with is never deleted.
@@ -76,20 +115,17 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 | Exit | Code | Means |
 |---|---|---|
 | 0 | | Success. Files in use in free items are `skipped`, not a failure. Also a declined `[y/N]` |
-| 1 | `failed` | Something failed. After a run with a `failed` item (`state` `partial` or `failed`) stdout holds the run report, not an error document. Else an error document, such as another run still going on |
-| 2 | `usage` | Wrong call, or a plan or run that does not exist, or a plan that was used or is too old. The same call fails again |
-| 3 | `needs-yes` | A person has to say yes. Nothing was changed |
+| 1 | `failed` | Something failed. After a run with a `failed` item (`state` `partial` or `failed`) stdout holds the run report, not an error document, also when something waits too. Else an error document, such as another run still going on |
+| 2 | `usage` | Wrong call, or a plan or run that does not exist, or a plan that was used, declined or is too old. The same call fails again |
+| 3 | | Something waits for a yes. Stdout holds [asked](#asked), not an error document |
 
-Error document:
-
-```json
-{"error":{"code":"needs-yes","message":"plan p2 needs a person to say yes to 1 of its items; run `cclean apply p2` in a terminal without --json"}}
-```
-
-Other examples:
+Error documents:
 
 ```json
 {"error":{"code":"usage","message":"plan p1 was already used by run r1; make a new plan"}}
+```
+```json
+{"error":{"code":"usage","message":"a person said no to plan p2; make a new plan"}}
 ```
 ```json
 {"error":{"code":"usage","message":"unknown target \"nope\"; did you mean \"temp\"? `cclean list` shows all targets"}}
@@ -116,7 +152,7 @@ Every target asked for, each with its `items`. `total_bytes` counts each file on
 ```
 
 ### plan
-`made_at_ms` is milliseconds since 1970. `used_by` is the run that used the plan, else null. `items` are as in `check`. `repoint_to` is present only when `--repoint-to` was given.
+`made_at_ms` is milliseconds since 1970. `used_by` is the run that used the plan, else null. `items` are as in `check`. `repoint_to` is present only when `--repoint-to` was given, `declined` only when true.
 
 ```json
 {"plan":"p1","made_at_ms":1798492056342,"used_by":null,"items":[{"target":"temp","path":"C:\\Users\\you\\AppData\\Local\\Temp","bytes":5000,"approval":"free","reason":null}]}
@@ -135,11 +171,34 @@ The answer of `apply`, `run` and `clean`. `state` is `done`, `partial` (somethin
 
 A run that repointed launchers also has `launcher_updates`, a list of `{"launcher","backup","from","to"}` paths.
 
-### history
-`runs`, newest first, each a run document. `unreadable` lists damaged run files. The newest 200 runs and 50 plans are kept. `history <run>` gives one run document.
+### asked
+The answer when something waits. `items` are full item documents, so a caller can say what waits and why. `plan` is the plan that waits, `window` one of `opened`, `busy`, `none`.
+
+When nothing ran, `asked` is the only key (`clean torch`, `apply` and `answer` of a plan with an ask item):
 
 ```json
-{"runs":[{"run":"r1","plan":"p1","state":"done","started_at_ms":1798492056485,"ended_at_ms":1798492056497,"freed_bytes":5000,"items":[{"target":"temp","path":"C:\\Users\\you\\AppData\\Local\\Temp","result":"done","freed_bytes":5000,"error":null}]}],"unreadable":[]}
+{"asked":{"plan":"p3","state":"waiting","items":[{"target":"torch","path":"C:\\Users\\you\\.cache\\torch","bytes":2000,"approval":"ask","reason":"A program may still use these files, and getting them back means a large download."}],"window":"none"}}
+```
+
+When free items ran in the same call, the document is that [run](#run) with `asked` added. Here `clean temp cargo-target`:
+
+```json
+{"run":"r1","plan":"p1","state":"done","started_at_ms":1798503083593,"ended_at_ms":1798503083608,"freed_bytes":8000,"items":[{"target":"temp","path":"C:\\Users\\you\\AppData\\Local\\Temp","result":"done","freed_bytes":5000,"error":null},{"target":"cargo-target","path":"C:\\Users\\you\\projects\\old\\target","result":"done","freed_bytes":3000,"error":null}],"asked":{"plan":"p2","state":"waiting","items":[{"target":"cargo-target","path":"C:\\Users\\you\\projects\\new\\target","bytes":4000,"approval":"ask","reason":"The newest file is less than 1 day old; this is free to clean from 7 days."}],"window":"none"}}
+```
+
+`answer <plan>` of a plan that needs no yes, or that was used, declined or is too old, is exit 2.
+
+### history
+`runs`, newest first, each a run document. `unreadable` lists damaged run files. `waiting` lists the open questions, newest first, each as `history <plan>` gives it. The newest 200 runs and 50 plans are kept. `history <run>` gives one run document.
+
+```json
+{"runs":[{"run":"r1","plan":"p1","state":"done","started_at_ms":1798492056485,"ended_at_ms":1798492056497,"freed_bytes":5000,"items":[{"target":"temp","path":"C:\\Users\\you\\AppData\\Local\\Temp","result":"done","freed_bytes":5000,"error":null}]}],"unreadable":[],"waiting":[{"plan":"p2","state":"waiting","items":[{"target":"cargo-target","path":"C:\\Users\\you\\projects\\new\\target","bytes":4000,"approval":"ask","reason":"The newest file is less than 1 day old; this is free to clean from 7 days."}],"run":null}]}
+```
+
+`history <plan>` gives the question: `state` as in [Questions](#questions), `items` (empty when the plan is gone) and `run` (null unless `yes`). A plan that nobody was asked about is exit 2.
+
+```json
+{"plan":"p3","state":"yes","items":[{"target":"torch","path":"C:\\Users\\you\\.cache\\torch","bytes":2000,"approval":"ask","reason":"A program may still use these files, and getting them back means a large download."}],"run":"r2"}
 ```
 
 ### big

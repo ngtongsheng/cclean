@@ -93,12 +93,14 @@ The commands are `check`, `list`, `run`, `clean [target...]`, `plan`, `apply`, `
 
 Why: one grammar for agents and people, and later actions fit it.
 Rejected: keeping the old names; a flag that makes each command delete.
+Replaced by: 2026-12-29 · A question is a plan that waits (only exit 3; the grammar stands, with `answer` added).
 
 ## 2026-12-29 · Without a person only free items are done
 With `--json` or without a terminal, `run`, `clean` and `apply` do free items at once, and do nothing at all when one item needs a yes. A plan can hold ask items. In a terminal one `[y/N]` covers both kinds. A yes window comes later. This guards against mistakes, not against a hostile program of the same user.
 
 Why: unattended automations must work, and risky changes stay closed.
 Rejected: letting agents through until there is a window; a dry run by default for every caller.
+Replaced by: 2026-12-29 · An ask item waits instead of refusing the call.
 
 ## 2026-12-29 · A file in use in a free item is not a failure
 In a free item a file that Windows will not let go (errors 5 and 32) is `skipped` and the run is `done`, exit 0. Any `failed` item gives exit 1 with the run report on stdout.
@@ -111,3 +113,69 @@ When the list of running processes cannot be read, `active` is null and no model
 
 Why: a delete cannot be undone, and system processes always hide their command lines.
 Rejected: treating an unread list as no model in use; refusing all deletes for one unread process.
+
+## 2026-12-29 · A question is a plan that waits
+A question has no record or number of its own: `answer p3` and `history p3` are about plan `p3`. Its state (`waiting`, `yes`, `no`, `expired`) is worked out from the plan.
+
+Why: no second record can then disagree with the plan.
+Rejected: numbered questions beside plans.
+
+## 2026-12-29 · A yes is for the exact plan that was shown
+`plan_hash` is the SHA-256 of a plan without the fields that change later (`used_by`, `declined`). `apply` refuses a plan with another hash than the yes was for.
+
+Why: a plan file can be changed between the question and the answer.
+Rejected: trusting the plan id.
+
+## 2026-12-29 · The yes window is cclean in a console of its own
+The hidden command `ask <plan>` shows the plan, takes the whole word `yes` or `no`, drops what is typed in the first second, applies after a yes, shows the result and closes. Closing is no answer. One window at a time. It guards against mistakes, not against a hostile program of the same user.
+
+Why: cclean has no background program that could apply later.
+Rejected: a background program; many windows.
+
+## 2026-12-29 · The window needs a one-time ticket
+16 random bytes, given to the window in `CCLEAN_TICKET`, never on a command line or in a log. Only its SHA-256 is saved, in `state/tickets/p<N>.json`.
+
+Why: an agent that runs `ask` by mistake must not be able to answer, and a write to the plan file by the asker could undo `used_by`.
+Rejected: the ticket in the plan file.
+
+## 2026-12-29 · Windows are started through PowerShell Start-Process
+The window and the elevated copy are started by Windows PowerShell from System32, with values passed in environment variables, never pasted into the script.
+
+Why: a child that Rust starts inherits the output pipe of the caller, so an agent would hang until the window closes; `unsafe` is forbidden, so no direct Windows call.
+Rejected: `Command::spawn` with a new console; FFI.
+
+## 2026-12-29 · An ask item waits instead of refusing the call
+With `--json` or without a terminal, `clean <target...>` does its free items at once and puts the ask items in a plan that waits; `run`, and `clean` without a target, take only free items and never ask. `apply` of a plan with an ask item waits as a whole. Exit 3 when something waits, but 1 when an item that ran failed.
+
+Why: unattended automations must work, and half of a saved plan must not run.
+Rejected: doing the free half of a saved plan.
+
+## 2026-12-29 · `asked` is an answer, not an error
+`{"plan","state":"waiting","items","window"}`, where `window` is `opened`, `busy` or `none`. The `needs-yes` error document is gone.
+
+Why: an agent must know what to tell the owner.
+Rejected: an error document for a normal case.
+
+## 2026-12-29 · A test home must hold everything
+A test home is `CCLEAN_HOME` with the user profile, `LOCALAPPDATA` and `APPDATA` existing inside it and no real Windows profile in it. Only there are stand-ins read. With `CCLEAN_HOME` set otherwise there is no window, stand-in or elevation.
+
+Why: `CCLEAN_HOME` alone moves only the state, so an agent could otherwise answer yes for real folders.
+Rejected: trusting `CCLEAN_HOME` alone; a public `--yes` flag.
+
+## 2026-12-29 · The elevated copy takes only compiled ids
+It gets a plan hash, a port, a one-time number and target ids, goes on only when a run of that plan is going on with exactly these admin targets, takes paths, commands and keys from compiled code and writes to no folder of the user.
+
+Why: plan files are writable by any program of the user, and an admin program that writes to a user folder can be led elsewhere by a link.
+Rejected: a result file; the plan in the arguments.
+
+## 2026-12-29 · One admin prompt for a plan
+All admin items of a plan run after the other items in one elevated call. A declined prompt makes them `failed`. Admin targets always ask.
+
+Why: one prompt is enough for one yes.
+Rejected: one prompt per item.
+
+## 2026-12-29 · A hidden admin-test target
+`admin-test` opens `HKLM\SOFTWARE` for writing, writes nothing and closes it. Only `clean` and `plan clean` take it by name.
+
+Why: no real admin target exists yet, and the owner needs something harmless to try the prompt.
+Rejected: testing first with a real delete.

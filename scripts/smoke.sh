@@ -141,19 +141,75 @@ has 'os error 32' "run says why it was skipped"
 there "the file in use is left" AppData/Local/Temp/held.bin
 gone "run deletes the other file" AppData/Local/Temp/loose.bin
 
-expect 3 clean cargo-target --json
-has '"code":"needs-yes"' "clean refuses an ask item"
-expect 0 plan clean cargo-target --json
-has '"plan":"p3"' "plan takes an ask item"
-expect 3 apply p3 --json
-has '"code":"needs-yes"' "apply refuses an ask item"
+# Questions. In this home the answer comes from stand-ins/answer.txt, and no window opens.
+: >"$work/release"
+wait "$holder"
+holder=""
+file "$h/AppData/Local/Temp/c.bin" 1024
+
+# warned <text> <what>: the last stderr must contain the literal text.
+warned() {
+  grep -Fq -- "$1" "$work/stderr" || fail "$2: stderr was: $(cat "$work/stderr")"
+  echo "pass  $2"
+}
+answer() {
+  mkdir -p "$h/stand-ins"
+  printf '%s\n' "$1" >"$h/stand-ins/answer.txt"
+}
+
+expect 3 clean temp cargo-target --json
+has '"run":"r3"' "free items are done in the call that asks"
+has '"asked":{"plan":"p4","state":"waiting"' "the ask item waits in a plan of its own"
+has '"window":"none"' "no window opens in a test home"
+warned 'no window: this is a test home' "stderr says why"
+gone "the free file is deleted" AppData/Local/Temp/c.bin AppData/Local/Temp/held.bin
+there "the ask item is kept" projects/fresh/target/out.bin
+
+expect 0 history p4 --json
+has '"state":"waiting"' "history shows the waiting question"
+expect 0 history --json
+has '"waiting":[{"plan":"p4"' "history lists what waits"
+
+answer no
+expect 3 answer p4 --json
+expect 0 history p4 --json
+has '"state":"no"' "no is recorded"
+expect 2 apply p4 --json
+has 'said no to plan p4' "a declined plan is refused"
+expect 2 answer p4 --json
+there "no changes nothing" projects/fresh/target/out.bin
+
+answer yes
 expect 3 clean ai-models --item "$home/ai/models/drop.gguf" --json
-has '"code":"needs-yes"' "clean refuses a model"
-there "nothing was changed by the refused calls" "${kept_files[@]}"
+has '"asked":{"plan":"p5"' "a model waits for a yes"
+expect 0 history p5 --json
+has '"state":"yes"' "yes is recorded"
+has '"run":"r4"' "yes names its run"
+gone "yes deletes the model" ai/models/drop.gguf
+
+printf 'done\n' >"$h/stand-ins/admin-test.txt"
+expect 3 clean admin-test --json
+has '"asked":{"plan":"p6"' "an admin item waits for a yes"
+expect 0 history r5 --json
+has '"state":"done"' "admin-test runs through the copy"
+has '"target":"admin-test"' "the run names admin-test"
+
+# A profile outside CCLEAN_HOME: no test home, so the answer file must not count.
+o="$work/other"
+mkdir -p "$o/AppData/Local" "$o/AppData/Roaming" "$o/.cache/torch"
+file "$o/.cache/torch/w.pt" 512
+other="$(windows_path "$o")"
+USERPROFILE="$other" LOCALAPPDATA="$other/AppData/Local" APPDATA="$other/AppData/Roaming" \
+  expect 3 clean torch --json
+has '"window":"none"' "no window with a moved state folder"
+warned 'CCLEAN_HOME is set' "stderr names CCLEAN_HOME"
+[ -e "$o/.cache/torch/w.pt" ] || fail "a profile outside CCLEAN_HOME was cleaned"
+expect 0 history p7 --json
+has '"state":"waiting"' "the stand-in does not answer for a profile outside"
+there "vault and Temp/claude are kept" vault/keep.bin AppData/Local/Temp/claude/keep.bin
 
 expect 0 history --json
 has '"run":"r2"' "history lists the second run"
 has '"run":"r1"' "history lists the first run"
-if printf '%s' "$out" | grep -Fq '"run":"r3"'; then fail "a refused call left a run"; fi
 expect 0 history r1 --json
 has '"plan":"p1"' "history shows one run"
