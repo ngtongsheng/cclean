@@ -349,6 +349,7 @@ With `CCLEAN_HOME` set and no test home, `disks`, `restart_pending`, `power_plan
 ## Commands
 | Command | Does | JSON document |
 |---|---|---|
+| `cclean` | In a terminal opens [the app](#the-app); else prints the help, exit 2 | |
 | `cclean check [target...]` | Looks at all or the named targets, changes nothing | [check](#check) |
 | `cclean list` | Names the targets without looking for files | [list](#list) |
 | `cclean debloat` | Lists the Windows extras that can go off, changes nothing | [debloat](#debloat-list) |
@@ -372,6 +373,15 @@ With `CCLEAN_HOME` set and no test home, `disks`, `restart_pending`, `power_plan
 | `cclean big [path...] [--min-size <size>] [--limit <n>]` | Lists big files, changes nothing | [big](#big) |
 
 `--json` works in every position and gives exactly one JSON document on stdout. `--paths` adds the paths to text output. `--version` and `--help` print text.
+
+## The app
+`cclean` without a command opens a full-screen app when stdin and stdout are terminals and `--json` is absent. It is for a person. It uses the same code, targets, approval, plans and history as the commands, and does nothing that they cannot do. It exits 0 when the person quits and 1 when it cannot run.
+
+A caller without a terminal never gets the app: `cclean` without a command prints the help on stderr, keeps stdout empty and exits 2. `cclean --json` without a command is a `usage` error document with exit 2.
+
+The app changes something only after its review, which shows what would happen. `y` there, once the end of the text was on the screen, is the same yes as `y` at the `[y/N]` of a command: it covers free and ask items, and admin items still go behind the Windows prompt. Every other key that does not scroll goes back, and keys pressed before the review was drawn are dropped. While something is changed the app cannot be left.
+
+A program that controls a terminal could start the app and press `y`. The limits of [What the window does not guarantee](#what-the-window-does-not-guarantee) apply: this guards against mistakes, not against a hostile program. Agents use the commands and never open or steer the app.
 
 ## Approval
 - A **free** item is a safe cache or old build output. An **ask** item is everything else. An admin item always needs a yes, also when a saved plan calls it free. Every debloat item, `startup off` and `on`, `memory close` and every undo asks; `run` and `clean` never take one.

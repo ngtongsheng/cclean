@@ -7,6 +7,9 @@ description: "Finds and clears the files that fill a Windows drive, such as cach
 
 Windows only. Pass `--json` on every call: stdout is then one JSON document. Every field is described in `docs/contract.md` of the repo.
 
+## Never open the app
+`cclean` without a command is a full-screen app for the user. Always give a command: never start bare `cclean`, also not for "open cclean", and never press keys in the app for the user. "Open cclean and clean my PC" means the [Workflow](#workflow) below. When the user wants to look or pick by hand, tell them to run `cclean` in their terminal.
+
 ## General complaint
 "My PC is slow", "health check", "something is wrong": first `cclean status --json` (changes nothing). Report `findings`, each with what its `command` would show; a finding without `command` has no fix in cclean. Then run only the read-only command of a finding, such as `cclean check`, `cclean memory` or `cclean startup`, show the choices and wait. Change, clean or close nothing until the user chose.
 

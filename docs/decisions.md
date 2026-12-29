@@ -481,3 +481,94 @@ Keys of the PC lie below the test key; tasks, processes, disks, restart and star
 Why: Tests never touch the real PC.
 
 Rejected: Real processes in tests.
+
+## 2026-12-29 · Without a command a person gets the app
+The app opens when no command is given, stdin and stdout are terminals and `--json` is absent. Otherwise the help on stderr with exit 2, and `--json` alone is a usage error.
+
+Why: Callers already know exit 2.
+
+Rejected: Exit 0 for the help.
+
+## 2026-12-29 · The app is part of the program
+`src/tui/` uses the library for work and `src/cli/` for items and texts. It never starts cclean and has no rules of its own about what may be changed.
+
+Why: One place for rules and words.
+
+Rejected: A second set of texts; the app in the library.
+
+## 2026-12-29 · Only ratatui is added
+crossterm comes as `ratatui::crossterm`.
+
+Why: The two versions cannot drift apart.
+
+Rejected: A direct `crossterm` line.
+
+## 2026-12-29 · The menu of the app
+Clean, Apps, Debloat, Optimise, Startup, Memory, Status, History, with the free space of the drive of the user. Explore is not shown before it exists.
+
+Why: Every action is in the app.
+
+Rejected: A greyed out Explore.
+
+## 2026-12-29 · The keys of the app
+Arrows, paging, Home, End, Space tick, Right open, Left or Esc back, Enter review, `?` why, `q` quit from the menu, Ctrl+C quit anywhere but during work. The last line names the keys that work now. No mouse.
+
+Why: The app is for the keyboard.
+
+Rejected: Mouse; a letter for every screen.
+
+## 2026-12-29 · What is ticked at the start
+Only the free items of Clean and Optimise, what the command without a name would take.
+
+Why: Approval belongs to the item.
+
+Rejected: Nothing ticked; ticking `ask` items.
+
+## 2026-12-29 · Only `y` is a yes in the app
+Enter leads to the review; `y` there does it, other keys but scrolling go back, and keys pressed before the review was drawn are dropped. It is the yes of a person for the plan as shown.
+
+Why: A double Enter must not change anything.
+
+Rejected: Enter as yes; typing `yes`.
+
+## 2026-12-29 · The app works in threads
+Reading and changing run in threads of their own, one change at a time. Leaving a screen drops its reading. The app cannot be left during a change.
+
+Why: The keys always answer; a cut run would be `interrupted`.
+
+Rejected: Blocking calls; cancelling a run.
+
+## 2026-12-29 · A row of Clean has one approval
+A row is a target with one kind of approval, in the blocks of `check`. Right opens its items. Models and leftovers are only ticked one by one.
+
+Why: The same picture as `check`.
+
+Rejected: One row per target with mixed approval.
+
+## 2026-12-29 · A smallest window
+Below 60 columns or 15 rows the app only asks for a larger window.
+
+Why: No text is cut silently.
+
+Rejected: Cutting text.
+
+## 2026-12-29 · Colour in the app
+Only where the commands allow it, with the 16 colours of the terminal. A state is also a word.
+
+Why: `NO_COLOR` and light themes keep working.
+
+Rejected: An own palette.
+
+## 2026-12-29 · How the app is tested
+Tests draw on `TestBackend` and press keys through the function of the real loop. A real terminal is tried in a test home only.
+
+Why: Tests never touch the real PC.
+
+Rejected: A pseudo terminal crate.
+
+## 2026-12-29 · Agents do not use the app
+The skill and the contract say that agents use the commands and never open or steer the app.
+
+Why: Only a person says yes.
+
+Rejected: Agents steering the app.

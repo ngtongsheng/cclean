@@ -11,6 +11,38 @@ It knows temp files, crash dumps, the caches of browsers, editors, npm, pnpm, pi
 
 Builds `cclean`, installs it for the current user (`cargo install --path . --locked`) and copies the agent skill to `~/.claude/skills/cclean` and `~/.agents/skills/cclean` when those folders exist.
 
+## The app
+Run `cclean` in a terminal. It opens a full-screen app with the free space of your drive and this menu:
+
+| Row | What you do there |
+|---|---|
+| Clean | Tick caches, temp files and build output; open a row to tick single items |
+| Apps | Remove programs, then their leftovers |
+| Debloat | Turn off Store apps, ads, tracking and AI |
+| Optimise | Empty caches of Windows, run repairs |
+| Startup | Switch what starts at sign-in |
+| Memory | See running programs and close some |
+| Status | See how the PC is doing |
+| History | See earlier runs, undo one, answer what waits |
+
+| Key | What it does |
+|---|---|
+| Up, Down, PageUp, PageDown, Home, End | Move or scroll |
+| Enter | Open a menu row; in a list, review what is ticked |
+| Space | Tick or clear |
+| Right | Open a row of Clean |
+| Esc, Left | Go back |
+| `?` | Say why |
+| `y` | In the review: do it |
+| `/` | Apps: filter by name |
+| `r` | Status, Memory: read again |
+| `u` | A run in History: undo it |
+| `l` | After removing an app: its leftovers |
+| `q` | Quit, from the menu |
+| Ctrl+C | Quit, except while something is changed |
+
+The last line always names the keys that work now. Nothing is changed before the review and its `y`. The window needs at least 60 columns and 15 rows. Agents do not use the app; they use the commands.
+
 ## Commands
 | Command | What it does |
 |---|---|

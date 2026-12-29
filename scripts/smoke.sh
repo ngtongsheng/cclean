@@ -134,6 +134,16 @@ kept_files=(projects/fresh/target/out.bin AppData/Local/Temp/claude/keep.bin vau
 
 expect 0 --version
 has 'cclean ' "version"
+# Without a terminal there is no app.
+expect 2
+[ -z "$out" ] || fail "cclean without a command: stdout was: $out"
+grep -Fq 'Usage:' "$work/stderr" || fail "cclean without a command: no help on stderr: $(cat "$work/stderr")"
+! grep -q $'\e' "$work/stderr" || fail "cclean without a command: escape characters on stderr"
+echo "pass  without a command and a terminal: help, exit 2"
+expect 2 --json
+has '"code":"usage"' "--json without a command is a usage error"
+! printf '%s' "$out" | grep -q $'\e' || fail "cclean --json: escape characters on stdout"
+! grep -q $'\e' "$work/stderr" || fail "cclean --json: escape characters on stderr"
 expect 2 --json --no-such-flag
 has '"code":"usage"' "usage error, --json first"
 expect 2 --no-such-flag --json
