@@ -2,13 +2,19 @@
 
 use std::fs::{self, File, FileTimes};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use cclean::{AppRegistry, Place, ProtectedPaths, RecycleBin, Roots, StateFolder};
 use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, Terminal};
 use tempfile::TempDir;
 
+use super::app::App;
+use super::jobs::Updates;
+use super::look::Look;
+use super::menu;
 use crate::cli::session::Session;
 
 pub struct TestHome {
@@ -32,6 +38,19 @@ impl TestHome {
 
     pub fn profile(&self, relative: &str, bytes: usize) -> PathBuf {
         write_file(&self.dir.path().join("UserProfile").join(relative), bytes)
+    }
+
+    /// The same, with Windows settings and apps in the test key of this home.
+    #[cfg(windows)]
+    pub fn session_with_registry(&self) -> Session {
+        let mut session = self.session();
+        session.roots.apps = AppRegistry::TestKey(self.key());
+        session
+    }
+
+    #[cfg(windows)]
+    fn key(&self) -> String {
+        cclean::test_key(&fs::canonicalize(self.path()).unwrap())
     }
 
     /// What `Session::from_env` gives when the environment names this home.
@@ -59,6 +78,89 @@ impl TestHome {
             program: PathBuf::from("cclean"),
             roots,
         }
+    }
+}
+
+/// Removes the test key, also after a failed test.
+#[cfg(windows)]
+impl Drop for TestHome {
+    fn drop(&mut self) {
+        // No panic here: a second one would end the test run.
+        let _ =
+            winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).delete_subkey_all(self.key());
+    }
+}
+
+/// The app with its real menu, with all work done on this thread.
+pub struct Driven(App);
+
+impl Driven {
+    pub fn new(session: Arc<Session>) -> Self {
+        Self(App::new(menu::ROWS, Look::new(false), session))
+    }
+
+    pub fn press(&mut self, code: KeyCode) {
+        self.0.key(KeyEvent::new(code, KeyModifiers::NONE));
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        loop {
+            let (updates, sent) = Updates::channel();
+            let mut work = self.0.take_work();
+            work.extend(self.0.take_change());
+            if work.is_empty() {
+                return;
+            }
+            for work in work {
+                let last = work(&updates);
+                for answer in sent.try_iter() {
+                    self.0.receive(answer.unwrap());
+                }
+                self.0.receive(last);
+            }
+        }
+    }
+
+    /// From the menu to the screen of this row.
+    pub fn open(&mut self, title: &str) {
+        self.press(KeyCode::Home);
+        let marked = format!("> {title}");
+        while !self.marked().starts_with(&marked) {
+            self.press(KeyCode::Down);
+        }
+        self.press(KeyCode::Enter);
+    }
+
+    pub fn lines(&mut self, width: u16, height: u16) -> Vec<String> {
+        screen(width, height, |frame| self.0.draw(frame))
+    }
+
+    pub fn text_at(&mut self, width: u16, height: u16) -> String {
+        self.lines(width, height).join("\n")
+    }
+
+    pub fn text(&mut self) -> String {
+        self.text_at(80, 24)
+    }
+
+    pub fn marked(&mut self) -> String {
+        let lines = self.lines(80, 24);
+        lines.into_iter().find(|l| l.starts_with('>')).unwrap()
+    }
+
+    /// From a list through the review and its yes to the result.
+    pub fn yes(&mut self) {
+        self.press(KeyCode::Enter);
+        // Drawn once, then the review listens.
+        assert!(self.text().contains("Review"));
+        self.0.starts_to_listen();
+        self.press(KeyCode::End);
+        let review = self.text();
+        assert!(review.contains("y do it"), "{review}");
+        self.press(KeyCode::Char('y'));
+        let result = self.text();
+        assert!(result.starts_with("Result"), "{result}");
     }
 }
 

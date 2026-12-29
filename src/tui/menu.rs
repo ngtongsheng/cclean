@@ -14,6 +14,8 @@ const TITLES: usize = 11;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opens {
     Clean,
+    Debloat,
+    Optimise,
 }
 
 pub struct Row {
@@ -23,11 +25,23 @@ pub struct Row {
 }
 
 /// A row is added here together with its screen.
-pub const ROWS: &[Row] = &[Row {
-    title: "Clean",
-    hint: "caches, temp, build output",
-    opens: Opens::Clean,
-}];
+pub const ROWS: &[Row] = &[
+    Row {
+        title: "Clean",
+        hint: "caches, temp, build output",
+        opens: Opens::Clean,
+    },
+    Row {
+        title: "Debloat",
+        hint: "Store apps, ads, tracking, AI",
+        opens: Opens::Debloat,
+    },
+    Row {
+        title: "Optimise",
+        hint: "caches of Windows, repairs",
+        opens: Opens::Optimise,
+    },
+];
 
 pub const KEYS: &str = "Up/Down move   Enter open   q quit";
 

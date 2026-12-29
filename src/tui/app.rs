@@ -1,17 +1,22 @@
 //! What the app shows and what a key does to it. Nothing here touches the terminal.
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
-use cclean::Disk;
+use cclean::{Disk, Item};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::text::Line;
 
 use super::change;
 use super::clean::Clean;
+use super::debloat;
 use super::jobs::{self, Answer, Work};
 use super::kept_model::{self, KeptModel, Next};
 use super::look::{self, Look};
 use super::menu::{self, Opens, Row};
+use super::optimise;
+use super::pick::{self, Picker};
 use super::result::{Ended, Working};
 use super::review::{Chosen, Reply, Review, Step};
 use crate::cli::output::human_bytes;
@@ -19,6 +24,10 @@ use crate::cli::session::Session;
 
 enum Screen {
     Clean(Clean),
+    /// Debloat or Optimise.
+    Pick(Picker),
+    /// The ticked ids become items, then the review takes its place.
+    Making,
     /// Which model launchers get, between the list and the review.
     KeptModel(KeptModel),
     Review(Review),
@@ -104,6 +113,30 @@ impl App {
                     clean.found(&findings, made);
                 }
             }
+            Answer::Debloat {
+                reading,
+                settings,
+                apps,
+            } => {
+                if let Some(Screen::Pick(picker)) = self.reader(reading) {
+                    debloat::found(picker, &settings, &apps);
+                }
+            }
+            Answer::Optimise { reading, items } => {
+                if let Some(Screen::Pick(picker)) = self.reader(reading) {
+                    optimise::found(picker, &items);
+                }
+            }
+            Answer::Made {
+                reading,
+                items,
+                made,
+            } => {
+                if let Some(Screen::Making) = self.reader(reading) {
+                    self.screens.pop();
+                    self.review_made(items, made);
+                }
+            }
             Answer::Prepared { reading, question } => {
                 if let Some(Screen::Review(review)) = self.reader(reading) {
                     review.prepared(question);
@@ -181,6 +214,25 @@ impl App {
                     self.follow(next);
                 }
             },
+            Screen::Pick(picker) => match picker.key(key.code) {
+                pick::Reply::Stay => {}
+                pick::Reply::Back => self.back(),
+                pick::Reply::Make(ids) => {
+                    let select = picker.select;
+                    let reading = self.next_reading();
+                    let session = Arc::clone(&self.session);
+                    self.work.push(Box::new(move |_| {
+                        jobs::make(&session, reading, select, &ids)
+                    }));
+                    let screen = Screen::Making;
+                    self.screens.push(Opened { reading, screen });
+                }
+            },
+            Screen::Making => {
+                if matches!(key.code, KeyCode::Esc | KeyCode::Left) {
+                    self.back();
+                }
+            }
             Screen::KeptModel(kept) => match kept.key(key.code) {
                 kept_model::Reply::Stay => {}
                 kept_model::Reply::Back => self.back(),
@@ -228,6 +280,34 @@ impl App {
         }
         let screen = Screen::Review(Review::new(chosen, left_out));
         self.screens.push(Opened { reading, screen });
+    }
+
+    /// The review of the items that a list made, or why there are none.
+    fn review_made(&mut self, items: Result<Vec<Item>, String>, made: SystemTime) {
+        let chosen = |items| Chosen {
+            items,
+            made,
+            repoint_to: None,
+            undo_of: None,
+            not_put_back: Vec::new(),
+        };
+        match items {
+            Ok(items) => {
+                let left_out = if items.is_empty() {
+                    "All that was ticked is off already or not installed.".to_owned()
+                } else {
+                    String::new()
+                };
+                self.review(chosen(items), left_out);
+            }
+            Err(why) => {
+                let mut review = Review::new(Arc::new(chosen(Vec::new())), String::new());
+                review.prepared(Err(why));
+                let reading = self.next_reading();
+                let screen = Screen::Review(review);
+                self.screens.push(Opened { reading, screen });
+            }
+        }
     }
 
     /// Only for a yes in the review on top.
@@ -279,6 +359,16 @@ impl App {
                 }));
                 Screen::Clean(Clean::new())
             }
+            Opens::Debloat => {
+                self.work
+                    .push(Box::new(move |_| jobs::read_debloat(&session, reading)));
+                Screen::Pick(debloat::picker())
+            }
+            Opens::Optimise => {
+                self.work
+                    .push(Box::new(move |_| jobs::read_optimise(&session, reading)));
+                Screen::Pick(optimise::picker())
+            }
         };
         self.screens.push(Opened { reading, screen });
     }
@@ -299,6 +389,12 @@ impl App {
         match self.screens.last_mut() {
             Some(opened) => match &mut opened.screen {
                 Screen::Clean(clean) => clean.draw(frame, self.look),
+                Screen::Pick(picker) => picker.draw(frame, self.look),
+                Screen::Making => {
+                    let body = look::frame(frame, self.look, "Review", "", "Esc back");
+                    let line = Line::raw("Looking at what would happen...");
+                    frame.render_widget(line, body);
+                }
                 Screen::KeptModel(kept) => kept.draw(frame, self.look),
                 Screen::Review(review) => review.draw(frame, self.look),
                 Screen::Working(working) => working.draw(frame, self.look),

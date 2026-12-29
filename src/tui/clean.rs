@@ -256,13 +256,15 @@ impl Read {
     }
 }
 
-/// Draws the line at the bottom, if there is one, and returns the room above.
-fn draw_below(frame: &mut Frame, area: Rect, text: &Option<String>) -> Rect {
+/// Draws the lines at the bottom, if there are any, and returns the room above.
+pub(super) fn draw_below(frame: &mut Frame, area: Rect, text: &Option<String>) -> Rect {
     let Some(text) = text else {
         return area;
     };
-    let [above, line] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    frame.render_widget(Line::raw(text.as_str()), line);
+    let height = u16::try_from(text.lines().count()).unwrap_or(u16::MAX);
+    let [above, below] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(height)]).areas(area);
+    frame.render_widget(Text::raw(text.as_str()), below);
     above
 }
 
@@ -323,7 +325,7 @@ fn item_row(item: &Item, part: Part) -> Row {
     }
 }
 
-fn why_it_asks(item: &Item) -> String {
+pub(super) fn why_it_asks(item: &Item) -> String {
     let reason = one_line(report::reason(item));
     match item.approval {
         Approval::Free => reason,

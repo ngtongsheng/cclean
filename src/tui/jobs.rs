@@ -6,8 +6,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::SystemTime;
 
-use cclean::{Disk, Findings, disk_of};
+use cclean::{
+    Disk, Findings, Item, Packages, STORE_APPS, SettingsListing, disk_of, list_settings, package_of,
+};
 
+use super::debloat::StoreApps;
+use super::optimise;
+use super::pick::Select;
+use crate::cli::optimise::selection as optimise_selection;
 use crate::cli::session::Session;
 use crate::cli::{check, selection};
 
@@ -22,6 +28,23 @@ pub enum Answer {
     Found {
         reading: u64,
         findings: Findings,
+        made: SystemTime,
+    },
+    /// The settings and the installed Store apps.
+    Debloat {
+        reading: u64,
+        settings: SettingsListing,
+        apps: StoreApps,
+    },
+    /// All optimise items, or why there are none.
+    Optimise {
+        reading: u64,
+        items: Result<Vec<Item>, String>,
+    },
+    /// The items of what was ticked, and the time from before they were made.
+    Made {
+        reading: u64,
+        items: Result<Vec<Item>, String>,
         made: SystemTime,
     },
     /// What a person is asked to say yes to, or why it cannot be done.
@@ -149,6 +172,48 @@ pub fn read_clean(session: &Session, reading: u64, updates: &Updates) -> Answer 
         findings,
         made,
     }
+}
+
+pub fn read_debloat(session: &Session, reading: u64) -> Answer {
+    Answer::Debloat {
+        reading,
+        settings: list_settings(&session.roots.settings()),
+        apps: store_apps(&Packages::at(&session.place)),
+    }
+}
+
+/// Also those that Windows keeps, which `cclean debloat` leaves out of its list.
+fn store_apps(packages: &Packages) -> StoreApps {
+    // With a moved state folder there are none.
+    if *packages == Packages::None {
+        return Ok(Vec::new());
+    }
+    let installed = packages.list()?;
+    Ok(STORE_APPS
+        .iter()
+        .filter_map(|app| package_of(app, &installed).map(|package| (app, package.removable)))
+        .collect())
+}
+
+pub fn read_optimise(session: &Session, reading: u64) -> Answer {
+    let items = items(session, optimise_selection, &optimise::all_ids());
+    Answer::Optimise { reading, items }
+}
+
+pub fn make(session: &Session, reading: u64, select: Select, ids: &[String]) -> Answer {
+    let made = SystemTime::now();
+    let items = items(session, select, ids);
+    Answer::Made {
+        reading,
+        items,
+        made,
+    }
+}
+
+fn items(session: &Session, select: Select, ids: &[String]) -> Result<Vec<Item>, String> {
+    select(ids, session)
+        .map(|selection| selection.items)
+        .map_err(|err| err.message().to_owned())
 }
 
 #[cfg(test)]

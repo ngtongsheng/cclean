@@ -3,10 +3,13 @@
 mod app;
 mod change;
 mod clean;
+mod debloat;
 mod jobs;
 mod kept_model;
 mod look;
 mod menu;
+mod optimise;
+mod pick;
 mod result;
 mod review;
 mod scroll;
