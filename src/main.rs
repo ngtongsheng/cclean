@@ -1,6 +1,8 @@
 mod cli;
+mod tui;
 
 use std::ffi::OsString;
+use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -12,7 +14,19 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(err) => return cli::handle_parse_error(err, json_requested),
     };
-    match cli::dispatch(&parsed) {
+    let result = match &parsed.command {
+        Some(command) => cli::dispatch(&parsed, command),
+        None if tui::opens_app(
+            io::stdin().is_terminal(),
+            io::stdout().is_terminal(),
+            parsed.json,
+        ) =>
+        {
+            tui::run()
+        }
+        None => return cli::no_command(&args, parsed.json),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => cli::print_error(&err, parsed.json),
     }

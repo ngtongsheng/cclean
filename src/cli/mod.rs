@@ -4,7 +4,7 @@ mod apply;
 mod apps;
 mod ask;
 mod big;
-mod check;
+pub(crate) mod check;
 mod choose;
 mod debloat;
 mod elevated;
@@ -13,7 +13,7 @@ mod layout;
 mod list;
 mod memory;
 mod optimise;
-mod output;
+pub(crate) mod output;
 mod plan;
 mod progress;
 mod prompt;
@@ -22,21 +22,21 @@ mod selection;
 mod session;
 mod startup;
 mod status;
-mod style;
+pub(crate) mod style;
 mod undo;
 mod wrap;
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use cclean::{ApplyError, StateError};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use serde::Serialize;
 
 /// Finds and clears the files that fill a Windows drive.
 #[derive(Debug, Parser)]
-#[command(name = "cclean", version, arg_required_else_help = true)]
+#[command(name = "cclean", version)]
 pub struct Cli {
     /// Print one JSON document on stdout
     #[arg(long, global = true)]
@@ -47,7 +47,7 @@ pub struct Cli {
     pub paths: bool,
 
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -175,8 +175,8 @@ pub fn json_requested(args: &[impl AsRef<OsStr>]) -> bool {
         .any(|arg| arg == OsStr::new("--json"))
 }
 
-pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
-    match cli.command {
+pub fn dispatch(cli: &Cli, command: &Command) -> Result<(), CliError> {
+    match *command {
         Command::Check(ref args) => check::run(args, cli.json, cli.paths),
         Command::Run => action::run(&action::CleanArgs::default(), cli.json, cli.paths),
         Command::Clean(ref args) => action::run(args, cli.json, cli.paths),
@@ -196,6 +196,22 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Undo(ref args) => undo::run(args, cli.json, cli.paths),
         Command::Big(ref args) => big::run(args, cli.json),
     }
+}
+
+/// No command and no app: the help on stderr, or with `--json` a usage error.
+pub fn no_command(args: &[OsString], json: bool) -> ExitCode {
+    if json {
+        let message = "no command was given; see `cclean --help`".to_owned();
+        return print_error(&CliError::Usage(message), true);
+    }
+    // Only the program name, so that clap shows its help, whatever flags came with it.
+    let help = Cli::command()
+        .arg_required_else_help(true)
+        .try_get_matches_from(args.iter().take(1));
+    if let Err(err) = help {
+        let _ = err.print();
+    }
+    ExitCode::from(2)
 }
 
 /// Handle a clap parse error: help and version exit 0, usage errors exit 2.

@@ -21,6 +21,11 @@ impl Paint {
         Self { on: false }
     }
 
+    /// For the app, which colours with the terminal's own colours and not with codes in text.
+    pub fn colours(self) -> bool {
+        self.on
+    }
+
     fn of(terminal: bool) -> Self {
         let set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
         // An old Windows console prints the codes as text. Windows Terminal and the shells

@@ -99,7 +99,7 @@ fn total_bytes(items: &[Item]) -> u64 {
 }
 
 /// `C:` of the user profile.
-fn drive(path: &Path) -> String {
+pub(crate) fn drive(path: &Path) -> String {
     match path.components().next() {
         Some(Component::Prefix(prefix)) => prefix.as_os_str().to_string_lossy().into_owned(),
         _ => "Disk:".to_owned(),

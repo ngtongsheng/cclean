@@ -62,3 +62,23 @@ fn a_flag_error_with_json_is_one_document() {
         assert_eq!(doc.as_object().unwrap().len(), 1);
     }
 }
+
+#[test]
+fn no_command_without_a_terminal_gives_the_help() {
+    let home = Home::new();
+
+    let output = home.run(&[]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let help = String::from_utf8_lossy(&output.stderr);
+    assert!(help.contains("Usage:"), "{help}");
+    assert!(help.contains("Commands:"), "{help}");
+}
+
+#[test]
+fn json_without_a_command_is_one_usage_document() {
+    let doc = json(&Home::new().run(&["--json"]), 2);
+
+    assert_eq!(doc["error"]["code"], "usage");
+    assert_eq!(doc.as_object().unwrap().len(), 1);
+}
