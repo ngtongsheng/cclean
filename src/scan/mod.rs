@@ -17,8 +17,8 @@ use crate::target::{
 };
 
 pub(crate) use links::{is_link, is_link_entry};
-pub(crate) use walk::is_skip_child_dir;
 use walk::{FolderSize, NestedKind};
+pub(crate) use walk::{for_each_entry, is_skip_child_dir, measure_folders};
 
 /// What a scan found, in the order of `targets()` and then by path.
 #[derive(Debug, Clone, PartialEq, Eq)]

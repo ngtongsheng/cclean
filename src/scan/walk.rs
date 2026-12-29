@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry, Metadata};
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -120,6 +121,56 @@ fn spawn_measure<'s>(
     });
 }
 
+/// Folders found so far: path, the place of the folder it is in, and the bytes of its own files.
+/// A folder is added before the ones in it, so one pass from the end adds up the sizes.
+type Tree = Mutex<Vec<(PathBuf, usize, u64)>>;
+
+/// The bytes of everything in and below `start` and every folder below it, and how many folders
+/// could not be read.
+pub(crate) fn measure_folders(start: &Path) -> (HashMap<PathBuf, u64>, u64) {
+    let tree = Tree::new(vec![(start.to_path_buf(), 0, 0)]);
+    let unreadable = AtomicU64::new(0);
+    rayon::in_place_scope(|scope| {
+        spawn_folder(scope, start.to_path_buf(), 0, &tree, &unreadable);
+    });
+    let mut folders = tree.into_inner().expect(PANICKED);
+    for place in (1..folders.len()).rev() {
+        let (_, parent, bytes) = folders[place];
+        folders[parent].2 += bytes;
+    }
+    let sizes = folders
+        .into_iter()
+        .map(|(path, _, bytes)| (path, bytes))
+        .collect();
+    (sizes, unreadable.into_inner())
+}
+
+fn spawn_folder<'s>(
+    scope: &Scope<'s>,
+    dir: PathBuf,
+    place: usize,
+    tree: &'s Tree,
+    unreadable: &'s AtomicU64,
+) {
+    scope.spawn(move |scope| {
+        let mut own = 0;
+        let failed = for_each_child(&dir, |entry, meta| {
+            if meta.is_file() {
+                own += meta.len();
+            } else if meta.is_dir() {
+                let path = entry.path();
+                let mut folders = tree.lock().expect(PANICKED);
+                let child = folders.len();
+                folders.push((path.clone(), place, 0));
+                drop(folders);
+                spawn_folder(scope, path, child, tree, unreadable);
+            }
+        });
+        tree.lock().expect(PANICKED)[place].2 += own;
+        unreadable.fetch_add(failed, Ordering::Relaxed);
+    });
+}
+
 fn spawn_search<'s>(scope: &Scope<'s>, dir: PathBuf, search: &'s NestedSearch<'s>) {
     scope.spawn(move |scope| {
         let unreadable = for_each_child(&dir, |entry, meta| {
@@ -152,21 +203,32 @@ fn spawn_search<'s>(scope: &Scope<'s>, dir: PathBuf, search: &'s NestedSearch<'s
 }
 
 /// Visits what is directly in `dir`, except links and junctions. Returns how often reading
-/// failed. On Windows the metadata comes with the directory listing and costs no extra call.
+/// failed.
 fn for_each_child(dir: &Path, mut visit: impl FnMut(&DirEntry, &Metadata)) -> u64 {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 1;
-    };
+    for_each_entry(dir, |entry, meta| {
+        if !is_link(meta) {
+            visit(entry, meta);
+        }
+    })
+    .unwrap_or(1)
+}
+
+/// Visits everything directly in `dir`, links too, and returns how many entries could not be
+/// read. Fails when `dir` cannot be listed. On Windows the metadata comes with the directory
+/// listing and costs no extra call.
+pub(crate) fn for_each_entry(
+    dir: &Path,
+    mut visit: impl FnMut(&DirEntry, &Metadata),
+) -> io::Result<u64> {
     let mut unreadable = 0;
-    for entry in entries {
+    for entry in fs::read_dir(dir)? {
         match entry.and_then(|entry| entry.metadata().map(|meta| (entry, meta))) {
-            Ok((_, meta)) if is_link(&meta) => {}
             Ok((entry, meta)) => visit(&entry, &meta),
             Err(err) if err.kind() == ErrorKind::NotFound => {}
             Err(_) => unreadable += 1,
         }
     }
-    unreadable
+    Ok(unreadable)
 }
 
 pub(crate) fn is_skip_child_dir(name: &OsStr, skip_child_dirs: &[&str]) -> bool {

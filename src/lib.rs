@@ -13,6 +13,7 @@ pub mod clean;
 pub mod debloat;
 pub mod disk;
 pub mod elevate;
+pub mod explore;
 pub mod history;
 pub mod memory;
 pub mod models;
@@ -47,6 +48,7 @@ pub use debloat::{
 };
 pub use disk::{Disk, Drive, disk_of};
 pub use elevate::{CopyError, Order, carry_out};
+pub use explore::{EntryKind, FolderEntry, FolderSizes, StartError, list_folder, start_folder};
 pub use history::{
     ChangedSetting, ChangedStartup, History, ItemResult, RemovedApp, RemovedStoreApp, Run, RunItem,
     RunState, history, read_run,

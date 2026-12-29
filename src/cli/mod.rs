@@ -8,6 +8,7 @@ pub(crate) mod check;
 mod choose;
 pub(crate) mod debloat;
 mod elevated;
+mod explore;
 mod history;
 mod layout;
 mod list;
@@ -82,6 +83,8 @@ pub enum Command {
     Startup(startup::StartupArgs),
     /// List which programs use the memory, or close the named ones
     Memory(memory::MemoryArgs),
+    /// List what is in a folder by size, the biggest first
+    Explore(explore::ExploreArgs),
     /// Say how the PC is doing and which command helps
     Status,
     /// Empty the DNS, icon and thumbnail caches
@@ -191,6 +194,7 @@ pub fn dispatch(cli: &Cli, command: &Command) -> Result<(), CliError> {
         Command::Debloat(ref args) => debloat::run(args, cli.json, cli.paths),
         Command::Startup(ref args) => startup::run(args, cli.json, cli.paths),
         Command::Memory(ref args) => memory::run(args, cli.json, cli.paths),
+        Command::Explore(ref args) => explore::run(args, cli.json, cli.paths),
         Command::Status => status::run(cli.json),
         Command::Optimise(ref args) => optimise::run(args, cli.json, cli.paths),
         Command::Undo(ref args) => undo::run(args, cli.json, cli.paths),
