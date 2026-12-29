@@ -157,6 +157,7 @@ fn json_has_the_agreed_fields() {
         model: None,
         autostart: None,
         change: Vec::new(),
+        package: None,
         app: None,
     };
     let ask = Item {

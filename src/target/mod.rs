@@ -20,7 +20,7 @@ pub(crate) use clean::{ADMIN_TEST, DeleteOrder, UPDATE_CACHE, tool_cache, update
 pub use clean::{AI_MODELS, LEFTOVERS, OLD_INSTALLERS};
 pub use clean::{Source, source};
 pub(crate) use debloat::change_item;
-pub use debloat::setting_item;
+pub use debloat::{setting_item, store_app_item};
 pub(crate) use installers::{is_old_installer, old_installers};
 
 /// Something cclean knows how to deal with. It need not be a folder.
@@ -94,6 +94,9 @@ pub struct Item {
     /// Only for the Windows settings: the values that are to be written, and how they were found.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub change: Vec<SettingChange>,
+    /// Only for the Store apps: the full name of the package that is to be removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
 }
 
 /// Who uses a model file.

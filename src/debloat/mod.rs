@@ -1,17 +1,21 @@
 //! The Windows extras that can go off.
 
 mod change;
+mod packages;
 mod put_back;
 mod registry;
 mod settings;
+mod store_apps;
 
 use std::io;
 
 pub use change::{SettingChange, changes};
 pub(crate) use change::{check_restorable, is_changed, turn_off, turn_off_as_admin};
+pub use packages::{Package, Packages, package_of};
 pub(crate) use put_back::{Kept, check_put_back, put_back};
 pub use registry::{OldValue, SettingsRegistry};
 pub use settings::{Hive, SETTINGS, Setting, Topic, Value};
+pub use store_apps::{STORE_APPS, StoreApp, store_app};
 
 /// The settings as they are now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +32,13 @@ pub struct FoundSetting {
     pub off: bool,
 }
 
+/// A Store app of the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoundStoreApp {
+    pub app: &'static StoreApp,
+    pub installed: bool,
+}
+
 /// The setting with this id.
 pub fn setting(id: &str) -> Option<&'static Setting> {
     SETTINGS.iter().find(|setting| setting.id == id)
@@ -42,6 +53,28 @@ pub fn list_settings(registry: &SettingsRegistry) -> SettingsListing {
         };
     }
     listing(|value| registry.read(value))
+}
+
+/// Looks which Store apps of the list are installed and changes nothing. One that Windows keeps is
+/// left out, and with a moved state folder there are none. An error is why the packages could not be
+/// read.
+pub fn list_store_apps(packages: &Packages) -> Result<Vec<FoundStoreApp>, String> {
+    if *packages == Packages::None {
+        return Ok(Vec::new());
+    }
+    let installed = packages.list()?;
+    Ok(STORE_APPS
+        .iter()
+        .filter_map(|app| {
+            let package = package_of(app, &installed);
+            package
+                .is_none_or(|package| package.removable)
+                .then_some(FoundStoreApp {
+                    app,
+                    installed: package.is_some(),
+                })
+        })
+        .collect())
 }
 
 fn listing(read: impl Fn(&Value) -> io::Result<OldValue>) -> SettingsListing {

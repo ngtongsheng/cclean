@@ -1,16 +1,24 @@
-//! The Windows settings as targets. No scan finds them: `debloat` lists them.
+//! The Windows settings and the built-in Store apps as targets. No scan finds them: `debloat` lists them.
 
 use std::io;
 use std::path::PathBuf;
 
 use super::{Approval, ApprovalRule, Effect, Group, Item, Target};
-use crate::debloat::{SETTINGS, Setting, SettingChange, SettingsRegistry, changes};
+use crate::debloat::{
+    Package, SETTINGS, STORE_APPS, Setting, SettingChange, SettingsRegistry, StoreApp, changes,
+};
 
-pub(super) const TARGETS: [Target; SETTINGS.len()] = {
-    let mut targets = [const { target(&SETTINGS[0]) }; SETTINGS.len()];
+const COUNT: usize = SETTINGS.len() + STORE_APPS.len();
+
+pub(super) const TARGETS: [Target; COUNT] = {
+    let mut targets = [const { target(&SETTINGS[0]) }; COUNT];
     let mut index = 1;
-    while index < SETTINGS.len() {
-        targets[index] = target(&SETTINGS[index]);
+    while index < COUNT {
+        targets[index] = if index < SETTINGS.len() {
+            target(&SETTINGS[index])
+        } else {
+            store_app_target(&STORE_APPS[index - SETTINGS.len()])
+        };
         index += 1;
     }
     targets
@@ -37,6 +45,26 @@ pub(crate) fn change_item(setting: &Setting, asks: &str, change: Vec<SettingChan
         app: None,
         autostart: None,
         change,
+        package: None,
+    }
+}
+
+/// The item that removes `app`, which is installed as `package`.
+pub fn store_app_item(app: &StoreApp, package: &Package) -> Item {
+    Item {
+        target: app.id.to_owned(),
+        path: PathBuf::from(app.title),
+        bytes: 0,
+        newest: None,
+        unlisted: false,
+        approval: Approval::Ask {
+            reason: app.asks().to_owned(),
+        },
+        model: None,
+        app: None,
+        autostart: None,
+        change: Vec::new(),
+        package: Some(package.full_name.clone()),
     }
 }
 
@@ -51,5 +79,24 @@ const fn target(setting: &Setting) -> Target {
         admin: setting.admin,
         hidden: false,
         rule: ApprovalRule::Ask(setting.asks),
+    }
+}
+
+const fn store_app_target(app: &StoreApp) -> Target {
+    let undo = app.store_id.is_some();
+    Target {
+        id: app.id,
+        group: Group::Debloat,
+        title: app.title,
+        why: app.why,
+        effect: if undo {
+            Effect::Changes
+        } else {
+            Effect::CannotUndo
+        },
+        undo,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::Ask(app.asks()),
     }
 }

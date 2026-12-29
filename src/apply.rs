@@ -5,7 +5,9 @@ use std::time::SystemTime;
 
 use crate::apply_apps::apply_apps;
 use crate::apply_autostart::apply_autostart;
-use crate::apply_debloat::{apply_debloat, changed_by_copy, prepare_admin_items};
+use crate::apply_debloat::{
+    apply_debloat, changed_by_copy, prepare_admin_items, remove_store_apps,
+};
 use crate::apply_models::apply_models;
 use crate::approve::Place;
 use crate::apps::is_autostart_entry;
@@ -13,7 +15,7 @@ use crate::clean::{
     Deletion, Left, LeftReason, ProtectedPaths, delete_target, inspect_unused, lies_in,
     program_using, running_programs,
 };
-use crate::debloat::setting;
+use crate::debloat::{Packages, setting, store_app};
 use crate::elevate::run_admin_items;
 use crate::history::{
     ItemResult, Run, RunItem, RunState, close_interrupted, running_run, save_run,
@@ -175,12 +177,13 @@ pub fn apply(
         apps: Vec::new(),
         removed_autostart: Vec::new(),
         changed_settings: Vec::new(),
+        removed_store_apps: Vec::new(),
     })?;
     mark_used(state, &mut plan, &run.run)?;
     on_saved(&run);
 
     let mut deleted_something = false;
-    // These two first, so that a setting never gets to the code that scans and deletes.
+    // These three first, so that a setting or Store app never gets to the code that scans and deletes.
     let (admin, others): (Vec<Item>, Vec<Item>) = plan
         .items
         .iter()
@@ -189,6 +192,9 @@ pub fn apply(
     let (settings, others): (Vec<Item>, Vec<Item>) = others
         .into_iter()
         .partition(|item| setting(&item.target).is_some());
+    let (store_apps, others): (Vec<Item>, Vec<Item>) = others
+        .into_iter()
+        .partition(|item| store_app(&item.target).is_some());
     let (apps, others): (Vec<Item>, Vec<Item>) =
         others.into_iter().partition(|item| item.target == APPS);
     let (models, folders): (Vec<Item>, Vec<Item>) = others
@@ -244,6 +250,15 @@ pub fn apply(
 
     if !settings.is_empty() {
         deleted_something |= apply_debloat(&roots.settings(), &settings, &mut run, |run| {
+            save_run(state, run)?;
+            on_saved(run);
+            Ok(())
+        })?;
+    }
+
+    if !store_apps.is_empty() {
+        let packages = Packages::at(place);
+        deleted_something |= remove_store_apps(&packages, &store_apps, &mut run, |run| {
             save_run(state, run)?;
             on_saved(run);
             Ok(())
@@ -351,12 +366,13 @@ pub fn check_usable(
 }
 
 /// Whether a person has to say yes before this item is done. The plan file can be edited, and
-/// admin rights, apps, what they left behind and the settings of Windows are never free.
+/// admin rights, apps, what they left behind and the extras of Windows are never free.
 pub fn needs_yes(item: &Item) -> bool {
     item.approval != Approval::Free
         || [APPS, LEFTOVERS].contains(&item.target.as_str())
         || needs_admin(&item.target)
         || setting(&item.target).is_some()
+        || store_app(&item.target).is_some()
 }
 
 /// The state folder, also in the spelling it has when it is reached through an item:

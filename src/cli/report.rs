@@ -3,10 +3,10 @@
 use std::path::Path;
 
 use cclean::{
-    AI_MODELS, APPS, Approval, Effect, Item, ItemResult, LEFTOVERS, LauncherUpdate, Listing,
-    ModelCleanReport, NotPutBack, OLD_INSTALLERS, OldValue, Plan, PlannedApp, ProtectedPaths, Run,
-    RunItem, RunState, Setting, SettingChange, SettingsListing, Target, Topic, is_autostart_entry,
-    setting, targets,
+    AI_MODELS, APPS, Approval, Effect, FoundStoreApp, Item, ItemResult, LEFTOVERS, LauncherUpdate,
+    Listing, ModelCleanReport, NotPutBack, OLD_INSTALLERS, OldValue, Plan, PlannedApp,
+    ProtectedPaths, Run, RunItem, RunState, Setting, SettingChange, SettingsListing, StoreApp,
+    Target, Topic, is_autostart_entry, setting, store_app, targets,
 };
 
 use super::answer::WindowWord;
@@ -150,8 +150,13 @@ pub fn apps(listing: &Listing, paths: bool, paint: Paint) -> String {
     text
 }
 
-/// The settings that are on, by topic, then the ids of those that are off.
-pub fn settings(listing: &SettingsListing, paint: Paint) -> String {
+/// The settings that are on, by topic, and the installed Store apps, then the ids of the settings that
+/// are off.
+pub fn debloat(
+    listing: &SettingsListing,
+    store_apps: &Result<Vec<FoundStoreApp>, String>,
+    paint: Paint,
+) -> String {
     let topics = [
         (Topic::AdsAndTips, "Ads and tips"),
         (Topic::Tracking, "Tracking"),
@@ -180,6 +185,19 @@ pub fn settings(listing: &SettingsListing, paint: Paint) -> String {
             blocks.push(format!("{}\n{block}", paint.heading(heading)));
         }
     }
+    let installed: String = store_apps
+        .iter()
+        .flatten()
+        .filter(|found| found.installed)
+        .map(|found| {
+            let app = found.app;
+            wrapped(&format!("  {}: {}\n      {}", app.id, app.title, app.why))
+        })
+        .collect();
+    if !installed.is_empty() {
+        let heading = paint.heading("Store apps that can be removed");
+        blocks.push(format!("{heading}\n{installed}"));
+    }
     let mut text = blocks.join("\n");
     let off: Vec<&str> = listing
         .items
@@ -198,6 +216,11 @@ pub fn settings(listing: &SettingsListing, paint: Paint) -> String {
             "Settings that could not be read: {}.\n",
             listing.unreadable
         ));
+    }
+    if let Err(why) = store_apps {
+        let why = why.trim_end_matches('.');
+        let line = format!("The Store apps could not be read: {why}.");
+        text.push_str(&format!("{}\n", one_line(&line)));
     }
     text
 }
@@ -219,10 +242,18 @@ pub fn asked(plan: &str, items: &[Item], window: WindowWord) -> String {
 
 /// How many items and how big, each file once.
 pub fn amount(items: &[Item]) -> String {
-    if all_settings(items.iter().map(|item| item.target.as_str())) {
+    let ids = || items.iter().map(|item| item.target.as_str());
+    if all_extras(ids()) {
+        let word = if ids().all(|id| setting(id).is_some()) {
+            "setting"
+        } else if ids().all(|id| store_app(id).is_some()) {
+            "Store app"
+        } else {
+            "item"
+        };
         return match items.len() {
-            1 => "1 setting".to_owned(),
-            count => format!("{count} settings"),
+            1 => format!("1 {word}"),
+            count => format!("{count} {word}s"),
         };
     }
     let bytes = counted(items).iter().map(|item| item.bytes).sum();
@@ -267,6 +298,15 @@ pub fn preview(
             };
             text.push_str(&format!("{what}\n{}", value_lines(&item.change, paths)));
         }
+        if let Some(app) = store_app(&item.target) {
+            let package = package_line(item.package.as_deref(), paths);
+            text.push_str(&format!(
+                "Remove: {}\n  {}\n  {}\n{package}",
+                app.title,
+                app.why,
+                app.asks()
+            ));
+        }
     }
     let admin = admin_note(chosen);
     if text.is_empty() && admin.is_empty() {
@@ -287,12 +327,19 @@ pub fn preview(
 
 /// A plan as the yes window shows it: each item with its reason, then what all of it means.
 pub fn question(plan: &Plan, models: Option<&ModelCleanReport>, paths: bool) -> String {
+    let ids = || plan.items.iter().map(|item| item.target.as_str());
     let what = if plan.undo_of.is_some() {
         "put this back"
     } else if plan.items.iter().any(|item| planned_app(item).is_some()) {
         "remove this"
-    } else if all_settings(plan.items.iter().map(|item| item.target.as_str())) {
-        "turn this off"
+    } else if all_extras(ids()) {
+        if ids().all(|id| setting(id).is_some()) {
+            "turn this off"
+        } else if ids().all(|id| store_app(id).is_some()) {
+            "remove this"
+        } else {
+            "do this"
+        }
     } else {
         "delete this"
     };
@@ -312,6 +359,16 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>, paths: bool) -> 
                 ),
             };
             text.push_str(&format!("{what}\n{}\n", value_lines(&item.change, paths)));
+            continue;
+        }
+        if let Some(app) = store_app(&item.target) {
+            text.push_str(&format!(
+                "Remove: {}\n  What changes: {}\n  Why it asks: {}\n{}\n",
+                app.title,
+                app.why,
+                app.asks(),
+                package_line(item.package.as_deref(), paths)
+            ));
             continue;
         }
         if let Some(app) = planned_app(item) {
@@ -392,17 +449,30 @@ fn app_block(item: &Item, app: &PlannedApp) -> String {
     )
 }
 
-/// Whether these targets are Windows settings and nothing else, so that no space gets free.
-fn all_settings<'a>(targets: impl Iterator<Item = &'a str>) -> bool {
-    let mut targets = targets.peekable();
-    targets.peek().is_some() && targets.all(|id| setting(id).is_some())
+fn is_extra(id: &str) -> bool {
+    setting(id).is_some() || store_app(id).is_some()
 }
 
-/// Whether `run` was about more than Windows settings. One that was cut off has no item yet.
+/// Whether these targets are extras of Windows and nothing else, so that no space gets free.
+fn all_extras<'a>(targets: impl Iterator<Item = &'a str>) -> bool {
+    let mut targets = targets.peekable();
+    targets.peek().is_some() && targets.all(is_extra)
+}
+
+/// Whether `run` was about more than extras of Windows. One that was cut off has no item yet.
 pub fn is_about_space(run: &Run) -> bool {
     let items = run.items.iter().map(|item| &item.target);
     let changed = run.changed_settings.iter().map(|changed| &changed.target);
-    !all_settings(items.chain(changed).map(String::as_str))
+    let removed = run.removed_store_apps.iter().map(|removed| &removed.target);
+    !all_extras(items.chain(changed).chain(removed).map(String::as_str))
+}
+
+/// Empty without `--paths`.
+fn package_line(package: Option<&str>, paths: bool) -> String {
+    match package {
+        Some(package) if paths => format!("      {}\n", one_line(package)),
+        _ => String::new(),
+    }
 }
 
 /// Empty without `--paths`.
@@ -450,7 +520,7 @@ fn launcher_line(word: &str, update: &LauncherUpdate) -> String {
 }
 
 /// Freed space by target when there was any to free, one line for files in use, each setting that
-/// is off or back now, and each failure with its reason.
+/// is off or back now, each Store app that is gone, and each failure with its reason.
 pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
     let mut rows: Vec<Row> = targets()
         .filter_map(|target| {
@@ -504,6 +574,10 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
             text.push_str(&setting_result(run, item, setting, paths, paint));
             continue;
         }
+        if let Some(app) = store_app(&item.target) {
+            text.push_str(&store_app_result(run, item, app, paths, paint));
+            continue;
+        }
         if item.result == ItemResult::Failed {
             let line = format!(
                 "Failed: {}: {}: {}",
@@ -551,12 +625,34 @@ fn setting_result(
     format!("{first}\n{why}{values}")
 }
 
-/// What was skipped, without the settings: files in use in one line, other reasons once for each target.
+/// What became of a Store app, with the package that is saved in the run.
+fn store_app_result(
+    run: &Run,
+    item: &RunItem,
+    app: &StoreApp,
+    paths: bool,
+    paint: Paint,
+) -> String {
+    let error = one_line(item.error.as_deref().unwrap_or("no reason given"));
+    let first = match item.result {
+        ItemResult::Skipped => format!("Left: {}: {error}", app.title),
+        ItemResult::Done => format!("Removed: {}", app.title),
+        ItemResult::Failed => paint.bad(&format!("Failed: {}: {error}", app.title)),
+    };
+    let package = run
+        .removed_store_apps
+        .iter()
+        .find(|removed| removed.target == app.id)
+        .map(|removed| removed.package.as_str());
+    format!("{first}\n  {}\n{}", app.why, package_line(package, paths))
+}
+
+/// What was skipped, without the settings and Store apps: files in use in one line, other reasons once for each target.
 fn left(run: &Run) -> String {
     let mut in_use = 0;
     let mut others: Vec<(String, usize)> = Vec::new();
     for item in &run.items {
-        if item.result != ItemResult::Skipped || setting(&item.target).is_some() {
+        if item.result != ItemResult::Skipped || is_extra(&item.target) {
             continue;
         }
         let error = item.error.as_deref().unwrap_or_default();

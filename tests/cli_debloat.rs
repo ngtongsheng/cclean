@@ -1,4 +1,5 @@
-//! `debloat`: the list of Windows settings that can go off, and turning them off after a yes.
+//! `debloat`: the list of Windows settings that can go off and of Store apps that can be removed, and
+//! doing that after a yes.
 #![cfg(windows)]
 
 #[allow(dead_code)]
@@ -12,11 +13,11 @@ mod test_apps;
 mod shared_roots;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cclean::{
-    Consent, Hive, OldValue, Place, ProtectedPaths, RunState, SETTINGS, StateFolder,
+    Consent, Hive, OldValue, Place, ProtectedPaths, RunState, SETTINGS, STORE_APPS, StateFolder,
     TICKET_VARIABLE, Value, Workplace, apply, make_ticket, plan_hash, read_plan, test_key,
 };
 use common::{Home, asked, expect, json, text};
@@ -117,6 +118,40 @@ fn debloat(home: &Home) -> Json {
     json(&home.run(&["debloat", "--json"]), 0)
 }
 
+const PHONE: &str = "Microsoft.YourPhone_1.26112.114.0_x64__8wekyb3d8bbwe";
+const MAPS: &str = "Microsoft.WindowsMaps_5.2_x64__8wekyb3d8bbwe";
+/// Installed, but not on the list.
+const CALCULATOR: &str = "Microsoft.WindowsCalculator_11.0_x64__8wekyb3d8bbwe";
+
+fn stand_in(home: &Home, name: &str) -> PathBuf {
+    home.dir.path().join("stand-ins").join(name)
+}
+
+/// The Store packages of the test home, one in each line.
+fn install(home: &Home, lines: &[&str]) {
+    fs::create_dir_all(home.dir.path().join("stand-ins")).unwrap();
+    fs::write(stand_in(home, "store-apps.txt"), lines.join("\n")).unwrap();
+}
+
+fn installed(home: &Home) -> Vec<String> {
+    let text = fs::read_to_string(stand_in(home, "store-apps.txt")).unwrap();
+    text.lines().map(str::to_owned).collect()
+}
+
+/// The commands that would have run.
+fn started(home: &Home) -> String {
+    fs::read_to_string(stand_in(home, "started.txt")).unwrap_or_default()
+}
+
+/// The ids of the Store apps with this state.
+fn store_apps(doc: &Json, state: &str) -> Vec<String> {
+    let items = doc["items"].as_array().unwrap().iter();
+    items
+        .filter(|item| item["kind"] == "store_app" && item["state"] == state)
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
 #[test]
 fn with_all_values_missing_every_setting_is_on() {
     let home = Home::new();
@@ -125,8 +160,10 @@ fn with_all_values_missing_every_setting_is_on() {
     let doc = debloat(&home);
 
     let items = doc["items"].as_array().unwrap();
-    assert_eq!(items.len(), SETTINGS.len());
-    assert!(items.iter().all(|item| item["state"] == "on"), "{doc}");
+    let (settings, apps) = items.split_at(SETTINGS.len());
+    assert!(settings.iter().all(|item| item["state"] == "on"), "{doc}");
+    assert_eq!(apps.len(), STORE_APPS.len());
+    assert!(apps.iter().all(|item| item["state"] == "off"), "{doc}");
     assert_eq!(doc["unreadable"], 0);
     assert_eq!(
         items[0],
@@ -228,7 +265,7 @@ fn a_moved_state_folder_has_no_settings() {
 }
 
 #[test]
-fn check_and_clean_never_take_a_setting() {
+fn check_and_clean_never_take_a_setting_or_a_store_app() {
     let home = Home::new();
 
     for args in [
@@ -236,6 +273,9 @@ fn check_and_clean_never_take_a_setting() {
         &["check", "recall"],
         &["plan", "clean", "recall"],
         &["clean", "temp", "advertising-id"],
+        &["clean", "phone-link"],
+        &["check", "phone-link"],
+        &["plan", "clean", "temp", "cortana"],
     ] {
         let mut args = args.to_vec();
         args.push("--json");
@@ -246,8 +286,9 @@ fn check_and_clean_never_take_a_setting() {
 
     let check = json(&home.run(&["check", "--json"]), 0).to_string();
     let list = json(&home.run(&["list", "--json"]), 0).to_string();
-    for setting in &SETTINGS {
-        let id = format!("\"{}\"", setting.id);
+    let ids = SETTINGS.iter().map(|setting| setting.id);
+    for id in ids.chain(STORE_APPS.iter().map(|app| app.id)) {
+        let id = format!("\"{id}\"");
         assert!(!check.contains(&id), "{id}");
         assert!(list.contains(&id), "{id}");
     }
@@ -718,6 +759,15 @@ fn a_moved_state_folder_turns_nothing_off() {
     let doc = json(&output, 1);
     let message = doc["error"]["message"].as_str().unwrap();
     assert!(message.contains("moved state folder"), "{message}");
+
+    let output = home
+        .command(&["debloat", "phone-link", "--json"])
+        .env("CCLEAN_HOME", &home.user_profile)
+        .output()
+        .unwrap();
+    let doc = json(&output, 1);
+    let message = doc["error"]["message"].as_str().unwrap();
+    assert!(message.contains("moved state folder"), "{message}");
 }
 
 #[test]
@@ -801,4 +851,317 @@ fn files_from_before_the_settings_are_still_read() {
     assert_eq!(old["freed_bytes"], 5);
     let run = json(&home.run(&["apply", "p1", "--json"]), 0);
     assert_eq!(run["freed_bytes"], 100, "{run}");
+}
+
+#[test]
+fn installed_store_apps_of_the_list_are_on() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    install(
+        &home,
+        &[
+            &PHONE.to_uppercase(),
+            MAPS,
+            CALCULATOR,
+            // These only start like one of the list, or have another publisher.
+            "Microsoft.CopilotPlus_1.0_x64__8wekyb3d8bbwe",
+            "Microsoft.GetHelp_1.0_x64__abcdefghjkmnp",
+        ],
+    );
+
+    let doc = debloat(&home);
+
+    assert_eq!(store_apps(&doc, "on"), ["phone-link", "maps"]);
+    assert_eq!(store_apps(&doc, "off").len(), STORE_APPS.len() - 2);
+    assert!(!doc.to_string().contains("Calculator"), "{doc}");
+    let entry = |id: &str| {
+        let items = doc["items"].as_array().unwrap();
+        items.iter().find(|item| item["id"] == id).unwrap().clone()
+    };
+    let app = STORE_APPS
+        .iter()
+        .find(|app| app.id == "phone-link")
+        .unwrap();
+    assert_eq!(
+        entry("phone-link"),
+        value!({
+            "id": "phone-link",
+            "kind": "store_app",
+            "title": app.title,
+            "why": app.why,
+            "state": "on",
+            "admin": false,
+            "undo": true,
+        })
+    );
+    assert_eq!(entry("maps")["undo"], false);
+
+    let output = home.run(&["debloat"]);
+    expect(&output, 0);
+    let said = text(&output);
+    assert!(said.contains("  phone-link: Phone Link"), "{said}");
+    assert!(said.contains("can bring it back"), "{said}");
+    assert!(!said.contains("teams"), "{said}");
+    assert!(!said.to_lowercase().contains("entertainment"), "{said}");
+}
+
+#[test]
+fn settings_are_listed_when_the_store_apps_cannot_be_read() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    // A folder cannot be read as a file.
+    fs::create_dir_all(stand_in(&home, "store-apps.txt")).unwrap();
+
+    let doc = debloat(&home);
+    assert_eq!(doc["items"].as_array().unwrap().len(), SETTINGS.len());
+    assert_eq!(doc["unreadable"], 1);
+
+    let said = text(&home.run(&["debloat"]));
+    assert!(said.contains("Store apps could not be read"), "{said}");
+    json(&home.run(&["debloat", "phone-link", "--json"]), 1);
+}
+
+#[test]
+fn a_store_app_goes_after_yes_and_is_in_the_run() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    install(&home, &[CALCULATOR, PHONE]);
+
+    let args = ["debloat", "phone-link", "phone-link", "teams", "--json"];
+    let doc = asked(&home.run(&args), 3);
+    let app = STORE_APPS
+        .iter()
+        .find(|app| app.id == "phone-link")
+        .unwrap();
+    assert!(app.asks().contains("`undo`"));
+    assert_eq!(
+        doc["asked"]["items"],
+        value!([{
+            "target": "phone-link",
+            "path": "Phone Link",
+            "bytes": 0,
+            "approval": "ask",
+            "reason": app.asks(),
+            "package": PHONE,
+        }])
+    );
+    assert_eq!(installed(&home), [CALCULATOR, PHONE]);
+    assert_eq!(started(&home), "");
+
+    let run = yes(&home, &plan(&home, &["phone-link"]));
+
+    assert_eq!(run["state"], "done", "{run}");
+    assert_eq!(run["items"][0]["result"], "done");
+    assert_eq!(
+        run["removed_store_apps"],
+        value!([{
+            "target": "phone-link",
+            "family": "Microsoft.YourPhone_8wekyb3d8bbwe",
+            "package": PHONE,
+        }])
+    );
+    assert_eq!(installed(&home), [CALCULATOR]);
+    assert_eq!(
+        started(&home).trim_end(),
+        format!("Remove-AppxPackage -Package {PHONE}")
+    );
+    assert!(store_apps(&debloat(&home), "on").is_empty());
+
+    let said = text(&home.run(&["debloat", "phone-link"]));
+    assert!(said.contains("Not installed: phone-link."), "{said}");
+}
+
+#[test]
+fn the_app_is_saved_in_the_run_before_it_goes() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    install(&home, &[PHONE]);
+    let plan = plan(&home, &["phone-link"]);
+    let place = Place::TestHome(fs::canonicalize(home.dir.path()).unwrap());
+    let mut roots = shared_roots::roots(home.local_appdata.clone(), home.user_profile.clone());
+    roots.locate_folders(&place);
+    let state = StateFolder::new(home.dir.path());
+    let shown = plan_hash(&read_plan(&state, &plan).unwrap()).unwrap();
+    let mut saved_first = false;
+
+    let run = apply(
+        &state,
+        Workplace {
+            roots: &roots,
+            protected: &ProtectedPaths::from_roots(&roots, &[]),
+            place: &place,
+            program: Path::new("cclean"),
+        },
+        &plan,
+        Consent::Person(shown),
+        SystemTime::now(),
+        |run| {
+            saved_first |= run.items.is_empty()
+                && run.removed_store_apps.len() == 1
+                && installed(&home) == [PHONE];
+        },
+    )
+    .unwrap();
+
+    assert!(saved_first);
+    assert_eq!(run.state, RunState::Done);
+    assert!(installed(&home).is_empty());
+}
+
+#[test]
+fn a_store_app_that_stays_is_failed() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let stays = format!("{PHONE}=stays");
+    install(&home, &[&stays, MAPS]);
+
+    let run = yes(&home, &plan(&home, &["phone-link", "maps"]));
+
+    assert_eq!(run["state"], "partial", "{run}");
+    assert_eq!(run["items"][0]["result"], "failed");
+    let error = run["items"][0]["error"].as_str().unwrap();
+    assert_eq!(error, "Windows cannot remove the app.");
+    assert_eq!(run["items"][1]["result"], "done");
+    assert_eq!(installed(&home), [stays]);
+}
+
+#[test]
+fn a_store_app_that_changed_after_the_plan_is_left() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    install(&home, &[PHONE, MAPS]);
+    let plan = plan(&home, &["phone-link", "maps"]);
+    let updated = PHONE.replace("1.26112", "1.26120");
+    install(&home, &[&updated]);
+
+    let run = yes(&home, &plan);
+
+    for (item, word) in run["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["changed", "not installed"])
+    {
+        assert_eq!(item["result"], "skipped", "{run}");
+        let error = item["error"].as_str().unwrap();
+        assert!(error.contains(word), "{error}");
+    }
+    assert_eq!(run["removed_store_apps"], Json::Null);
+    assert_eq!(installed(&home), [updated]);
+    assert_eq!(started(&home), "");
+}
+
+#[test]
+fn an_edited_plan_removes_no_package_that_is_not_on_the_list() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    install(&home, &[PHONE, CALCULATOR]);
+    let edits: [&[(&str, &str)]; 3] = [
+        &[("package", CALCULATOR)],
+        &[("target", "calculator"), ("package", CALCULATOR)],
+        &[("target", "teams"), ("package", CALCULATOR)],
+    ];
+    for edit in edits {
+        let plan = plan(&home, &["phone-link"]);
+        edit_plan(&home, &plan, |saved| {
+            for (field, wrong) in edit {
+                saved["items"][0][field] = (*wrong).into();
+            }
+            // It asks all the same.
+            saved["items"][0]["approval"] = "free".into();
+            saved["items"][0]["reason"] = Json::Null;
+        });
+
+        let run = if edit[0].1 == "calculator" {
+            // No target of cclean, so there is nothing to ask about.
+            json(&home.run(&["apply", &plan, "--json"]), 0)
+        } else {
+            yes(&home, &plan)
+        };
+        assert_eq!(run["items"][0]["result"], "skipped", "{run}");
+        assert_eq!(installed(&home), [PHONE, CALCULATOR]);
+        assert_eq!(started(&home), "");
+    }
+}
+
+#[test]
+fn an_id_that_is_not_on_the_list_is_told_without_other_names() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+
+    for id in ["xbox", "solitaire", "spotify"] {
+        for args in [&["debloat", id][..], &["plan", "debloat", id]] {
+            let message = usage_error(&home, args);
+            assert!(message.contains("Windows Settings"), "{message}");
+            let others = message.replacen(id, "", 1).to_lowercase();
+            for name in [
+                "xbox",
+                "solitaire",
+                "spotify",
+                "game",
+                "zune",
+                "entertainment",
+            ] {
+                assert!(!others.contains(name), "{message}");
+            }
+        }
+    }
+}
+
+#[test]
+fn text_names_the_store_app_and_what_is_lost() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    install(&home, &[PHONE, MAPS]);
+    let flat = |said: &str| said.split_whitespace().collect::<Vec<_>>().join(" ");
+    let show = |args: &[&str]| {
+        let output = home.run(args);
+        expect(&output, 0);
+        flat(&text(&output))
+    };
+    let ask = |plan: &str| {
+        let state = StateFolder::new(home.dir.path());
+        let ticket = make_ticket(&state, plan, SystemTime::now()).unwrap();
+        let input = home.dir.path().join("typed.txt");
+        fs::write(&input, "yes\n").unwrap();
+        let output = home
+            .command(&["ask", plan])
+            .env(TICKET_VARIABLE, ticket.plain())
+            .stdin(fs::File::open(input).unwrap())
+            .output()
+            .unwrap();
+        expect(&output, 0);
+        flat(&text(&output))
+    };
+
+    let said = show(&["plan", "debloat", "phone-link", "maps"]);
+    assert!(said.contains("Remove: Phone Link"), "{said}");
+    assert!(!said.contains(PHONE), "{said}");
+    let said = show(&["plan", "debloat", "phone-link", "--paths"]);
+    assert!(said.contains(PHONE), "{said}");
+    show(&["plan", "debloat", "phone-link", "advertising-id"]);
+
+    let said = ask("p1");
+    for words in [
+        "may it remove this?",
+        "only on this PC is deleted",
+        "from the Store",
+        "Cannot be brought back: Windows Maps.",
+        "Total: 2 Store apps.",
+        "Removed: Phone Link",
+    ] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    for word in ["Freed", " 0 B", "takes space"] {
+        assert!(!said.contains(word), "{word}: {said}");
+    }
+    let said = ask("p3");
+    for words in [
+        "may it do this?",
+        "Total: 2 items.",
+        "Turned off: Advertising id",
+        "Left: Phone Link: It is not installed any more.",
+    ] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
 }

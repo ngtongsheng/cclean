@@ -7,7 +7,7 @@ use std::fmt;
 use serde::Serialize;
 
 use crate::apps::is_autostart_entry;
-use crate::debloat::{SettingsRegistry, setting};
+use crate::debloat::{SettingsRegistry, setting, store_app};
 use crate::history::{ItemResult, Run, RunItem, RunState, read_run};
 use crate::state::{StateError, StateFolder};
 use crate::target::{ADMIN_TEST, APPS, Item, LEFTOVERS};
@@ -111,6 +111,8 @@ pub fn find_undo(
     for item in run.items.iter().filter(|item| is_gone(item)) {
         let why = if item.target == APPS {
             "A removed program cannot come back."
+        } else if store_app(&item.target).is_some() {
+            "cclean cannot put back a Store app."
         } else if item.target == LEFTOVERS && is_autostart_entry(&item.path) {
             "cclean cannot put back an autostart entry."
         } else {
@@ -137,6 +139,7 @@ fn is_gone(item: &RunItem) -> bool {
 fn only_deleted(run: &Run) -> bool {
     run.changed_settings.is_empty()
         && run.removed_autostart.is_empty()
+        && run.removed_store_apps.is_empty()
         && run.items.iter().any(is_gone)
 }
 

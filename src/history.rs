@@ -38,6 +38,18 @@ pub struct Run {
     /// One is here too when writing it failed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_settings: Vec<ChangedSetting>,
+    /// The Store apps to remove, each saved before its removal. One is here too when that failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_store_apps: Vec<RemovedStoreApp>,
+}
+
+/// A Store app that the run was to remove.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedStoreApp {
+    pub target: String,
+    pub family: String,
+    /// The full name, with the version.
+    pub package: String,
 }
 
 /// The values of a Windows setting that the run was to change.

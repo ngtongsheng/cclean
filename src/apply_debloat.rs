@@ -1,14 +1,16 @@
-//! The Windows settings of a plan. Each is read again right before it is changed, and its values are
-//! saved in the run before that. A plan only names a setting: keys and values are compiled in, and
-//! only an undo takes the old values from it. Which of the two it is, is in the run.
+//! The Windows settings and Store apps of a plan. Each is read again right before it is changed, and
+//! what it was is saved in the run before that. A plan only names a setting: keys and values are
+//! compiled in, and only an undo takes the old values from it. Which of the two it is, is in the run.
+//! The family of a Store app is compiled in too.
 
 use std::path::PathBuf;
 
 use crate::debloat::{
-    Kept, Setting, SettingChange, SettingsRegistry, changes, check_put_back, check_restorable,
-    is_changed, put_back, setting, turn_off,
+    Kept, Package, Packages, Setting, SettingChange, SettingsRegistry, StoreApp, changes,
+    check_put_back, check_restorable, is_changed, package_of, put_back, setting, store_app,
+    turn_off,
 };
-use crate::history::{ChangedSetting, ItemResult, Run, RunItem};
+use crate::history::{ChangedSetting, ItemResult, RemovedStoreApp, Run, RunItem};
 use crate::state::StateError;
 use crate::target::Item;
 
@@ -51,6 +53,70 @@ pub(crate) fn apply_debloat(
         save(run)?;
     }
     Ok(changed_something)
+}
+
+/// Removes the Store apps of `items` one after the other. `save` gets the run with an app before its
+/// removal, and again after it. Returns whether one is gone.
+pub(crate) fn remove_store_apps(
+    packages: &Packages,
+    items: &[Item],
+    run: &mut Run,
+    mut save: impl FnMut(&Run) -> Result<(), StateError>,
+) -> Result<bool, StateError> {
+    let mut removed_something = false;
+    for planned in items {
+        let Some(app) = store_app(&planned.target) else {
+            continue;
+        };
+        let (result, error) = match still_installed(app, packages, planned) {
+            Err((result, why)) => (result, Some(why)),
+            Ok(package) => {
+                run.removed_store_apps.push(RemovedStoreApp {
+                    target: app.id.to_owned(),
+                    family: package.family.clone(),
+                    package: package.full_name.clone(),
+                });
+                save(run)?;
+                match packages.remove(&package) {
+                    Ok(()) => {
+                        removed_something = true;
+                        (ItemResult::Done, None)
+                    }
+                    Err(why) => (ItemResult::Failed, Some(why)),
+                }
+            }
+        };
+        run.items.push(RunItem {
+            target: app.id.to_owned(),
+            path: PathBuf::from(app.title),
+            result,
+            freed_bytes: 0,
+            error,
+        });
+        save(run)?;
+    }
+    Ok(removed_something)
+}
+
+/// The package of `app` when it is the one that the plan names. An error is why it stays.
+fn still_installed(
+    app: &StoreApp,
+    packages: &Packages,
+    planned: &Item,
+) -> Result<Package, (ItemResult, String)> {
+    let installed = packages.list().map_err(|err| {
+        let why = format!("The Store apps could not be read: {err}");
+        (ItemResult::Failed, why)
+    })?;
+    let why = match package_of(app, &installed) {
+        None => "It is not installed any more.",
+        Some(package) if Some(&package.full_name) != planned.package.as_ref() => {
+            "It changed after the plan was made."
+        }
+        Some(package) if !package.removable => "Windows does not let it be removed.",
+        Some(package) => return Ok(package.clone()),
+    };
+    Err((ItemResult::Skipped, why.to_owned()))
 }
 
 /// Gets the admin items ready for the copy with admin rights, and returns those that it has to do.

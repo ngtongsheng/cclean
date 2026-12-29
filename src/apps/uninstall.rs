@@ -188,7 +188,8 @@ fn stand_in(
     Ok(removal)
 }
 
-fn write_down(command: &UninstallCommand, home: &Path) -> std::io::Result<()> {
+/// In a test home a command is written down instead of started.
+pub(crate) fn write_down(command: &impl fmt::Display, home: &Path) -> std::io::Result<()> {
     let path = home.join(STARTED);
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;

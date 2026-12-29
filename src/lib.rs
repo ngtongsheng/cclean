@@ -34,13 +34,15 @@ pub use apps::{
 pub use big::{BigFile, BigReport, ParseSizeError, find_big_files, parse_size};
 pub use clean::ProtectedPaths;
 pub use debloat::{
-    FoundSetting, Hive, OldValue, SETTINGS, Setting, SettingChange, SettingsListing,
-    SettingsRegistry, Topic, Value, list_settings, setting,
+    FoundSetting, FoundStoreApp, Hive, OldValue, Package, Packages, SETTINGS, STORE_APPS, Setting,
+    SettingChange, SettingsListing, SettingsRegistry, StoreApp, Topic, Value, list_settings,
+    list_store_apps, package_of, setting, store_app,
 };
 pub use disk::{Disk, disk_of};
 pub use elevate::{CopyError, Order, carry_out};
 pub use history::{
-    ChangedSetting, History, ItemResult, RemovedApp, Run, RunItem, RunState, history, read_run,
+    ChangedSetting, History, ItemResult, RemovedApp, RemovedStoreApp, Run, RunItem, RunState,
+    history, read_run,
 };
 pub use models::{
     LauncherUpdate, ModelClean, ModelCleanReport, ModelError, ModelFailure, ModelFile,
@@ -54,6 +56,6 @@ pub use state::{StateError, StateFolder};
 pub use target::{
     AI_MODELS, APPS, Approval, ApprovalRule, Effect, Group, Item, LEFTOVERS, ModelUse,
     OLD_INSTALLERS, PlannedApp, Source, Target, app_item, approval, listed_targets, setting_item,
-    source, targets,
+    source, store_app_item, targets,
 };
 pub use undo::{NotPutBack, Undo, UndoError, find_undo};

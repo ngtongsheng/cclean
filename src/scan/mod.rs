@@ -191,6 +191,7 @@ fn item(found: &Found, now: SystemTime) -> Item {
         app: None,
         autostart: autostart.clone(),
         change: Vec::new(),
+        package: None,
     }
 }
 

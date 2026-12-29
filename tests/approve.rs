@@ -170,6 +170,7 @@ fn full_plan() -> Plan {
             }),
             autostart: None,
             change: Vec::new(),
+            package: Some("Tool_1.2_x64__publisher".to_owned()),
             app: Some(PlannedApp {
                 id: "user/Tool".to_owned(),
                 publisher: Some("Publisher".to_owned()),
@@ -191,7 +192,7 @@ fn every_saved_field_but_two_changes_the_hash() {
     let saved = serde_json::to_value(&plan).unwrap();
     let mut places = Vec::new();
     leaves(&saved, "", &mut places);
-    assert_eq!(places.len(), 19, "{places:?}");
+    assert_eq!(places.len(), 20, "{places:?}");
 
     for place in places {
         let mut changed = saved.clone();

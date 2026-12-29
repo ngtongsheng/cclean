@@ -162,6 +162,13 @@ fn is_plain(argument: &str) -> bool {
             .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_' | '.'))
 }
 
+/// Runs a script that is compiled in and returns what it wrote. `values` are variables for its
+/// environment, so nothing is ever read as script text. An error is what the script says.
+pub(crate) fn run_script(script: &str, values: &[(&str, &OsStr)]) -> Result<String, String> {
+    let windows = system_root().map_err(|err| format!("the Windows folder is unknown: {err}"))?;
+    powershell(script, &windows, values)
+}
+
 /// What the script wrote.
 #[cfg(windows)]
 fn powershell(script: &str, folder: &Path, values: &[(&str, &OsStr)]) -> Result<String, String> {

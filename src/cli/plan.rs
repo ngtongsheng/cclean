@@ -39,7 +39,7 @@ pub struct PlanAppsArgs {
 
 #[derive(Debug, Args)]
 pub struct PlanDebloatArgs {
-    /// Settings from cclean debloat
+    /// Settings and Store apps from cclean debloat
     #[arg(value_name = "ID", required = true)]
     pub ids: Vec<String>,
 }
