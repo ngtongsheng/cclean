@@ -25,6 +25,9 @@ pub struct HistoryArgs {
 struct Question {
     plan: String,
     state: &'static str,
+    /// The run whose settings the plan puts back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undo_of: Option<String>,
     /// Empty when the plan is gone.
     items: Vec<Item>,
     run: Option<String>,
@@ -56,6 +59,7 @@ pub fn run(args: &HistoryArgs, json: bool, paths: bool) -> Result<(), CliError> 
         .map(|plan| Question {
             plan: plan.plan,
             state: word(&QuestionState::Waiting),
+            undo_of: plan.undo_of,
             items: plan.items,
             run: None,
         })
@@ -103,14 +107,15 @@ fn one_question(session: &Session, id: &str, json: bool, paths: bool) -> Result<
             "nobody was asked about plan {id}; `cclean apply {id}` does it"
         )));
     };
-    let items = match read_plan(&session.state, id) {
-        Ok(plan) => plan.items,
-        Err(StateError::NotFound { .. }) => Vec::new(),
+    let (undo_of, items) = match read_plan(&session.state, id) {
+        Ok(plan) => (plan.undo_of, plan.items),
+        Err(StateError::NotFound { .. }) => (None, Vec::new()),
         Err(err) => return Err(err.into()),
     };
     let question = Question {
         plan: id.to_owned(),
         state: word(&state),
+        undo_of,
         items,
         run: match state {
             QuestionState::Yes { run } => Some(run),
@@ -121,7 +126,13 @@ fn one_question(session: &Session, id: &str, json: bool, paths: bool) -> Result<
         return output::json(&question);
     }
     if !question.items.is_empty() {
-        let text = report::preview(&question.items, None, paths, Paint::stdout());
+        let text = report::preview(
+            &question.items,
+            question.undo_of.as_deref(),
+            None,
+            paths,
+            Paint::stdout(),
+        );
         output::line(text.trim_end())?;
     }
     let answer = match (&question.run, question.state) {

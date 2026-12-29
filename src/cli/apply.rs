@@ -47,7 +47,13 @@ pub fn in_terminal(session: &Session, plan: &str, json: bool, paths: bool) -> Re
 fn question(session: &Session, plan: &str, paths: bool) -> Result<(String, PlanHash), CliError> {
     let plan = read_plan(&session.state, plan)?;
     let (shown, preview) = look_at(session, &plan)?;
-    let text = report::preview(&plan.items, preview.as_ref(), paths, Paint::stderr());
+    let text = report::preview(
+        &plan.items,
+        plan.undo_of.as_deref(),
+        preview.as_ref(),
+        paths,
+        Paint::stderr(),
+    );
     Ok((text, shown))
 }
 

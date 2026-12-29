@@ -71,6 +71,10 @@ pub enum ApplyError {
     NotAsShown {
         plan: String,
     },
+    /// It undoes a run, but it has an item that is no setting.
+    NotAnUndo {
+        plan: String,
+    },
     NeedsYes {
         plan: String,
         items: Vec<Item>,
@@ -107,6 +111,10 @@ impl fmt::Display for ApplyError {
             Self::NotAsShown { plan } => write!(
                 f,
                 "plan {plan} was changed after it was shown; make a new plan"
+            ),
+            Self::NotAnUndo { plan } => write!(
+                f,
+                "plan {plan} is an undo, but it has something else than settings; make a new plan"
             ),
             Self::NeedsYes { plan, items } => write!(
                 f,
@@ -157,6 +165,7 @@ pub fn apply(
     let mut run = state.create(&RUNS, |run| Run {
         run,
         plan: plan.plan.clone(),
+        undo_of: plan.undo_of.clone(),
         state: RunState::Running,
         started_at_ms: unix_ms(now),
         ended_at_ms: None,
@@ -304,6 +313,17 @@ pub fn check_usable(
         && plan_hash(plan)? != shown
     {
         return Err(ApplyError::NotAsShown {
+            plan: plan.plan.clone(),
+        });
+    }
+    // The file can be edited, and an undo must never delete anything.
+    if plan.undo_of.is_some()
+        && plan
+            .items
+            .iter()
+            .any(|item| setting(&item.target).is_none())
+    {
+        return Err(ApplyError::NotAnUndo {
             plan: plan.plan.clone(),
         });
     }

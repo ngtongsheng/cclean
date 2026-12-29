@@ -1,6 +1,8 @@
 //! What each admin target does. A job takes no path, command or registry key from a plan, an
 //! argument or a file: each is written here or read from a place that only an admin can change.
-//! It gets the time of the plan, which can only keep files.
+//! It gets the time of the plan, which can only keep files. An undo also gets the old values of a
+//! setting from the plan: one is written only to the compiled key and name that it is for, when it
+//! is one of the compiled old values and the setting still has the value that cclean wrote.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -9,7 +11,9 @@ use std::time::SystemTime;
 
 use super::{JobReport, update_cache};
 use crate::approve::Place;
-use crate::debloat::{Setting, SettingsRegistry, setting, turn_off_as_admin};
+use crate::debloat::{
+    Setting, SettingChange, SettingsRegistry, put_back, setting, turn_off_as_admin,
+};
 use crate::history::ItemResult;
 use crate::target::{ADMIN_TEST, UPDATE_CACHE};
 
@@ -18,7 +22,7 @@ enum Job {
     /// Works on the real PC only; in a test home a file answers for it.
     OnPc(fn(Option<SystemTime>) -> Result<Cleared, String>),
     /// Has its own keys in a test home, so it works there too.
-    TurnOff(&'static Setting),
+    ChangeSetting(&'static Setting),
 }
 
 /// What a job did.
@@ -64,20 +68,27 @@ fn job(id: &str) -> Option<Job> {
         UPDATE_CACHE => Some(Job::OnPc(update_cache::clear)),
         _ => setting(id)
             .filter(|setting| setting.admin)
-            .map(Job::TurnOff),
+            .map(Job::ChangeSetting),
     }
 }
 
-/// `made` is when the plan was made, `None` when it does not say.
-pub(super) fn run(id: &str, place: &Place, made: Option<SystemTime>) -> JobReport {
+/// `made` is when the plan was made, `None` when it does not say. With `undo` the plan puts these
+/// values back.
+pub(super) fn run(
+    id: &str,
+    place: &Place,
+    made: Option<SystemTime>,
+    undo: Option<&[SettingChange]>,
+) -> JobReport {
     let done = match (place, job(id)) {
         (Place::MovedState, _) => Err("CCLEAN_HOME is set, so nothing runs here.".to_owned()),
         (_, None) => Err("cclean has no job for this.".to_owned()),
+        (_, Some(Job::OnPc(_))) if undo.is_some() => Err("This cannot be undone.".to_owned()),
         (Place::Pc, Some(Job::OnPc(job))) => job(made),
         (Place::TestHome(home), Some(Job::OnPc(_))) => stand_in(home, id)
             .unwrap_or_else(|| Err(format!("There is no stand-ins/{id}.txt.")))
             .map(|()| Cleared::default()),
-        (_, Some(Job::TurnOff(setting))) => turn_setting_off(setting, place),
+        (_, Some(Job::ChangeSetting(setting))) => change_setting(setting, place, undo),
     };
     let (result, freed_bytes, error) = match done {
         Ok(cleared) => (cleared.result(), cleared.freed_bytes, cleared.error()),
@@ -103,13 +114,22 @@ fn stand_in(home: &Path, id: &str) -> Option<Result<(), String>> {
 }
 
 /// In a test home a file can only make it fail. Its work is real, on the test key.
-fn turn_setting_off(setting: &Setting, place: &Place) -> Result<Cleared, String> {
+fn change_setting(
+    setting: &'static Setting,
+    place: &Place,
+    undo: Option<&[SettingChange]>,
+) -> Result<Cleared, String> {
     if let Place::TestHome(home) = place
         && let Some(said) = stand_in(home, setting.id)
     {
         said?;
     }
-    turn_off_as_admin(setting, &SettingsRegistry::at(place)).map(|()| Cleared::default())
+    let registry = SettingsRegistry::at(place);
+    match undo {
+        Some(old) => put_back(setting, &registry, old),
+        None => turn_off_as_admin(setting, &registry),
+    }
+    .map(|()| Cleared::default())
 }
 
 /// Only an admin can open this key for writing. Nothing is written.
@@ -192,7 +212,7 @@ mod tests {
             return;
         }
 
-        let report = run(ADMIN_TEST, &Place::Pc, None);
+        let report = run(ADMIN_TEST, &Place::Pc, None, None);
 
         assert_eq!(report.result, ItemResult::Failed);
         assert!(report.error.unwrap().contains(r"HKLM\SOFTWARE"));

@@ -55,7 +55,13 @@ pub fn carry_out(
         selection.repoint_to.as_deref(),
     )
     .map_err(|err| CliError::Usage(err.to_string()))?;
-    let text = report::preview(&selection.items, preview.as_ref(), paths, Paint::stderr());
+    let text = report::preview(
+        &selection.items,
+        None,
+        preview.as_ref(),
+        paths,
+        Paint::stderr(),
+    );
     if !prompt::confirm(&text)? {
         return output::line("Nothing was changed.");
     }

@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 use std::time::SystemTime;
 
-use cclean::{Item, Plan, Run, Window, needs_yes, open_window, read_plan};
+use cclean::{Item, NotPutBack, Plan, Run, Window, needs_yes, open_window, read_plan};
 use clap::Args;
 use serde::Serialize;
 
@@ -25,7 +25,13 @@ pub struct AnswerArgs {
 pub struct Asked {
     pub plan: String,
     state: &'static str,
+    /// The run whose settings the plan puts back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undo_of: Option<String>,
     pub items: Vec<Item>,
+    /// What an undo leaves out. Only `undo` itself knows it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_put_back: Vec<NotPutBack>,
     pub window: WindowWord,
 }
 
@@ -78,7 +84,11 @@ pub fn finish(
             output::line(report::run(run, paths, Paint::stdout()).trim_end())?;
         }
         if let Some(asked) = &waits {
-            output::line(&report::asked(&asked.plan, &asked.items, asked.window))?;
+            output::line(&format!(
+                "{}{}",
+                report::not_put_back(&asked.not_put_back),
+                report::asked(&asked.plan, &asked.items, asked.window)
+            ))?;
         }
     }
     if let Some(err) = failed {
@@ -115,7 +125,9 @@ pub fn ask(session: &Session, plan: Plan, paths: bool) -> Result<Asked, CliError
     Ok(Asked {
         plan: plan.plan,
         state: "waiting",
+        undo_of: plan.undo_of,
         items: plan.items,
+        not_put_back: Vec::new(),
         window,
     })
 }

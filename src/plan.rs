@@ -26,6 +26,9 @@ pub struct Plan {
     /// Where launchers of a deleted model are to point, when the caller chose it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repoint_to: Option<PathBuf>,
+    /// The run whose settings this plan puts back. Without it the same targets are turned off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_of: Option<String>,
 }
 
 /// The fields that change after a person saw the plan. Every other saved field is part of what
@@ -88,6 +91,25 @@ pub fn save_plan(
         declined: false,
         items,
         repoint_to,
+        undo_of: None,
+    })
+}
+
+/// The same for the `items` of `find_undo`, which put back what `run` changed.
+pub fn save_undo_plan(
+    state: &StateFolder,
+    items: Vec<Item>,
+    run: &str,
+    made: SystemTime,
+) -> Result<Plan, StateError> {
+    state.create(&PLANS, |plan| Plan {
+        plan,
+        made_at_ms: unix_ms(made),
+        used_by: None,
+        declined: false,
+        items,
+        repoint_to: None,
+        undo_of: Some(run.to_owned()),
     })
 }
 

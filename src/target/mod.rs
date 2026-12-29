@@ -19,6 +19,7 @@ pub use build_proof::BuildFolder;
 pub(crate) use clean::{ADMIN_TEST, DeleteOrder, UPDATE_CACHE, tool_cache, update_cache_folder};
 pub use clean::{AI_MODELS, LEFTOVERS, OLD_INSTALLERS};
 pub use clean::{Source, source};
+pub(crate) use debloat::change_item;
 pub use debloat::setting_item;
 pub(crate) use installers::{is_old_installer, old_installers};
 

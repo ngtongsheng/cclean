@@ -12,6 +12,9 @@ use crate::state::{RUNS, StateError, StateFolder};
 pub struct Run {
     pub run: String,
     pub plan: String,
+    /// The run whose settings this one put back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_of: Option<String>,
     pub state: RunState,
     /// Milliseconds since 1970.
     pub started_at_ms: u64,
@@ -31,13 +34,13 @@ pub struct Run {
     /// The autostart entries as they were, each saved before it was removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_autostart: Vec<AutostartCopy>,
-    /// The Windows settings with their old values, each saved before its first value was written.
+    /// The Windows settings with their old and new values, each saved before its first value was written.
     /// One is here too when writing it failed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_settings: Vec<ChangedSetting>,
 }
 
-/// The values of a Windows setting that were not off.
+/// The values of a Windows setting that the run was to change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedSetting {
     pub target: String,

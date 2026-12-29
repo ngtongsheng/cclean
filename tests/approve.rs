@@ -180,6 +180,7 @@ fn full_plan() -> Plan {
             }),
         }],
         repoint_to: Some(PathBuf::from("b.gguf")),
+        undo_of: Some("r0".to_owned()),
     }
 }
 
@@ -190,7 +191,7 @@ fn every_saved_field_but_two_changes_the_hash() {
     let saved = serde_json::to_value(&plan).unwrap();
     let mut places = Vec::new();
     leaves(&saved, "", &mut places);
-    assert_eq!(places.len(), 18, "{places:?}");
+    assert_eq!(places.len(), 19, "{places:?}");
 
     for place in places {
         let mut changed = saved.clone();

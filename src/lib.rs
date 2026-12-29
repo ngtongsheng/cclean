@@ -18,6 +18,7 @@ pub mod roots;
 pub mod scan;
 pub mod state;
 pub mod target;
+pub mod undo;
 
 pub use apply::{ApplyError, Consent, Workplace, apply, check_usable, needs_yes};
 pub use apply_models::preview_models;
@@ -45,7 +46,7 @@ pub use models::{
     LauncherUpdate, ModelClean, ModelCleanReport, ModelError, ModelFailure, ModelFile,
     ModelsReport, ProcessError, ProcessList, delete_models, list_models, running_model_paths,
 };
-pub use plan::{Plan, PlanHash, plan_hash, read_plan, save_plan};
+pub use plan::{Plan, PlanHash, plan_hash, read_plan, save_plan, save_undo_plan};
 pub use recycle_bin::RecycleBin;
 pub use roots::{MissingEnvVar, Roots};
 pub use scan::{Findings, Progress, find_items};
@@ -55,3 +56,4 @@ pub use target::{
     OLD_INSTALLERS, PlannedApp, Source, Target, app_item, approval, listed_targets, setting_item,
     source, targets,
 };
+pub use undo::{NotPutBack, Undo, UndoError, find_undo};

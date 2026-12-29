@@ -104,6 +104,54 @@ impl SettingsRegistry {
             RegKey::predef(hive).create_subkey_with_flags(path, KEY_SET_VALUE | KEY_WOW64_64KEY)?;
         key.set_value(value.name, &value.off)
     }
+
+    /// Writes `old` with its own type. A value that was missing is deleted, and its key stays.
+    pub(super) fn write_back(&self, value: &Value, old: &OldValue) -> io::Result<()> {
+        use winreg::enums::{KEY_SET_VALUE, KEY_WOW64_64KEY};
+        use winreg::{RegKey, RegValue};
+
+        let (hive, path) = self.place(value)?;
+        let key =
+            RegKey::predef(hive).open_subkey_with_flags(path, KEY_SET_VALUE | KEY_WOW64_64KEY)?;
+        match old {
+            OldValue::Missing => key.delete_value(value.name),
+            OldValue::Number(number) => key.set_value(value.name, number),
+            OldValue::Other { kind, bytes } => {
+                let vtype = value_type(*kind).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "its old type is not known")
+                })?;
+                let bytes = bytes.as_slice().into();
+                key.set_raw_value(value.name, &RegValue { bytes, vtype })
+            }
+        }
+    }
+}
+
+/// The type that has this number in Windows.
+#[cfg(windows)]
+fn value_type(kind: u32) -> Option<winreg::enums::RegType> {
+    use winreg::enums::RegType::{
+        REG_BINARY, REG_DWORD, REG_DWORD_BIG_ENDIAN, REG_EXPAND_SZ, REG_FULL_RESOURCE_DESCRIPTOR,
+        REG_LINK, REG_MULTI_SZ, REG_NONE, REG_QWORD, REG_RESOURCE_LIST,
+        REG_RESOURCE_REQUIREMENTS_LIST, REG_SZ,
+    };
+
+    [
+        REG_NONE,
+        REG_SZ,
+        REG_EXPAND_SZ,
+        REG_BINARY,
+        REG_DWORD,
+        REG_DWORD_BIG_ENDIAN,
+        REG_LINK,
+        REG_MULTI_SZ,
+        REG_RESOURCE_LIST,
+        REG_FULL_RESOURCE_DESCRIPTOR,
+        REG_RESOURCE_REQUIREMENTS_LIST,
+        REG_QWORD,
+    ]
+    .into_iter()
+    .find(|known| known.clone() as u32 == kind)
 }
 
 #[cfg(not(windows))]
@@ -113,6 +161,10 @@ impl SettingsRegistry {
     }
 
     pub(super) fn write_off(&self, _value: &Value) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub(super) fn write_back(&self, _value: &Value, _old: &OldValue) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
 }

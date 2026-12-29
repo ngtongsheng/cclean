@@ -1,13 +1,15 @@
 //! The Windows extras that can go off.
 
 mod change;
+mod put_back;
 mod registry;
 mod settings;
 
 use std::io;
 
 pub use change::{SettingChange, changes};
-pub(crate) use change::{check_restorable, turn_off, turn_off_as_admin};
+pub(crate) use change::{check_restorable, is_changed, turn_off, turn_off_as_admin};
+pub(crate) use put_back::{Kept, check_put_back, put_back};
 pub use registry::{OldValue, SettingsRegistry};
 pub use settings::{Hive, SETTINGS, Setting, Topic, Value};
 

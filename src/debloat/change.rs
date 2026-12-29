@@ -1,4 +1,4 @@
-//! What turning a setting off changes.
+//! What turning a setting off changes, and putting it back.
 
 use std::io;
 
@@ -7,14 +7,14 @@ use serde::{Deserialize, Serialize};
 use super::registry::{OldValue, SettingsRegistry};
 use super::settings::{Hive, Setting, Value};
 
-/// One registry value that is not off yet.
+/// One registry value with what it is and what it is to be: off, or for an undo its old value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingChange {
     /// Begins with `HKCU\` or `HKLM\`, also in a test home.
     pub key: String,
     pub name: String,
     pub from: OldValue,
-    pub to: u32,
+    pub to: OldValue,
 }
 
 /// The values of `setting` that are not off, as they are now. Empty when the setting is off.
@@ -27,7 +27,7 @@ pub fn changes(setting: &Setting, registry: &SettingsRegistry) -> io::Result<Vec
                 key: full_key(value),
                 name: value.name.to_owned(),
                 from,
-                to: value.off,
+                to: OldValue::Number(value.off),
             });
         }
     }
@@ -82,6 +82,28 @@ pub(crate) fn check_restorable(setting: &Setting, changes: &[SettingChange]) -> 
     }
 }
 
+/// Whether one of `changes` is no longer as it was before. A write that failed can have done a
+/// part, and unreadable counts as changed.
+pub(crate) fn is_changed(
+    setting: &Setting,
+    registry: &SettingsRegistry,
+    changes: &[SettingChange],
+) -> bool {
+    named(setting, changes)
+        .any(|(value, change)| registry.read(value).ok().as_ref() != Some(&change.from))
+}
+
+/// The compiled value that `change` names.
+pub(super) fn value_of(
+    setting: &'static Setting,
+    change: &SettingChange,
+) -> Option<&'static Value> {
+    setting
+        .values
+        .iter()
+        .find(|value| change.key == full_key(value) && change.name == value.name)
+}
+
 /// The compiled values of `setting` that `changes` names.
 fn named<'a>(
     setting: &'a Setting,
@@ -94,7 +116,7 @@ fn named<'a>(
     })
 }
 
-fn full_name(value: &Value) -> String {
+pub(super) fn full_name(value: &Value) -> String {
     format!(r"{}\{}", full_key(value), value.name)
 }
 
@@ -127,7 +149,7 @@ mod tests {
                 key: r"HKCU\Software\Test".to_owned(),
                 name: "Enabled".to_owned(),
                 from,
-                to: 0,
+                to: OldValue::Number(0),
             };
             let expected =
                 json!({"key": r"HKCU\Software\Test", "name": "Enabled", "from": saved, "to": 0});

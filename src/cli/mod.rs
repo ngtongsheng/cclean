@@ -19,6 +19,7 @@ mod report;
 mod selection;
 mod session;
 mod style;
+mod undo;
 mod wrap;
 
 use std::ffi::OsStr;
@@ -73,6 +74,8 @@ pub enum Command {
     Apps(apps::AppsArgs),
     /// List the Windows extras that can go off, or turn the named ones off
     Debloat(debloat::DebloatArgs),
+    /// Put back the Windows settings that a run changed
+    Undo(undo::UndoArgs),
     /// List files at or above a size threshold without deleting anything
     Big(big::BigArgs),
 }
@@ -129,7 +132,8 @@ impl From<ApplyError> for CliError {
             ApplyError::AlreadyUsed { .. }
             | ApplyError::TooOld { .. }
             | ApplyError::Declined { .. }
-            | ApplyError::NotAsShown { .. } => Self::Usage(err.to_string()),
+            | ApplyError::NotAsShown { .. }
+            | ApplyError::NotAnUndo { .. } => Self::Usage(err.to_string()),
             ApplyError::Busy { .. } => Self::Failed(err.to_string()),
             // Only a plan that changed since it was read gets here.
             ApplyError::NeedsYes { ref plan, .. } => {
@@ -173,6 +177,7 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::List => list::run(cli.json),
         Command::Apps(ref args) => apps::run(args, cli.json, cli.paths),
         Command::Debloat(ref args) => debloat::run(args, cli.json, cli.paths),
+        Command::Undo(ref args) => undo::run(args, cli.json, cli.paths),
         Command::Big(ref args) => big::run(args, cli.json),
     }
 }

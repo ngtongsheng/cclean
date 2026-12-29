@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use cclean::{preview_models, save_plan};
+use cclean::{Plan, preview_models, save_plan};
 use clap::{Args, Subcommand};
 
 use super::CliError;
@@ -8,6 +8,7 @@ use super::action::CleanArgs;
 use super::apps::{self, AppsAction};
 use super::session::Session;
 use super::style::Paint;
+use super::undo::{self, UndoArgs};
 use super::{debloat, output, report, selection};
 
 #[derive(Debug, Args)]
@@ -26,6 +27,8 @@ pub enum PlanAction {
     Apps(PlanAppsArgs),
     /// The named Windows extras
     Debloat(PlanDebloatArgs),
+    /// Putting back the settings that a run changed
+    Undo(UndoArgs),
 }
 
 #[derive(Debug, Args)]
@@ -57,6 +60,7 @@ pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
             }
             selection
         }
+        PlanAction::Undo(args) => return undo::save(args, &session, made, json, paths),
     };
     let preview = preview_models(
         &session.roots,
@@ -70,9 +74,15 @@ pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
         return output::json(&plan);
     }
     output::line(&format!(
-        "{}Plan {} is saved and nothing was changed. `cclean apply {}` does it.",
-        report::preview(&plan.items, preview.as_ref(), paths, Paint::stdout()),
-        plan.plan,
-        plan.plan
+        "{}{}",
+        report::preview(&plan.items, None, preview.as_ref(), paths, Paint::stdout()),
+        is_saved(&plan)
     ))
+}
+
+pub fn is_saved(plan: &Plan) -> String {
+    format!(
+        "Plan {0} is saved and nothing was changed. `cclean apply {0}` does it.",
+        plan.plan
+    )
 }

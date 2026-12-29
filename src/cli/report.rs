@@ -4,9 +4,9 @@ use std::path::Path;
 
 use cclean::{
     AI_MODELS, APPS, Approval, Effect, Item, ItemResult, LEFTOVERS, LauncherUpdate, Listing,
-    ModelCleanReport, OLD_INSTALLERS, OldValue, Plan, PlannedApp, ProtectedPaths, Run, RunItem,
-    RunState, Setting, SettingChange, SettingsListing, Target, Topic, is_autostart_entry, setting,
-    targets,
+    ModelCleanReport, NotPutBack, OLD_INSTALLERS, OldValue, Plan, PlannedApp, ProtectedPaths, Run,
+    RunItem, RunState, Setting, SettingChange, SettingsListing, Target, Topic, is_autostart_entry,
+    setting, targets,
 };
 
 use super::answer::WindowWord;
@@ -236,9 +236,20 @@ pub fn amount(items: &[Item]) -> String {
     format!("{count}, {}", human_bytes(bytes))
 }
 
-/// What would be done, and for models what happens to the scripts that name them.
+/// What an undo leaves as it is, one line each with the reason.
+pub fn not_put_back(left: &[NotPutBack]) -> String {
+    let line = |left: &NotPutBack| {
+        let line = format!("Not put back: {}: {}", title(&left.target), left.why);
+        format!("{}\n", one_line(&line))
+    };
+    left.iter().map(line).collect()
+}
+
+/// What would be done, and for models what happens to the scripts that name them. `undo_of` is the
+/// run whose settings go back.
 pub fn preview(
     chosen: &[Item],
+    undo_of: Option<&str>,
     models: Option<&ModelCleanReport>,
     paths: bool,
     paint: Paint,
@@ -250,12 +261,11 @@ pub fn preview(
             text.push_str(&app_block(item, app));
         }
         if let Some(setting) = setting(&item.target) {
-            text.push_str(&format!(
-                "Turn off: {}\n  {}\n{}",
-                setting.title,
-                setting.why,
-                value_lines(&item.change, paths)
-            ));
+            let what = match undo_of {
+                Some(run) => format!("Put back: {}\n  {}", setting.title, goes_back(run)),
+                None => format!("Turn off: {}\n  {}", setting.title, setting.why),
+            };
+            text.push_str(&format!("{what}\n{}", value_lines(&item.change, paths)));
         }
     }
     let admin = admin_note(chosen);
@@ -277,7 +287,9 @@ pub fn preview(
 
 /// A plan as the yes window shows it: each item with its reason, then what all of it means.
 pub fn question(plan: &Plan, models: Option<&ModelCleanReport>, paths: bool) -> String {
-    let what = if plan.items.iter().any(|item| planned_app(item).is_some()) {
+    let what = if plan.undo_of.is_some() {
+        "put this back"
+    } else if plan.items.iter().any(|item| planned_app(item).is_some()) {
         "remove this"
     } else if all_settings(plan.items.iter().map(|item| item.target.as_str())) {
         "turn this off"
@@ -288,13 +300,18 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>, paths: bool) -> 
     for item in &plan.items {
         // The words of cclean, whatever the plan file says.
         if let Some(setting) = setting(&item.target) {
-            text.push_str(&format!(
-                "Turn off: {}\n  What changes: {}\n  Why it asks: {}\n{}\n",
-                setting.title,
-                setting.why,
-                setting.asks,
-                value_lines(&item.change, paths)
-            ));
+            let what = match &plan.undo_of {
+                Some(run) => format!(
+                    "Put back: {}\n  What changes: {}\n  Why it asks: It changes a setting of Windows.",
+                    setting.title,
+                    goes_back(run)
+                ),
+                None => format!(
+                    "Turn off: {}\n  What changes: {}\n  Why it asks: {}",
+                    setting.title, setting.why, setting.asks
+                ),
+            };
+            text.push_str(&format!("{what}\n{}\n", value_lines(&item.change, paths)));
             continue;
         }
         if let Some(app) = planned_app(item) {
@@ -337,6 +354,12 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>, paths: bool) -> 
     text.push_str(&admin_note(&plan.items));
     text.push_str(&format!("Total: {}.\n", amount(&plan.items)));
     text
+}
+
+/// What an undo does to a setting.
+fn goes_back(run: &str) -> String {
+    let run = one_line(run);
+    format!("It is again as it was before run {run} turned it off.")
 }
 
 fn reason(item: &Item) -> &str {
@@ -391,7 +414,11 @@ fn value_lines(values: &[SettingChange], paths: bool) -> String {
     };
     let line = |change: &SettingChange| {
         let place = one_line(&format!(r"{}\{}", change.key, change.name));
-        format!("      {place}: {} -> {}\n", shown(&change.from), change.to)
+        format!(
+            "      {place}: {} -> {}\n",
+            shown(&change.from),
+            shown(&change.to)
+        )
     };
     values.iter().filter(|_| paths).map(line).collect()
 }
@@ -423,7 +450,7 @@ fn launcher_line(word: &str, update: &LauncherUpdate) -> String {
 }
 
 /// Freed space by target when there was any to free, one line for files in use, each setting that
-/// is off now, and each failure with its reason.
+/// is off or back now, and each failure with its reason.
 pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
     let mut rows: Vec<Row> = targets()
         .filter_map(|target| {
@@ -506,6 +533,7 @@ fn setting_result(
     let error = one_line(item.error.as_deref().unwrap_or("no reason given"));
     let first = match item.result {
         ItemResult::Skipped => format!("Left: {title}: {error}"),
+        ItemResult::Done if run.undo_of.is_some() => format!("Put back: {title}"),
         ItemResult::Done => format!("Turned off: {title}"),
         ItemResult::Failed => paint.bad(&format!("Failed: {title}: {error}")),
     };
@@ -515,7 +543,12 @@ fn setting_result(
         .filter(|changed| changed.target == setting.id)
         .map(|changed| value_lines(&changed.values, paths))
         .collect::<String>();
-    format!("{first}\n  {}\n{values}", setting.why)
+    // The words are about turning it off.
+    let why = match run.undo_of {
+        Some(_) => String::new(),
+        None => format!("  {}\n", setting.why),
+    };
+    format!("{first}\n{why}{values}")
 }
 
 /// What was skipped, without the settings: files in use in one line, other reasons once for each target.

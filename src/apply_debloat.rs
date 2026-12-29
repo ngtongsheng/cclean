@@ -1,29 +1,33 @@
-//! The Windows settings of a plan. Each is read again right before it goes off, and its old values
-//! are saved in the run before that. A plan only names a setting: keys and values are compiled in.
+//! The Windows settings of a plan. Each is read again right before it is changed, and its values are
+//! saved in the run before that. A plan only names a setting: keys and values are compiled in, and
+//! only an undo takes the old values from it. Which of the two it is, is in the run.
 
 use std::path::PathBuf;
 
 use crate::debloat::{
-    Setting, SettingChange, SettingsRegistry, changes, check_restorable, setting, turn_off,
+    Kept, Setting, SettingChange, SettingsRegistry, changes, check_put_back, check_restorable,
+    is_changed, put_back, setting, turn_off,
 };
 use crate::history::{ChangedSetting, ItemResult, Run, RunItem};
 use crate::state::StateError;
 use crate::target::Item;
 
-/// Turns the user settings of `items` off. `save` gets the run with the old values of a setting before
-/// the first of them is written, and again after the last. Returns whether something was changed.
+/// Turns the user settings of `items` off, or puts them back. `save` gets the run with the old values
+/// of a setting before the first of them is written, and again after the last. Returns whether
+/// something was changed.
 pub(crate) fn apply_debloat(
     registry: &SettingsRegistry,
     items: &[Item],
     run: &mut Run,
     mut save: impl FnMut(&Run) -> Result<(), StateError>,
 ) -> Result<bool, StateError> {
+    let undo = run.undo_of.is_some();
     let mut changed_something = false;
     for planned in items {
         let Some(setting) = setting(&planned.target) else {
             continue;
         };
-        let (result, error) = match still_as_planned(setting, registry, planned) {
+        let (result, error) = match still_as_planned(setting, registry, planned, undo) {
             Err((result, why)) => (result, Some(why)),
             Ok(values) => {
                 run.changed_settings.push(ChangedSetting {
@@ -31,7 +35,11 @@ pub(crate) fn apply_debloat(
                     values: values.clone(),
                 });
                 save(run)?;
-                let outcome = turn_off(setting, registry, &values);
+                let outcome = if undo {
+                    put_back(setting, registry, &values)
+                } else {
+                    turn_off(setting, registry, &values)
+                };
                 changed_something |= is_changed(setting, registry, &values);
                 match outcome {
                     Ok(()) => (ItemResult::Done, None),
@@ -54,15 +62,18 @@ pub(crate) fn prepare_admin_items(
     run: &mut Run,
     mut save: impl FnMut(&Run) -> Result<(), StateError>,
 ) -> Result<Vec<Item>, StateError> {
+    let undo = run.undo_of.is_some();
     let mut ready = Vec::new();
     for planned in items {
         let Some(setting) = setting(&planned.target) else {
             ready.push(planned);
             continue;
         };
-        let values = still_as_planned(setting, registry, &planned).and_then(|values| {
+        let values = still_as_planned(setting, registry, &planned, undo).and_then(|values| {
             // The copy looks at this too. Here it saves a prompt that leads to nothing.
-            check_restorable(setting, &values).map_err(|why| (ItemResult::Failed, why))?;
+            if !undo {
+                check_restorable(setting, &values).map_err(|why| (ItemResult::Failed, why))?;
+            }
             Ok(values)
         });
         match values {
@@ -91,11 +102,6 @@ pub(crate) fn changed_by_copy(registry: &SettingsRegistry, items: &[Item]) -> bo
     })
 }
 
-/// A write that failed can have done a part. Unreadable counts as changed.
-fn is_changed(setting: &Setting, registry: &SettingsRegistry, before: &[SettingChange]) -> bool {
-    changes(setting, registry).ok().as_deref() != Some(before)
-}
-
 fn entry(setting: &Setting, result: ItemResult, error: Option<String>) -> RunItem {
     RunItem {
         target: setting.id.to_owned(),
@@ -108,10 +114,14 @@ fn entry(setting: &Setting, result: ItemResult, error: Option<String>) -> RunIte
 
 /// What is to be written, when that is what the plan says too. An error is why nothing is written.
 fn still_as_planned(
-    setting: &Setting,
+    setting: &'static Setting,
     registry: &SettingsRegistry,
     planned: &Item,
+    undo: bool,
 ) -> Result<Vec<SettingChange>, (ItemResult, String)> {
+    if undo {
+        return still_to_put_back(setting, registry, planned);
+    }
     let current = changes(setting, registry)
         .map_err(|err| (ItemResult::Failed, format!("It could not be read: {err}")))?;
     let why = if current.is_empty() {
@@ -122,4 +132,28 @@ fn still_as_planned(
         return Ok(current);
     };
     Err((ItemResult::Skipped, why.to_owned()))
+}
+
+/// The same for an undo: one value that cannot go back keeps the whole setting as it is.
+fn still_to_put_back(
+    setting: &'static Setting,
+    registry: &SettingsRegistry,
+    planned: &Item,
+) -> Result<Vec<SettingChange>, (ItemResult, String)> {
+    for change in &planned.change {
+        check_put_back(setting, registry, change).map_err(|kept| {
+            let result = match kept {
+                Kept::IsBack | Kept::Changed => ItemResult::Skipped,
+                Kept::Unknown | Kept::NotAllowed | Kept::Unreadable(_) => ItemResult::Failed,
+            };
+            (result, kept.to_string())
+        })?;
+    }
+    if planned.change.is_empty() {
+        return Err((
+            ItemResult::Failed,
+            "The plan names no value of it.".to_owned(),
+        ));
+    }
+    Ok(planned.change.clone())
 }
