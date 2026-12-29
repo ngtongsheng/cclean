@@ -6,6 +6,7 @@ mod change;
 mod clean;
 mod debloat;
 mod explore;
+mod explore_ticks;
 mod history;
 mod jobs;
 mod kept_model;

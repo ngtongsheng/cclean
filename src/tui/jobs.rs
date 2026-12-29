@@ -1,13 +1,15 @@
 //! Work in threads of its own, so that the keys always answer. Each thread may tell how far it is
 //! and answers once at its end.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::SystemTime;
 
 use cclean::{
-    Disk, Findings, FolderSizes, Item, Packages, STORE_APPS, SettingsListing, disk_of,
+    Disk, Findings, FolderSizes, FoundFiles, Item, Packages, STORE_APPS, SettingsListing, disk_of,
     list_settings, package_of,
 };
 
@@ -21,6 +23,7 @@ use super::review::Chosen;
 use super::startup;
 use super::status;
 use crate::cli::check;
+use crate::cli::explore::{self, DeleteArgs, ExploreAction};
 use crate::cli::optimise::selection as optimise_selection;
 use crate::cli::session::Session;
 
@@ -39,6 +42,17 @@ pub enum Answer {
     },
     /// The sizes of all folders below the one that Explore read.
     Explored { reading: u64, sizes: FolderSizes },
+    /// The biggest files below a folder of Explore.
+    BigFiles {
+        reading: u64,
+        folder: PathBuf,
+        found: FoundFiles,
+    },
+    /// Which of the paths that Explore shows cannot go to the Recycle Bin, and why.
+    Refused {
+        reading: u64,
+        reasons: HashMap<PathBuf, String>,
+    },
     /// The installed apps, or why they could not be read.
     Apps {
         reading: u64,
@@ -281,6 +295,20 @@ pub fn read_optimise(session: &Session, reading: u64) -> Answer {
 pub fn make(session: &Session, reading: u64, select: Select, ids: &[String]) -> Answer {
     let made = SystemTime::now();
     let items = items(session, select, ids);
+    Answer::Made {
+        reading,
+        items,
+        made,
+    }
+}
+
+/// The same for the files and folders that are ticked in Explore, as `explore delete` makes them.
+pub fn make_deletes(session: &Session, reading: u64, paths: Vec<PathBuf>) -> Answer {
+    let made = SystemTime::now();
+    let action = ExploreAction::Delete(DeleteArgs { paths });
+    let items = explore::selection(&action, session)
+        .map(|selection| selection.items)
+        .map_err(|err| err.message().to_owned());
     Answer::Made {
         reading,
         items,

@@ -66,21 +66,24 @@ impl Working {
 pub struct Ended {
     text: ScrollText,
     removed_app: bool,
+    /// The place that Esc leads to.
+    before: &'static str,
 }
 
 /// Where a key in the result leads to.
 pub enum Leave {
     Stay,
-    Menu,
+    Back,
     /// Only after a run that removed an app.
     Leftovers,
 }
 
 impl Ended {
-    pub fn new(text: String, removed_app: bool) -> Self {
+    pub fn new(text: String, removed_app: bool, before: &'static str) -> Self {
         Self {
             text: ScrollText::new(text),
             removed_app,
+            before,
         }
     }
 
@@ -89,7 +92,7 @@ impl Ended {
             return Leave::Stay;
         }
         match code {
-            KeyCode::Esc | KeyCode::Left => Leave::Menu,
+            KeyCode::Esc | KeyCode::Left => Leave::Back,
             KeyCode::Char('l') if self.removed_app => Leave::Leftovers,
             _ => Leave::Stay,
         }
@@ -97,12 +100,13 @@ impl Ended {
 
     pub fn draw(&mut self, frame: &mut Frame, look: Look) {
         self.text.fit(look::body(frame.area()));
-        let keys = if self.removed_app {
-            "l leftovers   Esc back to the menu   Up/Down scroll"
+        let leftovers = if self.removed_app {
+            "l leftovers   "
         } else {
-            "Esc back to the menu   Up/Down scroll"
+            ""
         };
-        let body = look::frame(frame, look, "Result", "", keys);
+        let keys = format!("{leftovers}Esc back to {}   Up/Down scroll", self.before);
+        let body = look::frame(frame, look, "Result", "", &keys);
         self.text.draw(frame, body);
     }
 }

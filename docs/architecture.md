@@ -8,7 +8,7 @@
 - `src/tui/`: the full-screen app (ratatui). Calls go one way: the app uses the library for work and `src/cli/` for the items and texts of the commands, without colour codes; neither calls back into the app, and it never starts cclean as a command.
   - `mod.rs` sets up and restores the terminal; `turns.rs` is the loop: start work, take answers, draw, hand on one key.
   - `app.rs` holds the stack of screens and says what a key does; `jobs.rs` reads in threads of its own and runs one change at a time.
-  - `menu.rs` lists the rows. Screens: `clean.rs`, `apps.rs`, `pick.rs` (the list of `debloat.rs` and `optimise.rs`), `startup.rs`, `memory.rs`, `explore.rs` (walks through folders; one reading gives all sizes), `status.rs`, `history.rs`, `kept_model.rs` (which model launchers get).
+  - `menu.rs` lists the rows. Screens: `clean.rs`, `apps.rs`, `pick.rs` (the list of `debloat.rs` and `optimise.rs`), `startup.rs`, `memory.rs`, `explore.rs` (walks through folders; one reading gives all sizes; the ticks, in `explore_ticks.rs`, last as long as the screen, and it reads again after a change), `status.rs`, `history.rs`, `kept_model.rs` (which model launchers get).
   - `review.rs` shows what would happen and takes the `y`; `change.rs` saves the plan and applies it; `result.rs` shows progress and result.
   - `tick_list.rs`, `scroll.rs` and `look.rs` are the shared list, long text, frame and colours. `test_home.rs` drives the app in tests on a `TestBackend`.
   - A new screen: a module with `key` and `draw`, a variant of `Screen` in `app.rs` with its arms, its reading in `jobs.rs`, and a row in `menu.rs` with its `Opens`. A screen that changes something hands a `Chosen` to the review; it has no yes of its own.

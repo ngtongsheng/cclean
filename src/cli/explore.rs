@@ -21,7 +21,7 @@ use super::style::Paint;
 use super::wrap::one_line;
 
 const DEFAULT_LIMIT: usize = 50;
-const DEFAULT_MIN_BYTES: u64 = 100 * 1024 * 1024;
+pub(crate) const DEFAULT_MIN_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Debug, Args)]
 #[command(args_conflicts_with_subcommands = true)]
@@ -133,7 +133,7 @@ pub fn selection(action: &ExploreAction, session: &Session) -> Result<Selection,
     })
 }
 
-fn refusals(session: &Session) -> Refusals<'_> {
+pub(crate) fn refusals(session: &Session) -> Refusals<'_> {
     Refusals::read(&session.roots, &session.protected, &session.program)
 }
 
@@ -275,7 +275,7 @@ pub(crate) fn entry_name(entry: &FolderEntry, full: bool) -> String {
     format!("{}{slash}", one_line(&name.to_string_lossy()))
 }
 
-const HOW_TO_FREE: &str = "The space is free only after `cclean clean recycle-bin`.";
+pub(crate) const HOW_TO_FREE: &str = "The space is free only after `cclean clean recycle-bin`.";
 
 /// What would go to the Recycle Bin, in the words of cclean, whatever the plan file says. Empty for
 /// an item of another kind.

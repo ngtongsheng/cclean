@@ -123,6 +123,22 @@ impl App {
                 if let Some(Screen::Explore(explore)) = self.reader(reading) {
                     explore.explored(sizes);
                 }
+                self.check_shown();
+            }
+            Answer::BigFiles {
+                reading,
+                folder,
+                found,
+            } => {
+                if let Some(Screen::Explore(explore)) = self.reader(reading) {
+                    explore.found_files(&folder, found);
+                }
+                self.check_shown();
+            }
+            Answer::Refused { reading, reasons } => {
+                if let Some(Screen::Explore(explore)) = self.reader(reading) {
+                    explore.checked(reasons);
+                }
             }
             Answer::Found {
                 reading,
@@ -196,7 +212,11 @@ impl App {
             } => {
                 if let Some(Screen::Making) = self.reader(reading) {
                     self.screens.pop();
-                    self.review_made(items, made);
+                    match (items, self.explore()) {
+                        // Explore says it itself, next to the ticks.
+                        (Err(why), Some((_, explore))) => explore.refused(why),
+                        (items, _) => self.review_made(items, made),
+                    }
                 }
             }
             Answer::Prepared { reading, question } => {
@@ -218,10 +238,18 @@ impl App {
                 text,
                 removed_app,
             } => {
+                let before = match self.explore() {
+                    Some(_) => "the folders",
+                    None => "the menu",
+                };
                 if let Some(screen) = self.reader(reading) {
-                    *screen = Screen::Ended(Ended::new(text, removed_app));
+                    *screen = Screen::Ended(Ended::new(text, removed_app, before));
                 }
                 self.read_drive();
+                if let Some((_, explore)) = self.explore() {
+                    let reply = explore.changed();
+                    self.follow_explore(reply);
+                }
             }
         }
     }
@@ -280,16 +308,10 @@ impl App {
                     self.follow(next);
                 }
             },
-            Screen::Explore(explore) => match explore.key(key.code) {
-                explore::Reply::Stay => {}
-                explore::Reply::Back => self.back(),
-                explore::Reply::Read(start) => {
-                    let reading = opened.reading;
-                    self.work.push(Box::new(move |updates| {
-                        explore::read(&start, reading, updates)
-                    }));
-                }
-            },
+            Screen::Explore(explore) => {
+                let reply = explore.key(key.code);
+                self.follow_explore(reply);
+            }
             Screen::Apps(apps) => match apps.key(key.code) {
                 Step::Stay => {}
                 Step::Back => self.back(),
@@ -375,10 +397,12 @@ impl App {
                 Reply::Yes => self.carry_out(),
             },
             Screen::Working(_) => {}
-            // Back to the menu: what the screens below show is no longer so.
+            // What the screens below show is no longer so. Only Explore reads again by itself.
             Screen::Ended(ended) => match ended.key(key.code) {
                 Leave::Stay => {}
-                Leave::Menu => self.screens.clear(),
+                Leave::Back => self
+                    .screens
+                    .retain(|opened| matches!(opened.screen, Screen::Explore(_))),
                 Leave::Leftovers => {
                     self.screens.clear();
                     self.open_clean(Clean::leftovers(), vec![LEFTOVERS]);
@@ -389,6 +413,63 @@ impl App {
 
     fn back(&mut self) {
         self.screens.pop();
+    }
+
+    /// The Explore screen, also below others, and the number of its reading.
+    fn explore(&mut self) -> Option<(&mut u64, &mut Explore)> {
+        self.screens
+            .iter_mut()
+            .find_map(|opened| match &mut opened.screen {
+                Screen::Explore(explore) => Some((&mut opened.reading, explore)),
+                _ => None,
+            })
+    }
+
+    /// Starts what Explore asks for.
+    fn follow_explore(&mut self, reply: explore::Reply) {
+        match reply {
+            explore::Reply::Stay => {}
+            explore::Reply::Back => self.back(),
+            explore::Reply::Read(start) => {
+                // A new number: what an earlier reading still answers is too old.
+                let next = self.next_reading();
+                if let Some((reading, _)) = self.explore() {
+                    *reading = next;
+                }
+                self.work.push(Box::new(move |updates| {
+                    explore::read(&start, next, updates)
+                }));
+            }
+            explore::Reply::Find(folder) => {
+                if let Some((&mut reading, _)) = self.explore() {
+                    self.work
+                        .push(Box::new(move |_| explore::find(folder, reading)));
+                }
+            }
+            explore::Reply::Make(paths) => {
+                let reading = self.next_reading();
+                let session = Arc::clone(&self.session);
+                self.work.push(Box::new(move |_| {
+                    jobs::make_deletes(&session, reading, paths)
+                }));
+                let screen = Screen::Making;
+                self.screens.push(Opened { reading, screen });
+            }
+        }
+        self.check_shown();
+    }
+
+    /// Looks up why rows of Explore cannot go. The rows are shown before that is known.
+    fn check_shown(&mut self) {
+        let Some((&mut reading, explore)) = self.explore() else {
+            return;
+        };
+        let paths = explore.unchecked();
+        if !paths.is_empty() {
+            let session = Arc::clone(&self.session);
+            self.work
+                .push(Box::new(move |_| explore::check(&session, reading, paths)));
+        }
     }
 
     fn follow(&mut self, next: Next) {

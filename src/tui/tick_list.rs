@@ -82,6 +82,17 @@ impl TickList {
             .is_some_and(|row| row.refusal.is_none())
     }
 
+    /// Why the marked row cannot be ticked.
+    pub fn refusal(&self) -> Option<&str> {
+        self.rows.get(self.marked)?.refusal.as_deref()
+    }
+
+    pub fn set_refusal(&mut self, row: usize, refusal: Option<String>) {
+        if let Some(row) = self.rows.get_mut(row) {
+            row.refusal = refusal;
+        }
+    }
+
     pub fn parts(&self) -> impl Iterator<Item = Part> {
         self.rows.iter().flat_map(|row| row.parts.iter().copied())
     }
@@ -108,11 +119,7 @@ impl TickList {
     pub fn selected(&self) -> String {
         let ticked = || self.parts().filter(|part| part.ticked);
         let bytes: u64 = ticked().map(|part| part.bytes).sum();
-        match (ticked().count(), bytes) {
-            (0, _) => "nothing selected yet".to_owned(),
-            (count, 0) => format!("{count} selected"),
-            (count, bytes) => format!("{count} selected, {}", human_bytes(bytes)),
-        }
+        selected(ticked().count(), bytes)
     }
 
     pub fn key(&mut self, code: KeyCode) {
@@ -249,6 +256,15 @@ impl Row {
             count if count == self.parts.len() => "[x]",
             _ => "[-]",
         }
+    }
+}
+
+/// How much is ticked, in words.
+pub(super) fn selected(count: usize, bytes: u64) -> String {
+    match (count, bytes) {
+        (0, _) => "nothing selected yet".to_owned(),
+        (count, 0) => format!("{count} selected"),
+        (count, bytes) => format!("{count} selected, {}", human_bytes(bytes)),
     }
 }
 
