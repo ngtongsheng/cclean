@@ -10,12 +10,13 @@ use cclean::{
     Disk, Findings, Item, Packages, STORE_APPS, SettingsListing, disk_of, list_settings, package_of,
 };
 
+use super::apps;
 use super::debloat::StoreApps;
 use super::optimise;
 use super::pick::Select;
+use crate::cli::check;
 use crate::cli::optimise::selection as optimise_selection;
 use crate::cli::session::Session;
-use crate::cli::{check, selection};
 
 /// What a thread hands back. `reading` says for which screen it worked.
 #[derive(Debug, PartialEq, Eq)]
@@ -29,6 +30,11 @@ pub enum Answer {
         reading: u64,
         findings: Findings,
         made: SystemTime,
+    },
+    /// The installed apps, or why they could not be read.
+    Apps {
+        reading: u64,
+        found: Result<apps::Found, String>,
     },
     /// The settings and the installed Store apps.
     Debloat {
@@ -59,7 +65,12 @@ pub enum Answer {
         freed_bytes: u64,
     },
     /// What became of a change.
-    Changed { reading: u64, text: String },
+    Changed {
+        reading: u64,
+        text: String,
+        /// Whether an app is gone, so that there may be leftovers.
+        removed_app: bool,
+    },
 }
 
 /// A thread ended without an answer.
@@ -159,9 +170,9 @@ pub fn read_drive(session: &Session) -> Answer {
     Answer::Drive(disk_of(profile).map(|disk| (check::drive(profile), disk)))
 }
 
-pub fn read_clean(session: &Session, reading: u64, updates: &Updates) -> Answer {
+pub fn read_clean(session: &Session, reading: u64, ids: &[&str], updates: &Updates) -> Answer {
     let made = SystemTime::now();
-    let findings = check::find(&session.roots, &selection::clean_ids(), |line| {
+    let findings = check::find(&session.roots, ids, |line| {
         updates.send(Answer::Looking {
             reading,
             line: line.to_owned(),
@@ -172,6 +183,11 @@ pub fn read_clean(session: &Session, reading: u64, updates: &Updates) -> Answer 
         findings,
         made,
     }
+}
+
+pub fn read_apps(session: &Session, reading: u64) -> Answer {
+    let found = apps::find(session);
+    Answer::Apps { reading, found }
 }
 
 pub fn read_debloat(session: &Session, reading: u64) -> Answer {

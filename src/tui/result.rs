@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use cclean::targets;
+use cclean::{APPS, targets};
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::text::Text;
@@ -52,6 +52,9 @@ impl Working {
         if items.iter().any(|item| is_admin(&item.target)) {
             text.push_str("A Windows admin prompt may come.\n");
         }
+        if items.iter().any(|item| item.target == APPS) {
+            text.push_str("An uninstaller may ask in a window of its own.\n");
+        }
         if self.refused {
             text.push_str("\nThis cannot be stopped halfway. Wait until it has ended.\n");
         }
@@ -62,23 +65,43 @@ impl Working {
 
 pub struct Ended {
     text: ScrollText,
+    removed_app: bool,
+}
+
+/// Where a key in the result leads to.
+pub enum Leave {
+    Stay,
+    Menu,
+    /// Only after a run that removed an app.
+    Leftovers,
 }
 
 impl Ended {
-    pub fn new(text: String) -> Self {
+    pub fn new(text: String, removed_app: bool) -> Self {
         Self {
             text: ScrollText::new(text),
+            removed_app,
         }
     }
 
-    /// Whether the key leaves the screen.
-    pub fn key(&mut self, code: KeyCode) -> bool {
-        !self.text.key(code) && matches!(code, KeyCode::Esc | KeyCode::Left)
+    pub fn key(&mut self, code: KeyCode) -> Leave {
+        if self.text.key(code) {
+            return Leave::Stay;
+        }
+        match code {
+            KeyCode::Esc | KeyCode::Left => Leave::Menu,
+            KeyCode::Char('l') if self.removed_app => Leave::Leftovers,
+            _ => Leave::Stay,
+        }
     }
 
     pub fn draw(&mut self, frame: &mut Frame, look: Look) {
         self.text.fit(look::body(frame.area()));
-        let keys = "Esc back to the menu   Up/Down scroll";
+        let keys = if self.removed_app {
+            "l leftovers   Esc back to the menu   Up/Down scroll"
+        } else {
+            "Esc back to the menu   Up/Down scroll"
+        };
         let body = look::frame(frame, look, "Result", "", keys);
         self.text.draw(frame, body);
     }

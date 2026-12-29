@@ -185,11 +185,16 @@ pub fn apps(listing: &Listing, paths: bool, paint: Paint) -> String {
             }
         }
     }
-    text.push_str(&format!(
-        "\nNot listed: {} entertainment, {} system parts and drivers.\n",
-        listing.entertainment, listing.system
-    ));
+    text.push_str(&format!("\n{}\n", not_listed_apps(listing)));
     text
+}
+
+/// How many apps are not listed, never which.
+pub fn not_listed_apps(listing: &Listing) -> String {
+    format!(
+        "Not listed: {} entertainment, {} system parts and drivers.",
+        listing.entertainment, listing.system
+    )
 }
 
 /// One line for each entry that starts at sign-in, and how many parts of Windows were left out.

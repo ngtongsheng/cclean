@@ -3,7 +3,9 @@
 
 use std::collections::HashSet;
 
-use cclean::{Consent, Item, Plan, Run, StateError, plan_hash, save_plan, save_undo_plan};
+use cclean::{
+    APPS, Consent, Item, ItemResult, Plan, Run, StateError, plan_hash, save_plan, save_undo_plan,
+};
 
 use super::jobs::{Answer, Updates};
 use super::review::Chosen;
@@ -53,6 +55,11 @@ pub fn carry_out(session: &Session, reading: u64, chosen: &Chosen, updates: &Upd
             })?;
             Ok(run)
         });
+    let is_gone = |run: &Run| {
+        let mut items = run.items.iter();
+        items.any(|item| item.target == APPS && item.result == ItemResult::Done)
+    };
+    let removed_app = run.as_ref().is_ok_and(is_gone);
     let text = match (run, started) {
         (Ok(run), _) => report::run(&run, false, Paint::none()),
         (Err(err), None) => format!("Not done: {}\n\nNothing was changed.", err.message()),
@@ -61,7 +68,11 @@ pub fn carry_out(session: &Session, reading: u64, chosen: &Chosen, updates: &Upd
             err.message()
         ),
     };
-    Answer::Changed { reading, text }
+    Answer::Changed {
+        reading,
+        text,
+        removed_app,
+    }
 }
 
 fn save(session: &Session, chosen: &Chosen) -> Result<Plan, StateError> {

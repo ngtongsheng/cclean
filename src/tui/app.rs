@@ -3,11 +3,12 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use cclean::{Disk, Item};
+use cclean::{Disk, Item, LEFTOVERS};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::text::Line;
 
+use super::apps::Apps;
 use super::change;
 use super::clean::Clean;
 use super::debloat;
@@ -17,13 +18,15 @@ use super::look::{self, Look};
 use super::menu::{self, Opens, Row};
 use super::optimise;
 use super::pick::{self, Picker};
-use super::result::{Ended, Working};
+use super::result::{Ended, Leave, Working};
 use super::review::{Chosen, Reply, Review, Step};
 use crate::cli::output::human_bytes;
+use crate::cli::selection;
 use crate::cli::session::Session;
 
 enum Screen {
     Clean(Clean),
+    Apps(Apps),
     /// Debloat or Optimise.
     Pick(Picker),
     /// The ticked ids become items, then the review takes its place.
@@ -113,6 +116,11 @@ impl App {
                     clean.found(&findings, made);
                 }
             }
+            Answer::Apps { reading, found } => {
+                if let Some(Screen::Apps(apps)) = self.reader(reading) {
+                    apps.found(found);
+                }
+            }
             Answer::Debloat {
                 reading,
                 settings,
@@ -151,9 +159,13 @@ impl App {
                     working.is_at(done, freed_bytes);
                 }
             }
-            Answer::Changed { reading, text } => {
+            Answer::Changed {
+                reading,
+                text,
+                removed_app,
+            } => {
                 if let Some(screen) = self.reader(reading) {
-                    *screen = Screen::Ended(Ended::new(text));
+                    *screen = Screen::Ended(Ended::new(text, removed_app));
                 }
                 self.read_drive();
             }
@@ -214,6 +226,11 @@ impl App {
                     self.follow(next);
                 }
             },
+            Screen::Apps(apps) => match apps.key(key.code) {
+                Step::Stay => {}
+                Step::Back => self.back(),
+                Step::Review(chosen) => self.review(chosen, String::new()),
+            },
             Screen::Pick(picker) => match picker.key(key.code) {
                 pick::Reply::Stay => {}
                 pick::Reply::Back => self.back(),
@@ -245,11 +262,14 @@ impl App {
             },
             Screen::Working(_) => {}
             // Back to the menu: what the screens below show is no longer so.
-            Screen::Ended(ended) => {
-                if ended.key(key.code) {
+            Screen::Ended(ended) => match ended.key(key.code) {
+                Leave::Stay => {}
+                Leave::Menu => self.screens.clear(),
+                Leave::Leftovers => {
                     self.screens.clear();
+                    self.open_clean(Clean::leftovers(), vec![LEFTOVERS]);
                 }
-            }
+            },
         }
     }
 
@@ -349,15 +369,25 @@ impl App {
         }
     }
 
+    fn open_clean(&mut self, clean: Clean, ids: Vec<&'static str>) {
+        let reading = self.next_reading();
+        let session = Arc::clone(&self.session);
+        self.work.push(Box::new(move |updates| {
+            jobs::read_clean(&session, reading, &ids, updates)
+        }));
+        let screen = Screen::Clean(clean);
+        self.screens.push(Opened { reading, screen });
+    }
+
     fn open(&mut self, opens: Opens) {
         let reading = self.next_reading();
         let session = Arc::clone(&self.session);
         let screen = match opens {
-            Opens::Clean => {
-                self.work.push(Box::new(move |updates| {
-                    jobs::read_clean(&session, reading, updates)
-                }));
-                Screen::Clean(Clean::new())
+            Opens::Clean => return self.open_clean(Clean::new(), selection::clean_ids()),
+            Opens::Apps => {
+                self.work
+                    .push(Box::new(move |_| jobs::read_apps(&session, reading)));
+                Screen::Apps(Apps::new())
             }
             Opens::Debloat => {
                 self.work
@@ -389,6 +419,7 @@ impl App {
         match self.screens.last_mut() {
             Some(opened) => match &mut opened.screen {
                 Screen::Clean(clean) => clean.draw(frame, self.look),
+                Screen::Apps(apps) => apps.draw(frame, self.look),
                 Screen::Pick(picker) => picker.draw(frame, self.look),
                 Screen::Making => {
                     let body = look::frame(frame, self.look, "Review", "", "Esc back");

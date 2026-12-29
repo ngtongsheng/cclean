@@ -18,6 +18,8 @@ use crate::cli::wrap::{one_line, wrapped_to};
 
 pub struct Clean {
     state: State,
+    /// What is said when nothing was found.
+    empty: &'static str,
 }
 
 enum State {
@@ -37,6 +39,7 @@ struct Read {
     /// The answer to `?`, until a key closes it.
     why: Option<String>,
     unread: Option<String>,
+    empty: &'static str,
     /// The time from before the reading.
     made: SystemTime,
     /// Whether Enter found nothing ticked, until the next key.
@@ -53,6 +56,15 @@ impl Clean {
     pub fn new() -> Self {
         Self {
             state: State::Reading("Looking...".to_owned()),
+            empty: "Nothing to clean.",
+        }
+    }
+
+    /// The screen for a reading of the leftovers alone.
+    pub fn leftovers() -> Self {
+        Self {
+            empty: "The removed apps left nothing behind.",
+            ..Self::new()
         }
     }
 
@@ -62,7 +74,7 @@ impl Clean {
 
     /// `made` is the time from before the reading.
     pub fn found(&mut self, findings: &Findings, made: SystemTime) {
-        self.state = State::Read(Box::new(Read::new(findings, made)));
+        self.state = State::Read(Box::new(Read::new(findings, made, self.empty)));
     }
 
     /// The models of the reading, ticked or not.
@@ -107,7 +119,7 @@ fn back_or_stay(code: KeyCode) -> Step {
 }
 
 impl Read {
-    fn new(findings: &Findings, made: SystemTime) -> Self {
+    fn new(findings: &Findings, made: SystemTime, empty: &'static str) -> Self {
         let listed = report::counted(&findings.items);
         let (mut lines, mut rows) = (Vec::new(), Vec::new());
         for (title, free) in report::BLOCKS {
@@ -143,6 +155,7 @@ impl Read {
             opened: None,
             why: None,
             unread: check::unread(findings.skipped_dirs),
+            empty,
             made,
             nothing_ticked: false,
         }
@@ -234,7 +247,7 @@ impl Read {
         let Some(row) = row else {
             let body = look::frame(frame, look, "Clean", "", "Esc back");
             let list = draw_below(frame, body, &below);
-            frame.render_widget(Line::raw("Nothing to clean."), list);
+            frame.render_widget(Line::raw(self.empty), list);
             return;
         };
         let keys = if row.is_picked_one_by_one() {

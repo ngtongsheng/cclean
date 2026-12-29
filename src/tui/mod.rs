@@ -1,6 +1,7 @@
 //! The full-screen app that `cclean` without a command opens in a terminal.
 
 mod app;
+mod apps;
 mod change;
 mod clean;
 mod debloat;
