@@ -171,6 +171,7 @@ fn full_plan() -> Plan {
             autostart: None,
             change: Vec::new(),
             package: Some("Tool_1.2_x64__publisher".to_owned()),
+            startup: None,
             app: Some(PlannedApp {
                 id: "user/Tool".to_owned(),
                 publisher: Some("Publisher".to_owned()),

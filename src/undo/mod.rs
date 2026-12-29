@@ -3,9 +3,11 @@
 
 mod autostart;
 mod settings;
+mod startup;
 mod store_apps;
 
 use std::fmt;
+use std::path::Path;
 
 use serde::Serialize;
 
@@ -16,8 +18,9 @@ use crate::apps::is_autostart_entry;
 use crate::debloat::{Packages, setting, store_app};
 use crate::history::{ItemResult, Run, RunItem, RunState, read_run};
 use crate::roots::Roots;
+use crate::startup::StartupState;
 use crate::state::{StateError, StateFolder};
-use crate::target::{ADMIN_TEST, APPS, Item, LEFTOVERS};
+use crate::target::{ADMIN_TEST, APPS, Item, LEFTOVERS, is_startup};
 
 /// What an undo of one run would do.
 #[derive(Debug)]
@@ -43,8 +46,8 @@ pub enum UndoError {
     },
     IsUndo {
         run: String,
-        /// The settings and Store apps that it put back.
-        debloat: Vec<&'static str>,
+        /// What changes again what it put back: each a command and what it does.
+        again: Vec<String>,
         changed_something: bool,
     },
     /// It only deleted files or removed programs.
@@ -66,19 +69,17 @@ impl fmt::Display for UndoError {
             }
             Self::IsUndo {
                 run,
-                debloat,
+                again,
                 changed_something: false,
-            } if debloat.is_empty() => {
+            } if again.is_empty() => {
                 write!(f, "run {run} is itself an undo, and it changed nothing")
             }
-            Self::IsUndo { run, debloat, .. } if debloat.is_empty() => {
+            Self::IsUndo { run, again, .. } if again.is_empty() => {
                 write!(f, "run {run} is itself an undo, which cannot be undone")
             }
-            Self::IsUndo { run, debloat, .. } => write!(
-                f,
-                "run {run} is itself an undo; `cclean debloat {}` turns off again what it put back",
-                debloat.join(" ")
-            ),
+            Self::IsUndo { run, again, .. } => {
+                write!(f, "run {run} is itself an undo; {}", again.join("; "))
+            }
             Self::OnlyDeleted { run } => write!(
                 f,
                 "run {run} only deleted files or removed programs; deleted files and removed \
@@ -115,11 +116,11 @@ pub fn find_undo(
         return Err(UndoError::GoingOn { run: id });
     }
     if run.undo_of.is_some() {
-        let debloat = put_back_by(&run);
+        let again = commands_to_change_again(&run);
         let changed_something = run.items.iter().any(|item| item.result == ItemResult::Done);
         return Err(UndoError::IsUndo {
             run: id,
-            debloat,
+            again,
             changed_something,
         });
     }
@@ -136,6 +137,7 @@ pub fn find_undo(
         roots,
         &mut left,
     ));
+    items.extend(startup::undo_items(&run.changed_startup, roots, &mut left));
     // Store apps and autostart entries have records of their own, seen to above.
     let has_record = |item: &RunItem| {
         store_app(&item.target).is_some()
@@ -161,6 +163,40 @@ pub fn find_undo(
     })
 }
 
+/// How to change again what an undo run put back.
+fn commands_to_change_again(run: &Run) -> Vec<String> {
+    let mut again = Vec::new();
+    let debloat = put_back_by(run);
+    if !debloat.is_empty() {
+        let ids = debloat.join(" ");
+        again.push(format!(
+            "`cclean debloat {ids}` turns off again what it put back"
+        ));
+    }
+    for state in [StartupState::Off, StartupState::On] {
+        let ids: Vec<String> = run
+            .changed_startup
+            .iter()
+            .filter(|changed| changed.from == state)
+            // One without an entry is of a run that was cut off, which may not have written it.
+            .filter(|changed| {
+                let is_it = |item: &RunItem| {
+                    item.target == changed.target && item.path == Path::new(&changed.name)
+                };
+                run.items.iter().any(is_it)
+            })
+            .map(|changed| format!("\"{}\"", changed.id))
+            .collect();
+        if !ids.is_empty() {
+            let (word, ids) = (state.word(), ids.join(" "));
+            again.push(format!(
+                "`cclean startup {word} {ids}` turns {word} again what it put back"
+            ));
+        }
+    }
+    again
+}
+
 /// The settings and Store apps that an undo run put back, also a setting that it put back in part.
 /// A record without an entry is of a run that was cut off, which may not have written it.
 fn put_back_by(run: &Run) -> Vec<&'static str> {
@@ -181,13 +217,16 @@ fn put_back_by(run: &Run) -> Vec<&'static str> {
 /// Whether the run deleted or removed what this entry is about.
 fn is_gone(item: &RunItem) -> bool {
     let is_done = item.result == ItemResult::Done && item.target != ADMIN_TEST;
-    setting(&item.target).is_none() && (is_done || item.freed_bytes > 0)
+    // A setting and a startup entry are changed, not deleted.
+    let is_changed = setting(&item.target).is_some() || is_startup(&item.target);
+    !is_changed && (is_done || item.freed_bytes > 0)
 }
 
 fn only_deleted(run: &Run) -> bool {
     run.changed_settings.is_empty()
         && run.removed_autostart.is_empty()
         && run.removed_store_apps.is_empty()
+        && run.changed_startup.is_empty()
         && run.items.iter().any(is_gone)
 }
 

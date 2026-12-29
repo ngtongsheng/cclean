@@ -1,14 +1,16 @@
-//! What starts at sign-in, with the state that Task Manager and Settings show for it. Nothing is
-//! changed here.
+//! What starts at sign-in, with the state that Task Manager and Settings show for it. Only
+//! `switch.rs` changes something.
 
 mod folder;
 mod sources;
+mod switch;
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub(crate) use self::switch::switch;
 use crate::roots::Roots;
 
 /// Where an entry comes from.
@@ -55,11 +57,20 @@ impl StartupSource {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartupState {
     On,
     Off,
+}
+
+impl StartupState {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -89,7 +100,38 @@ pub struct StartupList {
 }
 
 pub fn list_startup(roots: &Roots) -> StartupList {
-    let found = sources::read(roots);
+    list(roots, |_| true)
+}
+
+/// The entry of the user with this id, as it is now. The sources of the PC are not read.
+pub(crate) fn user_entry(roots: &Roots, id: &str) -> Option<StartupEntry> {
+    let entries = list(roots, |source| !source.admin()).entries;
+    entries.into_iter().find(|entry| entry.id == id)
+}
+
+/// The entry of the user with this id, while it still has `digest` and is in `state`. An error is why
+/// it is not switched.
+pub(crate) fn unchanged_user_entry(
+    roots: &Roots,
+    id: &str,
+    digest: &str,
+    state: StartupState,
+) -> Result<StartupEntry, String> {
+    let entry = user_entry(roots, id).ok_or("It is gone, or it could not be read.")?;
+    if entry.digest != digest {
+        return Err("What it starts was changed.".to_owned());
+    }
+    if !entry.changeable {
+        return Err("A policy decides it now.".to_owned());
+    }
+    if entry.state != state {
+        return Err(format!("It is {} already.", entry.state.word()));
+    }
+    Ok(entry)
+}
+
+fn list(roots: &Roots, wanted: impl Fn(StartupSource) -> bool) -> StartupList {
+    let found = sources::read(roots, wanted);
     let mut list = StartupList {
         not_listed: found.unread_of_windows,
         unreadable: found.unreadable,

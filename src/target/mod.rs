@@ -5,6 +5,7 @@ mod cache_folders;
 mod clean;
 mod debloat;
 mod installers;
+mod startup;
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -22,6 +23,7 @@ pub use clean::{Source, source};
 pub(crate) use debloat::change_item;
 pub use debloat::{setting_item, store_app_item};
 pub(crate) use installers::{is_old_installer, old_installers};
+pub use startup::{PlannedStartup, STARTUP, STARTUP_PC, is_startup, startup_item};
 
 /// Something cclean knows how to deal with. It need not be a folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -49,6 +51,7 @@ pub enum Group {
     Clean,
     Apps,
     Debloat,
+    Startup,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +100,9 @@ pub struct Item {
     /// Only for the Store apps: the full name of the package that is to be removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
+    /// Only for what starts at sign-in: the entry and how it is to be switched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup: Option<PlannedStartup>,
 }
 
 /// Who uses a model file.
@@ -114,6 +120,7 @@ pub fn targets() -> impl Iterator<Item = &'static Target> {
         .iter()
         .chain([&apps::TARGET])
         .chain(&debloat::TARGETS)
+        .chain(&startup::TARGETS)
 }
 
 /// The targets that cclean tells about.

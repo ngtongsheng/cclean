@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::apps::AutostartCopy;
 use crate::debloat::SettingChange;
 use crate::models::LauncherUpdate;
+use crate::startup::StartupState;
 use crate::state::{RUNS, StateError, StateFolder};
 
 /// What one `apply` did.
@@ -41,6 +42,21 @@ pub struct Run {
     /// The Store apps to remove, each saved before its removal. One is here too when that failed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_store_apps: Vec<RemovedStoreApp>,
+    /// The switched startup entries, each saved before the switch was written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed_startup: Vec<ChangedStartup>,
+}
+
+/// A startup entry that the run was to switch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedStartup {
+    pub target: String,
+    pub id: String,
+    pub name: String,
+    /// Stands for what the entry starts.
+    pub digest: String,
+    pub from: StartupState,
+    pub to: StartupState,
 }
 
 /// A Store app that the run was to remove.

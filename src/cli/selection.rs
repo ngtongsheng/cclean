@@ -4,8 +4,8 @@ use std::time::SystemTime;
 
 use cclean::{
     AI_MODELS, APPS, Approval, Group, Item, LEFTOVERS, ModelFile, ModelsReport, OLD_INSTALLERS,
-    Target, delete_models, find_items, is_autostart_entry, listed_targets, setting, store_app,
-    targets,
+    Target, delete_models, find_items, is_autostart_entry, is_startup, listed_targets, setting,
+    store_app, targets,
 };
 
 use super::CliError;
@@ -231,6 +231,12 @@ pub fn target_ids(
     if let Some(name) = names.iter().find(|name| store_app(name).is_some()) {
         return Err(CliError::Usage(format!(
             "\"{name}\" is a Store app, not something to check or clean: `cclean debloat` lists it"
+        )));
+    }
+    if let Some(name) = names.iter().find(|name| is_startup(name)) {
+        return Err(CliError::Usage(format!(
+            "\"{name}\" is what starts at sign-in, not something to check or clean: `cclean startup` \
+             lists it, and `cclean startup off <name>` turns an entry off"
         )));
     }
     let known: Vec<&str> = known.map(|target| target.id).collect();

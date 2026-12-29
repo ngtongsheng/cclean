@@ -505,6 +505,7 @@ fn only_the_newest_plans_are_kept() {
         autostart: None,
         change: Vec::new(),
         package: None,
+        startup: None,
         app: None,
     };
     for _ in 0..52 {

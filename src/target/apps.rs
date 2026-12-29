@@ -53,6 +53,7 @@ pub fn app_item(entry: &AppEntry, roots: &Roots) -> Result<Item, String> {
         autostart: None,
         change: Vec::new(),
         package: None,
+        startup: None,
         app: Some(PlannedApp {
             id: entry.id.clone(),
             publisher: entry.publisher.clone(),

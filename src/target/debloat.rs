@@ -46,6 +46,7 @@ pub(crate) fn change_item(setting: &Setting, asks: &str, change: Vec<SettingChan
         autostart: None,
         change,
         package: None,
+        startup: None,
     }
 }
 
@@ -65,6 +66,7 @@ pub fn store_app_item(app: &StoreApp, package: &Package) -> Item {
         autostart: None,
         change: Vec::new(),
         package: Some(package.full_name.clone()),
+        startup: None,
     }
 }
 

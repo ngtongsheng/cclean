@@ -9,6 +9,7 @@ use crate::apply_debloat::{
     apply_debloat, changed_by_copy, drop_unchanged_records, prepare_admin_items, remove_store_apps,
 };
 use crate::apply_models::apply_models;
+use crate::apply_startup::apply_startup;
 use crate::approve::Place;
 use crate::apps::is_autostart_entry;
 use crate::clean::{
@@ -27,8 +28,8 @@ use crate::roots::Roots;
 use crate::scan::find_items;
 use crate::state::{RUNS, StateError, StateFolder, unix_ms};
 use crate::target::{
-    AI_MODELS, APPS, Approval, Item, LEFTOVERS, Source, Target, approval, needs_admin, source,
-    targets, tool_cache,
+    AI_MODELS, APPS, Approval, Item, LEFTOVERS, Source, Target, approval, is_startup, needs_admin,
+    source, targets, tool_cache,
 };
 use crate::undo::{install_store_apps, restore_entries};
 
@@ -117,8 +118,8 @@ impl fmt::Display for ApplyError {
             ),
             Self::NotAnUndo { plan } => write!(
                 f,
-                "plan {plan} is an undo, but it has something else than settings, Store apps and \
-                 autostart entries; make a new plan"
+                "plan {plan} is an undo, but it has something else than settings, Store apps, \
+                 autostart entries and startup entries; make a new plan"
             ),
             Self::NeedsYes { plan, items } => write!(
                 f,
@@ -185,16 +186,20 @@ pub fn apply(
         removed_autostart: Vec::new(),
         changed_settings: Vec::new(),
         removed_store_apps: Vec::new(),
+        changed_startup: Vec::new(),
     })?;
     mark_used(state, &mut plan, &run.run)?;
     on_saved(&run);
 
     let mut deleted_something = false;
-    // These three first, so that a setting or Store app never gets to the code that scans and deletes.
-    let (admin, others): (Vec<Item>, Vec<Item>) = plan
+    // These four first, so that what is no file never gets to the code that scans and deletes.
+    let (startup, others): (Vec<Item>, Vec<Item>) = plan
         .items
         .iter()
         .cloned()
+        .partition(|item| is_startup(&item.target));
+    let (admin, others): (Vec<Item>, Vec<Item>) = others
+        .into_iter()
         .partition(|item| needs_admin(&item.target));
     let (settings, others): (Vec<Item>, Vec<Item>) = others
         .into_iter()
@@ -257,6 +262,14 @@ pub fn apply(
             Some(undone) => restore_entries(roots, undone, &autostart, &mut run, save)?,
             None => apply_autostart(roots, &autostart, &mut run, save)?,
         };
+    }
+
+    if !startup.is_empty() {
+        deleted_something |= apply_startup(roots, &startup, &mut run, |run| {
+            save_run(state, run)?;
+            on_saved(run);
+            Ok(())
+        })?;
     }
 
     if !settings.is_empty() {
@@ -382,17 +395,20 @@ pub fn check_usable(
 fn can_be_undo(item: &Item) -> bool {
     setting(&item.target).is_some()
         || store_app(&item.target).is_some()
+        || is_startup(&item.target)
         || (item.target == LEFTOVERS && is_autostart_entry(&item.path))
 }
 
 /// Whether a person has to say yes before this item is done. The plan file can be edited, and
-/// admin rights, apps, what they left behind and the extras of Windows are never free.
+/// admin rights, apps, what they left behind, the extras of Windows and what starts at sign-in are
+/// never free.
 pub fn needs_yes(item: &Item) -> bool {
     item.approval != Approval::Free
         || [APPS, LEFTOVERS].contains(&item.target.as_str())
         || needs_admin(&item.target)
         || setting(&item.target).is_some()
         || store_app(&item.target).is_some()
+        || is_startup(&item.target)
 }
 
 /// The state folder, also in the spelling it has when it is reached through an item:

@@ -38,7 +38,8 @@ pub(super) struct AllFound {
 /// The first byte of each `StartupApproved` value, by the name in lower case.
 type Switches = HashMap<String, u8>;
 
-pub(super) fn read(roots: &Roots) -> AllFound {
+/// What the `wanted` sources have.
+pub(super) fn read(roots: &Roots, wanted: impl Fn(StartupSource) -> bool) -> AllFound {
     let mut all = AllFound::default();
     // With a moved state folder nothing is looked at.
     let Some(places) = sources(roots) else {
@@ -47,20 +48,30 @@ pub(super) fn read(roots: &Roots) -> AllFound {
     let user_folder = roots.roaming_appdata.join(STARTUP);
     let pc_folder = roots.program_data.as_ref().map(|data| data.join(STARTUP));
     for source in [StartupSource::User, StartupSource::Pc, StartupSource::Pc32] {
-        all.add(run_entries(&places, source));
-    }
-    let found = folder_entries(&places, StartupSource::Folder, &user_folder, &mut all);
-    all.add(found);
-    match pc_folder {
-        Some(path) => {
-            let found = folder_entries(&places, StartupSource::PcFolder, &path, &mut all);
-            all.add(found);
+        if wanted(source) {
+            all.add(run_entries(&places, source));
         }
-        None => all.unreadable += 1,
     }
-    let found = logon_tasks(&places, &mut all);
-    all.add(found);
-    all.add(registry::store_entries(&places));
+    if wanted(StartupSource::Folder) {
+        let found = folder_entries(&places, StartupSource::Folder, &user_folder, &mut all);
+        all.add(found);
+    }
+    if wanted(StartupSource::PcFolder) {
+        match pc_folder {
+            Some(path) => {
+                let found = folder_entries(&places, StartupSource::PcFolder, &path, &mut all);
+                all.add(found);
+            }
+            None => all.unreadable += 1,
+        }
+    }
+    if wanted(StartupSource::Task) {
+        let found = logon_tasks(&places, &mut all);
+        all.add(found);
+    }
+    if wanted(StartupSource::Store) {
+        all.add(registry::store_entries(&places));
+    }
     all
 }
 
@@ -185,7 +196,7 @@ fn section<'a>(xml: &'a str, name: &str) -> &'a str {
 }
 
 #[cfg(windows)]
-mod registry {
+pub(super) mod registry {
     use std::io;
 
     use winreg::enums::{
@@ -240,17 +251,32 @@ mod registry {
         run_values_at(hive, &path)
     }
 
-    pub(super) fn switches(places: &Sources<'_>, source: StartupSource) -> io::Result<Switches> {
+    /// The key with the switches of `source`. `None` when Windows switches it in another way.
+    pub(in crate::startup) fn switch_key(
+        places: &Sources<'_>,
+        source: StartupSource,
+    ) -> Option<(HKEY, String)> {
         let (hive, list) = match source {
             StartupSource::User => (HKEY_CURRENT_USER, "Run"),
             StartupSource::Folder => (HKEY_CURRENT_USER, "StartupFolder"),
             StartupSource::Pc => (HKEY_LOCAL_MACHINE, "Run"),
             StartupSource::Pc32 => (HKEY_LOCAL_MACHINE, "Run32"),
             StartupSource::PcFolder => (HKEY_LOCAL_MACHINE, "StartupFolder"),
-            StartupSource::Store | StartupSource::Task => return Ok(Switches::new()),
+            StartupSource::Store | StartupSource::Task => return None,
         };
-        let (hive, path) = place(places, hive, &format!(r"{APPROVED}\{list}"));
+        Some(place(places, hive, &format!(r"{APPROVED}\{list}")))
+    }
+
+    /// The key that has `<family>\<task>` for each startup task of a Store app.
+    pub(in crate::startup) fn store_key(places: &Sources<'_>) -> (HKEY, String) {
+        place(places, HKEY_CURRENT_USER, STORE_TASKS)
+    }
+
+    pub(super) fn switches(places: &Sources<'_>, source: StartupSource) -> io::Result<Switches> {
         let mut switches = Switches::new();
+        let Some((hive, path)) = switch_key(places, source) else {
+            return Ok(switches);
+        };
         if let Some(key) = open(hive, &path)? {
             for value in key.enum_values() {
                 let (name, value) = value?;
@@ -265,7 +291,7 @@ mod registry {
     /// Each key with a `State` number is a startup task: 0 and 1 off, 2 on, 3 off and 4 on by
     /// policy.
     pub(super) fn store_entries(places: &Sources<'_>) -> io::Result<Vec<Found>> {
-        let (hive, path) = place(places, HKEY_CURRENT_USER, STORE_TASKS);
+        let (hive, path) = store_key(places);
         let mut found = Vec::new();
         let Some(families) = open(hive, &path)? else {
             return Ok(found);

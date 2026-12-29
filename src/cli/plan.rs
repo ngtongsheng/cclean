@@ -7,6 +7,7 @@ use super::CliError;
 use super::action::CleanArgs;
 use super::apps::{self, AppsAction};
 use super::session::Session;
+use super::startup::{self, StartupAction};
 use super::style::Paint;
 use super::undo::{self, UndoArgs};
 use super::{debloat, output, report, selection};
@@ -27,6 +28,8 @@ pub enum PlanAction {
     Apps(PlanAppsArgs),
     /// The named Windows extras
     Debloat(PlanDebloatArgs),
+    /// Turning the named startup entries off or on
+    Startup(PlanStartupArgs),
     /// Putting back the settings that a run changed
     Undo(UndoArgs),
 }
@@ -44,6 +47,12 @@ pub struct PlanDebloatArgs {
     pub ids: Vec<String>,
 }
 
+#[derive(Debug, Args)]
+pub struct PlanStartupArgs {
+    #[command(subcommand)]
+    pub action: StartupAction,
+}
+
 pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let session = Session::from_env()?;
     let made = SystemTime::now();
@@ -57,6 +66,13 @@ pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
             let selection = debloat::selection(ids, &session)?;
             if selection.items.is_empty() && !json {
                 return output::line(&debloat::off_already(ids));
+            }
+            selection
+        }
+        PlanAction::Startup(PlanStartupArgs { action }) => {
+            let selection = startup::selection(action, &session)?;
+            if selection.items.is_empty() && !json {
+                return output::line(&startup::nothing_to_switch(action));
             }
             selection
         }

@@ -52,6 +52,7 @@ fn item(label: String, digest: String) -> Item {
         autostart: Some(digest),
         change: Vec::new(),
         package: None,
+        startup: None,
     }
 }
 

@@ -15,12 +15,15 @@ use std::fs::{self, File};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::SystemTime;
 
-use cclean::{AppRegistry, StartupEntry, StateFolder, list_startup, test_key};
-use common::{Home, json, text};
+use cclean::{
+    AppRegistry, StartupEntry, StateFolder, TICKET_VARIABLE, list_startup, make_ticket, test_key,
+};
+use common::{Home, asked, json, text};
 use serde_json::{Value, json as value};
 use test_apps::TestApps;
-use winreg::enums::{HKEY_CURRENT_USER, RegType};
+use winreg::enums::{HKEY_CURRENT_USER, KEY_ALL_ACCESS, REG_OPTION_VOLATILE, RegType};
 use winreg::{RegKey, RegValue};
 
 const RUN: &str = "Run";
@@ -92,6 +95,51 @@ impl Pc {
             format!("<Tasks>\n\n{list}</Tasks>\n"),
         )
         .unwrap();
+    }
+
+    /// The bytes of a switch, `None` when there is no value.
+    fn switch(&self, list: &str, name: &str) -> Option<Vec<u8>> {
+        let key = self.key(&format!(r"HKCU\{APPROVED}\{list}"));
+        let value = key.get_raw_value(name).ok()?;
+        assert_eq!(value.vtype, RegType::REG_BINARY);
+        Some(value.bytes.into_owned())
+    }
+
+    /// What the owner types in the yes window.
+    fn answers(&self, typed: &str) {
+        let folder = self.home.dir.path().join("stand-ins");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("answer.txt"), format!("{typed}\n")).unwrap();
+    }
+
+    /// Runs a command that asks, and the owner says yes. Returns the run.
+    fn yes(&self, args: &[&str]) -> Value {
+        self.answers("yes");
+        let doc = asked(&self.home.run(&[args, &["--json"]].concat()), 3);
+        let plan = doc["asked"]["plan"].as_str().unwrap();
+        let question = json(&self.home.run(&["history", plan, "--json"]), 0);
+        let run = question["run"].as_str().unwrap();
+        json(&self.home.run(&["history", run, "--json"]), 0)
+    }
+
+    fn plan(&self, action: &str, name: &str) -> String {
+        let plan = json(
+            &self.home.run(&["plan", "startup", action, name, "--json"]),
+            0,
+        );
+        plan["plan"].as_str().unwrap().to_owned()
+    }
+
+    fn edit_plan(&self, plan: &str, change: impl FnOnce(&mut Value)) {
+        let path = self.home.state().join(format!("plans/{plan}.json"));
+        let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        change(&mut saved);
+        fs::write(&path, saved.to_string()).unwrap();
+    }
+
+    fn usage_error(&self, args: &[&str]) -> String {
+        let doc = json(&self.home.run(&[args, &["--json"]].concat()), 2);
+        doc["error"]["message"].as_str().unwrap().to_owned()
     }
 
     fn list(&self) -> Value {
@@ -435,4 +483,265 @@ fn a_task_that_cannot_be_read_is_counted() {
     assert_eq!(states(&doc), [(r"task/\Good".to_owned(), "on".to_owned())]);
     assert_eq!(doc["unreadable"], 2);
     assert_eq!(doc["not_listed"], 1);
+}
+
+#[test]
+fn off_waits_for_a_yes_and_a_no_changes_nothing() {
+    let pc = Pc::new();
+    pc.run(RUN, "Mine", r"C:\Apps\mine.exe");
+
+    // Nobody has answered yet.
+    let doc = asked(&pc.home.run(&["startup", "off", "Mine", "--json"]), 3);
+    assert!(doc["run"].is_null(), "{doc}");
+    assert_eq!(doc["asked"]["items"][0]["target"], "startup");
+    assert_eq!(pc.switch("Run", "Mine"), None);
+
+    pc.answers("no");
+    asked(&pc.home.run(&["startup", "off", "Mine", "--json"]), 3);
+    assert_eq!(pc.switch("Run", "Mine"), None);
+    assert_eq!(state_of(&pc.list(), "user/Mine"), "on");
+}
+
+#[test]
+fn a_yes_switches_as_windows_does_and_keeps_the_entry() {
+    let pc = Pc::new();
+    pc.run(RUN, "Mine", r"C:\Apps\mine.exe");
+    fs::write(pc.folder("AppData").join("a.cmd"), r"C:\Apps\a.exe").unwrap();
+    pc.store("Some.App_abc123", "StartIt", 2);
+
+    // By name in any case, by id, and one of them twice.
+    let run = pc.yes(&[
+        "startup",
+        "off",
+        "mINE",
+        "user/Mine",
+        "folder/a.cmd",
+        "Some.App",
+    ]);
+
+    assert_eq!(run["state"], "done", "{run}");
+    assert_eq!(run["items"].as_array().unwrap().len(), 3);
+    let changed = &run["changed_startup"][0];
+    assert_eq!(changed["target"], "startup");
+    assert_eq!(changed["id"], "user/Mine");
+    assert_eq!(changed["from"], "on");
+    assert_eq!(changed["to"], "off");
+    for (list, name) in [("Run", "Mine"), ("StartupFolder", "a.cmd")] {
+        let bytes = pc.switch(list, name).unwrap();
+        assert_eq!(bytes.len(), 12);
+        assert_eq!(bytes[..4], [3, 0, 0, 0]);
+        // Any time after 2020, as Windows counts it.
+        let time = u64::from_le_bytes(bytes[4..].try_into().unwrap());
+        assert!(time > 132_223_104_000_000_000, "{time}");
+    }
+    let store = pc.key(&format!(r"{STORE}\Some.App_abc123\StartIt"));
+    assert_eq!(store.get_value::<u32, _>("State").unwrap(), 1);
+    let command: String = pc.key(RUN).get_value("Mine").unwrap();
+    assert_eq!(command, r"C:\Apps\mine.exe");
+    assert!(pc.folder("AppData").join("a.cmd").exists());
+
+    let run = pc.yes(&["startup", "on", "Mine", "Some.App"]);
+
+    assert_eq!(run["state"], "done", "{run}");
+    let mut on = vec![0; 12];
+    on[0] = 2;
+    assert_eq!(pc.switch("Run", "Mine"), Some(on));
+    assert_eq!(store.get_value::<u32, _>("State").unwrap(), 2);
+    let said = text(&pc.home.run(&["history", run["run"].as_str().unwrap()]));
+    assert!(said.contains("Turned on: Mine\n"), "{said}");
+    assert!(!said.contains("Freed"), "{said}");
+}
+
+#[test]
+fn the_plan_and_the_yes_window_say_what_would_change() {
+    let pc = Pc::new();
+    pc.run(RUN, "Mine", r"C:\Apps\mine.exe");
+
+    let said = text(&pc.home.run(&["plan", "startup", "off", "Mine"]));
+
+    let wanted = "Turn off: Mine\n  Entry: user/Mine\n  What changes: It does not start at sign-in";
+    assert!(said.starts_with(wanted), "{said}");
+
+    let state = StateFolder::new(pc.home.dir.path());
+    let ticket = make_ticket(&state, "p1", SystemTime::now()).unwrap();
+    let input = pc.home.dir.path().join("typed.txt");
+    fs::write(&input, "no\n").unwrap();
+    let window = pc
+        .home
+        .command(&["ask", "p1"])
+        .env(TICKET_VARIABLE, ticket.plain())
+        .stdin(File::open(input).unwrap())
+        .output()
+        .unwrap();
+    let said = text(&window);
+    for words in [
+        "may it turn this off?",
+        wanted,
+        "Why it asks: It changes what starts",
+        "Total: 1 startup entry.",
+    ] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert_eq!(pc.switch("Run", "Mine"), None);
+}
+
+#[test]
+fn an_entry_as_wanted_gives_no_change() {
+    let pc = Pc::new();
+    pc.run(RUN, "Mine", r"C:\Apps\mine.exe");
+
+    for args in [
+        &["startup", "on", "Mine"][..],
+        &["plan", "startup", "on", "Mine"],
+    ] {
+        let said = text(&pc.home.run(args));
+        assert_eq!(said.trim_end(), "On already: Mine. Nothing was changed.");
+    }
+    let run = json(&pc.home.run(&["startup", "on", "Mine", "--json"]), 0);
+
+    assert!(run.get("asked").is_none(), "{run}");
+    assert_eq!(pc.switch("Run", "Mine"), None);
+}
+
+#[test]
+fn names_that_cannot_be_switched_are_usage_errors() {
+    let pc = Pc::new();
+    pc.run(RUN, "Twice", r"C:\Apps\a.exe");
+    pc.run(PC_RUN, "Twice", r"C:\Apps\b.exe");
+    pc.run(PC_RUN, "Theirs", r"C:\Apps\b.exe");
+    pc.store("Policy_abc", "Task", 4);
+
+    let twice = pc.usage_error(&["startup", "off", "twice"]);
+    assert!(
+        twice.contains("\"user/Twice\"") && twice.contains("\"pc/Twice\""),
+        "{twice}"
+    );
+    let policy = pc.usage_error(&["plan", "startup", "off", "Policy"]);
+    assert!(policy.contains("policy"), "{policy}");
+    let unknown = pc.usage_error(&["startup", "off", "Twi"]);
+    assert!(unknown.contains("cclean startup --paths"), "{unknown}");
+    let theirs = pc.usage_error(&["startup", "off", "Theirs"]);
+    assert!(theirs.contains("everyone on this PC"), "{theirs}");
+    for command in ["check", "clean"] {
+        for target in ["startup", "startup-pc"] {
+            let error = pc.usage_error(&[command, target]);
+            assert!(error.contains("cclean startup off"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn what_changed_after_the_plan_is_skipped() {
+    let pc = Pc::new();
+    for name in ["Command", "Gone", "State"] {
+        pc.run(RUN, name, r"C:\Apps\a.exe");
+    }
+    let plans = ["Command", "Gone", "State"].map(|name| pc.plan("off", name));
+    pc.run(RUN, "Command", r"C:\Apps\b.exe");
+    pc.key(RUN).delete_value("Gone").unwrap();
+    pc.approved("HKCU", "Run", "State", 1);
+
+    let words = ["was changed", "is gone", "is off already"];
+    for (plan, why) in plans.iter().zip(words) {
+        let run = pc.yes(&["apply", plan]);
+
+        assert_eq!(run["items"][0]["result"], "skipped", "{run}");
+        let error = run["items"][0]["error"].as_str().unwrap();
+        assert!(error.contains(why), "{error}");
+        assert!(run.get("changed_startup").is_none(), "{run}");
+    }
+    assert_eq!(pc.switch("Run", "Command"), None);
+    assert_eq!(pc.switch("Run", "Gone"), None);
+    assert_eq!(pc.switch("Run", "State").unwrap()[0], 1);
+}
+
+#[test]
+fn an_edited_plan_still_asks_and_writes_nothing_else() {
+    let pc = Pc::new();
+    pc.run(RUN, "Mine", r"C:\Apps\mine.exe");
+    pc.run(PC_RUN, "Theirs", r"C:\Apps\theirs.exe");
+
+    // A plan that calls itself free.
+    let free = pc.plan("off", "Mine");
+    pc.edit_plan(&free, |plan| {
+        plan["items"][0]["approval"] = value!("free");
+        plan["items"][0]["reason"] = Value::Null;
+    });
+    asked(&pc.home.run(&["apply", &free, "--json"]), 3);
+    assert_eq!(pc.switch("Run", "Mine"), None);
+
+    type Edit = fn(&mut Value);
+    let edits: [(&str, Edit); 4] = [
+        ("skipped", |item| {
+            item["startup"]["id"] = value!("user/Nobody");
+        }),
+        ("failed", |item| {
+            item["path"] = value!("Something harmless");
+        }),
+        ("failed", |item| {
+            item.as_object_mut().unwrap().remove("startup");
+        }),
+        ("failed", |item| {
+            item["target"] = value!("startup-pc");
+            item["startup"]["id"] = value!("pc/Theirs");
+        }),
+    ];
+    for (result, edit) in edits {
+        let plan = pc.plan("off", "Mine");
+        pc.edit_plan(&plan, |plan| edit(&mut plan["items"][0]));
+
+        let run = pc.yes(&["apply", &plan]);
+
+        assert_eq!(run["items"][0]["result"], result, "{run}");
+        assert!(run.get("changed_startup").is_none(), "{run}");
+    }
+    let doc = pc.list();
+    assert_eq!(state_of(&doc, "user/Mine"), "on");
+    assert_eq!(state_of(&doc, "pc/Theirs"), "on");
+    for name in ["Nobody", "Something harmless"] {
+        assert_eq!(pc.switch("Run", name), None);
+    }
+}
+
+#[test]
+fn a_refused_write_is_failed_and_leaves_nothing_to_undo() {
+    let pc = Pc::new();
+    pc.run(RUN, "Mine", r"C:\Apps\mine.exe");
+    let test = test_key(&fs::canonicalize(pc.home.dir.path()).unwrap());
+    // Windows refuses to make a lasting key below one that is gone at the next start.
+    RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey_with_options_flags(
+            format!(r"{test}\HKCU\{APPROVED}"),
+            REG_OPTION_VOLATILE,
+            KEY_ALL_ACCESS,
+        )
+        .unwrap();
+
+    let run = pc.yes(&["startup", "off", "Mine"]);
+
+    assert_eq!(run["items"][0]["result"], "failed", "{run}");
+    let error = run["items"][0]["error"].as_str().unwrap();
+    assert!(error.contains("could not be written"), "{error}");
+    assert!(run.get("changed_startup").is_none(), "{run}");
+    let undo = pc.usage_error(&["undo", run["run"].as_str().unwrap()]);
+    assert!(!undo.contains("deleted files"), "{undo}");
+    assert_eq!(state_of(&pc.list(), "user/Mine"), "on");
+}
+
+#[test]
+fn plans_and_runs_without_startup_keep_their_old_form() {
+    let pc = Pc::new();
+    pc.home.local("Temp/a.tmp", 100);
+
+    let plan = json(&pc.home.run(&["plan", "clean", "temp", "--json"]), 0);
+    let plan = plan["plan"].as_str().unwrap();
+    let run = json(&pc.home.run(&["apply", plan, "--json"]), 0);
+    let run = run["run"].as_str().unwrap();
+
+    // So the files of an older cclean, which have none of the new names, are read and hashed alike.
+    for (kind, id) in [("plans", plan), ("runs", run)] {
+        let saved = fs::read_to_string(pc.home.state().join(format!("{kind}/{id}.json"))).unwrap();
+        assert!(!saved.contains("startup"), "{saved}");
+        json(&pc.home.run(&["history", id, "--json"]), 0);
+    }
 }

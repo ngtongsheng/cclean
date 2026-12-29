@@ -3,6 +3,7 @@ mod apply_apps;
 mod apply_autostart;
 mod apply_debloat;
 mod apply_models;
+mod apply_startup;
 pub mod approve;
 pub mod apps;
 pub mod big;
@@ -42,8 +43,8 @@ pub use debloat::{
 pub use disk::{Disk, disk_of};
 pub use elevate::{CopyError, Order, carry_out};
 pub use history::{
-    ChangedSetting, History, ItemResult, RemovedApp, RemovedStoreApp, Run, RunItem, RunState,
-    history, read_run,
+    ChangedSetting, ChangedStartup, History, ItemResult, RemovedApp, RemovedStoreApp, Run, RunItem,
+    RunState, history, read_run,
 };
 pub use models::{
     LauncherUpdate, ModelClean, ModelCleanReport, ModelError, ModelFailure, ModelFile,
@@ -57,7 +58,8 @@ pub use startup::{StartupEntry, StartupList, StartupSource, StartupState, list_s
 pub use state::{StateError, StateFolder};
 pub use target::{
     AI_MODELS, APPS, Approval, ApprovalRule, Effect, Group, Item, LEFTOVERS, ModelUse,
-    OLD_INSTALLERS, PlannedApp, Source, Target, app_item, approval, listed_targets, setting_item,
-    source, store_app_item, targets,
+    OLD_INSTALLERS, PlannedApp, PlannedStartup, STARTUP, STARTUP_PC, Source, Target, app_item,
+    approval, is_startup, listed_targets, setting_item, source, startup_item, store_app_item,
+    targets,
 };
 pub use undo::{NotPutBack, Undo, UndoError, find_undo};

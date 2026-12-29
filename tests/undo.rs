@@ -697,3 +697,102 @@ fn a_name_with_path_parts_writes_nothing() {
     assert!(message.contains("no name or content"), "{message}");
     assert!(!startup_folder(&home).join(r"..\evil.cmd").exists());
 }
+
+const APPROVED: &str =
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+/// Entries of the user that start at sign-in.
+fn start_at_sign_in(home: &Home, names: &[&str], command: &str) {
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey(below_test_key(home, "Run"))
+        .unwrap();
+    for name in names {
+        key.set_value(name, &command).unwrap();
+    }
+}
+
+/// The first byte of the switch of Windows, which is odd for off.
+fn switch(home: &Home, name: &str) -> Option<u8> {
+    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(below_test_key(home, APPROVED));
+    let value = key.and_then(|key| key.get_raw_value(name)).ok()?;
+    value.bytes.first().copied()
+}
+
+fn switch_by_hand(home: &Home, name: &str, first: u8) {
+    let mut bytes = vec![0; 12];
+    bytes[0] = first;
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey(below_test_key(home, APPROVED))
+        .unwrap();
+    let value = RegValue {
+        bytes: bytes.into(),
+        vtype: RegType::REG_BINARY,
+    };
+    key.set_raw_value(name, &value).unwrap();
+}
+
+#[test]
+fn startup_entries_are_switched_back() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    start_at_sign_in(&home, &["Was on", "Was off"], r"C:\Apps\a.exe");
+    switch_by_hand(&home, "Was off", 3);
+    let (_, off) = yes(&home, &["startup", "off", "Was on"]);
+    let (_, on) = yes(&home, &["startup", "on", "Was off"]);
+    assert_eq!(switch(&home, "Was on"), Some(3));
+    assert_eq!(switch(&home, "Was off"), Some(2));
+
+    let ways = [
+        (off, "Was on", 2, "cclean startup off \"user/Was on\""),
+        (on, "Was off", 3, "cclean startup on \"user/Was off\""),
+    ];
+    for (run, name, first, again) in ways {
+        let run = run["run"].as_str().unwrap();
+        let (_, undone) = yes(&home, &["undo", run]);
+
+        assert_eq!(undone["state"], "done", "{undone}");
+        assert_eq!(undone["undo_of"], run);
+        assert_eq!(switch(&home, name), Some(first));
+        let undo = undone["run"].as_str().unwrap();
+        let said = text(&home.run(&["history", undo]));
+        assert!(said.contains(&format!("Put back: {name}\n")), "{said}");
+        let of_undo = usage_error(&home, &["undo", undo]);
+        assert!(
+            of_undo.contains("itself an undo") && of_undo.contains(again),
+            "{of_undo}"
+        );
+        assert!(!of_undo.contains("debloat"), "{of_undo}");
+    }
+}
+
+#[test]
+fn a_startup_entry_that_changed_after_the_run_stays() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let names = ["By hand", "Changed", "Same"];
+    start_at_sign_in(&home, &names, r"C:\Apps\a.exe");
+    let (_, run) = yes(&home, &[&["startup", "off"], &names[..]].concat());
+    let run = run["run"].as_str().unwrap();
+    switch_by_hand(&home, "By hand", 6);
+    start_at_sign_in(&home, &["Changed"], r"C:\Apps\b.exe");
+
+    let (doc, undone) = yes(&home, &["undo", run]);
+
+    let left: Vec<&str> = doc["asked"]["not_put_back"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|left| left["why"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        left,
+        [
+            "By hand: It is on already.",
+            "Changed: What it starts was changed."
+        ]
+    );
+    assert_eq!(undone["items"].as_array().unwrap().len(), 1);
+    assert_eq!(switch(&home, "By hand"), Some(6));
+    assert_eq!(switch(&home, "Changed"), Some(3));
+    assert_eq!(switch(&home, "Same"), Some(2));
+}

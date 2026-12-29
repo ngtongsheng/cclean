@@ -75,8 +75,8 @@ pub enum Command {
     Apps(apps::AppsArgs),
     /// List the Windows extras that can go off, or turn the named ones off
     Debloat(debloat::DebloatArgs),
-    /// List what starts at sign-in
-    Startup,
+    /// List what starts at sign-in, or turn the named entries off or on
+    Startup(startup::StartupArgs),
     /// Put back the Windows settings that a run changed
     Undo(undo::UndoArgs),
     /// List files at or above a size threshold without deleting anything
@@ -180,7 +180,7 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::List => list::run(cli.json),
         Command::Apps(ref args) => apps::run(args, cli.json, cli.paths),
         Command::Debloat(ref args) => debloat::run(args, cli.json, cli.paths),
-        Command::Startup => startup::run(cli.json, cli.paths),
+        Command::Startup(ref args) => startup::run(args, cli.json, cli.paths),
         Command::Undo(ref args) => undo::run(args, cli.json, cli.paths),
         Command::Big(ref args) => big::run(args, cli.json),
     }

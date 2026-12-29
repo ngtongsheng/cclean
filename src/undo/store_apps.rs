@@ -64,6 +64,7 @@ fn item(id: &str, title: &str) -> Item {
         autostart: None,
         change: Vec::new(),
         package: None,
+        startup: None,
     }
 }
 

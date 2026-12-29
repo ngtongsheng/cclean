@@ -15,7 +15,7 @@ use crate::debloat::{
     Setting, SettingChange, SettingsRegistry, put_back, setting, turn_off_as_admin,
 };
 use crate::history::ItemResult;
-use crate::target::{ADMIN_TEST, UPDATE_CACHE};
+use crate::target::{ADMIN_TEST, STARTUP_PC, UPDATE_CACHE};
 
 /// The error of a job is a sentence that says what went wrong.
 enum Job {
@@ -66,6 +66,7 @@ fn job(id: &str) -> Option<Job> {
     match id {
         ADMIN_TEST => Some(Job::OnPc(open_software_key)),
         UPDATE_CACHE => Some(Job::OnPc(update_cache::clear)),
+        STARTUP_PC => Some(Job::OnPc(refuse_startup)),
         _ => setting(id)
             .filter(|setting| setting.admin)
             .map(Job::ChangeSetting),
@@ -147,6 +148,11 @@ fn open_software_key(_made: Option<SystemTime>) -> Result<Cleared, String> {
 #[cfg(not(windows))]
 fn open_software_key(_made: Option<SystemTime>) -> Result<Cleared, String> {
     Err("This works only on Windows.".to_owned())
+}
+
+/// `apply` refuses these items before it starts the copy, so nothing gets here yet.
+fn refuse_startup(_made: Option<SystemTime>) -> Result<Cleared, String> {
+    Err("cclean cannot switch the startup entries of the PC yet.".to_owned())
 }
 
 #[cfg(test)]
