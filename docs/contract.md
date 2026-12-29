@@ -4,7 +4,7 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 ## Words
 - A **target** is something cclean knows, with a stable id (`temp`, `cargo-target`, `ai-models`).
 - An **item** is one thing found for a target: a folder or a file.
-- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. All targets today are in group `clean` and have `undo` false. Only `windows-update-cache` has `admin` true; see [Admin rights](#admin-rights).
+- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. All targets are in group `clean` except `apps`, which is in group `apps`, and all have `undo` false. Only `windows-update-cache` has `admin` true; see [Admin rights](#admin-rights).
 - An item that is not a file or folder of its own has a name as `path`: `Recycle Bin`.
 - An item has `target`, `path`, `bytes`, `approval` (`free` or `ask`) and `reason` (why it asks, else null).
 - Approval belongs to the item, not the target: one old and one fresh build folder differ.
@@ -34,13 +34,14 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 | `windows-update-cache` | `SoftwareDistribution\Download` in the Windows folder; admin | ask |
 | `pnpm-store` | `%LOCALAPPDATA%\pnpm\store` | free |
 | `ai-models` | model files, see [AI models](#ai-models) | ask |
-| `leftovers` | folders that apps removed by cclean left behind, see [Leftovers](#leftovers) | ask |
+| `leftovers` | folders and autostart entries that apps removed by cclean left behind, see [Leftovers](#leftovers) | ask |
+| `apps` | installed programs, named one by one, see [Installed apps](#installed-apps) | ask |
 
 `admin-test` is a hidden target that only `clean admin-test` and `plan clean admin-test` take. It is not in `list`, `check` or `run`, and exists to try the way to admin rights: its job opens `HKLM\SOFTWARE` for writing, writes nothing and closes it. It asks.
 
 **By age**: free when the newest file in the folder is 7 or more days old. Newer, unknown (no file, or a folder that could not be read) or a date in the future: ask.
 
-`python-venv`, `build-output`, `old-installers`, `recycle-bin`, `windows-update-cache`, `ai-models` and `leftovers` have `effect` `cannot_undo`. A `.venv`, `dist` or `build` is back only after an install or a build.
+`python-venv`, `build-output`, `old-installers`, `recycle-bin`, `windows-update-cache`, `ai-models`, `leftovers` and `apps` have `effect` `cannot_undo`. A `.venv`, `dist` or `build` is back only after an install or a build.
 
 ### Proof for build output
 A folder is an item only with proof that a tool makes it again. The name alone counts only for `node_modules`.
@@ -74,18 +75,41 @@ A file directly in Downloads (not in a subfolder) of type `.msi`, `.msix`, `.msi
 `--item <path>` (repeatable) takes only those files of `old-installers`; without it all of them are taken. It needs the target to be named. A path that `check old-installers` does not list is a usage error.
 
 ### Leftovers
-A folder that an app left behind when cclean removed it. Only apps in the saved runs count, and only while their registry entry is gone: an app that was removed without cclean, or that is installed again, has none.
+A folder or autostart entry that an app left behind when cclean removed it. Only apps in the saved runs count, and only while their registry entry is gone: an app that was removed without cclean, or that is installed again, has none.
 
-The folder lies directly in `%LOCALAPPDATA%`, `%APPDATA%`, `%LOCALAPPDATA%\Programs` or `%PROGRAMDATA%`, or in the user profile with a dot before its name. Its whole name, in any case, is one of these: the name of the app, that name without the version and architecture at its end, the registry key unless it is a GUID, or the last folder of its install folder. Names shorter than 3 letters do not count.
+A **folder** lies directly in `%LOCALAPPDATA%`, `%APPDATA%`, `%LOCALAPPDATA%\Programs` or `%PROGRAMDATA%`, or in the user profile with a dot before its name. Its whole name, in any case, is one of these: the name of the app, that name without the version and architecture at its end, the registry key unless it is a GUID, or the last folder of its install folder. Names shorter than 3 letters do not count.
 
-Never a leftover:
+An **autostart entry** is a value of the user's `Run` key, a `.lnk` or `.cmd` file in the Startup folder (at most 1 MB), or a scheduled task. It is a leftover when its one clear program lay in the install or uninstaller folder of a removed app and is gone. Its item has `bytes` 0, a `path` of `Run: <name>`, `Startup: <file>` or `Task: <\name>`, and `autostart`, a digest of the entry as it is now: an entry that changed after the plan is not removed. Before an entry is removed its old value, file or task XML is saved in the run, in `removed_autostart`.
+
+Never a leftover folder:
 - A folder that an installed app claims: it has the same name by the rules above, or its install folder or uninstaller lies in the folder. Hidden apps count too.
 - Folders that many programs share, such as `Microsoft`, `Google`, `NVIDIA`, `Packages`, `Package Cache`, `Common` and `Temp`, and the folders of command-line tools, such as `.claude`, `.cargo` and `.config`.
 - Links, protected folders, the folder with cclean's own state, and folders that cannot be read.
 
-Each folder is named with `--item <path>` (repeatable). `leftovers` without it, or with a path that is no leftover, is a usage error. What an entertainment app left behind is not in `check`; its exact path takes it.
+Each folder and entry is named with `--item <path>` (repeatable), the `path` as `check leftovers` gives it. `leftovers` without it, or with a path that is no leftover, is a usage error. What an entertainment app left behind is not in `check`; its exact path takes it.
 
 The proof is made again right before the delete: a folder that an app claims by then is `skipped`, as is one from which a program runs. A folder that holds a model in use is `failed` as a whole. When the history or the registry cannot be read there are no leftovers, and `skipped_dirs` counts it.
+
+### Installed apps
+`cclean apps` lists the programs that can be offered for removal, the biggest first and unknown sizes last. It changes nothing. `cclean apps remove <app>...` removes the named ones; `cclean plan apps remove <app>...` only saves what that would do.
+
+`<app>` is the whole display name in any case, or an id: `user/<key>`, `pc/<key>` or `pc32/<key>`, the registry key of the app for this user, for the PC, or for 32-bit programs of the PC. `--paths` shows ids in text output. There are no partial names. A name that no app has, or that several apps have (the message names their ids), is a usage error. `check` has no `apps` target, and `check apps`, `clean apps` and `plan clean apps` are usage errors: apps are only listed by `apps` and removed by name. `run` never takes one.
+
+**Not listed:**
+- System parts: entries without a name or an uninstall command, entries Windows marks as system component or as not removable, updates and parts of another program, drivers, runtimes and redistributables. cclean cannot remove them; naming one is a usage error that points at Windows Settings.
+- Entertainment: games, game stores and their games, and media programs, found by a list compiled into cclean. They are never suggested. Only the exact name or id takes one.
+
+`not_listed` gives only the number of each, so that no caller can suggest what it was not told.
+
+**How an app is removed.** cclean runs the uninstaller that the app registered, the quiet one when it is usable. For MSI it runs `msiexec /X{code} /passive /norestart`, also when the text says `/I`; for winget entries it runs winget with the registry key as product code. A command that is not clearly one `.exe` file with a full path, or that runs other programs or scripts (`cmd`, `powershell`, `rundll32` and the like), is refused with a usage error. cclean starts it as a normal program, also when it needs admin rights: its own uninstaller brings up the Windows admin prompt. The elevated copy of cclean never runs an uninstaller. Apps are removed one after the other.
+
+**Skipped or failed.** Right before its turn the app is read again. It is `skipped` when it is no longer installed, changed after the plan, or another program would run than the plan says. It is `failed` when a program in its folder has an AI model loaded, or the list of running programs cannot be read.
+
+**When it counts as gone.** An app is removed when its registry entry is gone, whatever the exit code says. cclean looks for 2 more minutes after the uninstaller ended, and stops waiting after 30 minutes in total; it ends no program, and the item is `failed`. Its `error` says what happened (cancelled, admin prompt declined, ended with a code, still there, still runs). An item that is `done` can have an `error` too: Windows wants a restart to finish.
+
+**What the run saves.** Before the first uninstaller starts, the run names every app in `apps`: id, name, key, folders and, when true, that it is entertainment. [Leftovers](#leftovers) come only from these, so an app removed without cclean has none. `freed_bytes` of an app counts only its own install folder, and 0 when that folder is shared or unknown. `bytes` of an app is the size that Windows has on record: null in `apps` (0 in an item) when there is none.
+
+**Limits.** An uninstaller does what its maker wrote: it can open its own window, delete more than its own folder or restart the PC, and there is no undo. Entries in `HKCU` can be written by any program of the user, so a name alone proves nothing: the question shows the program that will run.
 
 ### Recycle Bin
 Emptying removes only what was put in before the second in which the plan was made. When everything in it is newer, the item is `skipped`; when something stays, it is `failed`. An empty bin gives no item.
@@ -98,6 +122,9 @@ The job empties the folder and keeps it. It stops no service: files in use stay,
 |---|---|---|
 | `cclean check [target...]` | Looks at all or the named targets, changes nothing | [check](#check) |
 | `cclean list` | Names the targets without looking for files | [list](#list) |
+| `cclean apps` | Names the installed programs that can be removed | [apps](#apps) |
+| `cclean apps remove <app>...` | Asks for a yes to remove the named programs | [asked](#asked) |
+| `cclean plan apps remove <app>...` | Saves what that would do, changes nothing | [plan](#plan) |
 | `cclean plan run`, `cclean plan clean [target...]` | Saves what that action would do, changes nothing | [plan](#plan) |
 | `cclean apply <plan>` | Does what a saved plan says | [run](#run) |
 | `cclean run` | Cleans all that is free | [run](#run) |
@@ -152,10 +179,12 @@ A **test home** is `CCLEAN_HOME` set and the folders of `USERPROFILE`, `LOCALAPP
 - No window opens and nothing is elevated.
 - `<CCLEAN_HOME>\stand-ins\answer.txt`, when it exists, is what a person types in the window. The call still answers `waiting` and exit 3; read `history <plan>` for the outcome. Without the file the question waits.
 - `<CCLEAN_HOME>\stand-ins\<id>.txt` (`admin-test.txt`, `windows-update-cache.txt`) holding `done` makes that admin job succeed without doing anything; else the item fails.
-- `<CCLEAN_HOME>\stand-ins\running.txt`, one program path or name per line, is the list of running programs for `uv-cache`, `cargo-registry` and `leftovers`. Without the file nothing runs.
-- Downloads is `Downloads` in the profile, the Recycle Bin is the folder `<CCLEAN_HOME>\RecycleBin` (what is directly in it was put in when last changed) the Windows folder of the update cache is `<CCLEAN_HOME>\Windows` and `%PROGRAMDATA%` is `<CCLEAN_HOME>\ProgramData`.
+- `<CCLEAN_HOME>\stand-ins\running.txt`, one program path or name per line, is the list of running programs for `uv-cache`, `cargo-registry` and `leftovers`. Without the file nothing runs. `running-models.txt`, one full path per line, is the programs that have an AI model loaded.
+- Installed programs are read from `HKCU\Software\cclean-test\<hash of the test home>`, subkeys `user`, `pc`, `pc32` and `Run` (the autostart values), never from the real keys. The hash is the first 32 hex digits of SHA-256 over the canonical path of `CCLEAN_HOME` in lower case (`\\?\c:\...`). Whoever fills the key removes it.
+- No uninstaller, `msiexec`, `winget`, `schtasks` or PowerShell is started. `stand-ins\uninstall.txt`, lines of `<id>=done|restart|cancelled|stays` (default `stays`), says what an uninstaller would have done; `stand-ins\started.txt` gets the command. Scheduled tasks are `stand-ins\tasks.xml`; `stand-ins\tasks-denied.txt` names those that cannot be deleted.
+- Downloads is `Downloads` in the profile, the Recycle Bin is the folder `<CCLEAN_HOME>\RecycleBin` (what is directly in it was put in when last changed), the Windows folder of the update cache is `<CCLEAN_HOME>\Windows` and `%PROGRAMDATA%` is `<CCLEAN_HOME>\ProgramData`.
 
-When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin item, no update cache item and no leftover, no window opens, no stand-in is read, nothing is elevated and admin items fail with a sentence.
+When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin item, no update cache item, no installed app and no leftover, no window opens, no stand-in is read, nothing is elevated and admin items fail with a sentence.
 
 ## What a plan guarantees
 - `apply` acts only on paths that are in the plan. It looks for them again first; a path that is gone or no longer qualifies is `skipped`. What appeared as a new item is ignored.
@@ -212,6 +241,48 @@ Error documents:
 {"targets":[{"id":"temp","group":"clean","title":"Temp files","why":"Programs put files here while they work and often forget to delete them.","effect":"changes","undo":false,"admin":false}]}
 ```
 
+### apps
+`bytes`, `publisher`, `version` and `folder` are null when the app does not say.
+
+```json
+{"apps":[
+  {"id":"user/NoteNest","name":"Note Nest","publisher":null,"version":null,"bytes":null,"folder":null},
+  {"id":"user/PaintPal","name":"Paint Pal 2.1","publisher":"Pal Works","version":"2.1","bytes":null,"folder":"C:\\Users\\you\\AppData\\Local\\Programs\\Paint Pal"}],
+ "not_listed":{"entertainment":1,"system":0}}
+```
+
+An item of `apps` in [plan](#plan), [asked](#asked) and `history <plan>` has the name as `path` and an `app` with what the yes is for: `program` is the command that will run. Here `apps remove user/PaintPal`:
+
+```json
+{"asked":{"plan":"p1","state":"waiting","items":[{"target":"apps","path":"Paint Pal 2.1","bytes":0,"approval":"ask","reason":"It cannot be undone. The uninstaller may open its own window, ask for admin rights or restart the PC.","app":{"id":"user/PaintPal","publisher":"Pal Works","version":"2.1","program":"\"C:\\Users\\you\\AppData\\Local\\Programs\\Paint Pal\\uninstall.exe\"","uninstall":"C:\\Users\\you\\AppData\\Local\\Programs\\Paint Pal\\uninstall.exe","quiet_uninstall":null}}],"window":"none"}}
+```
+
+The run of it, from `history r1`:
+
+```json
+{"run":"r1","plan":"p1","state":"done","started_at_ms":1798521000000,"ended_at_ms":1798521000040,"freed_bytes":0,
+ "items":[{"target":"apps","path":"Paint Pal 2.1","result":"done","freed_bytes":0,"error":null}],
+ "apps":[{"id":"user/PaintPal","name":"Paint Pal 2.1","key":"PaintPal","folder":"C:\\Users\\you\\AppData\\Local\\Programs\\Paint Pal","uninstaller_folder":"C:\\Users\\you\\AppData\\Local\\Programs\\Paint Pal"}]}
+```
+
+A run that failed has the reason in the item, such as `The uninstaller ended without an error, but the app is still there.`
+
+Afterwards `clean leftovers --item <path> --item "Run: PaintPal"` asks, with these items:
+
+```json
+{"asked":{"plan":"p4","state":"waiting","items":[
+  {"target":"leftovers","path":"C:\\Users\\you\\AppData\\Roaming\\Paint Pal","bytes":40000,"approval":"ask","reason":"Paint Pal 2.1 left it behind when it was removed. It can hold your settings and files, and nothing in it can be brought back."},
+  {"target":"leftovers","path":"Run: PaintPal","bytes":0,"approval":"ask","reason":"Paint Pal 2.1 was removed, and this still starts a program of it that is gone. A copy of the entry is kept in the run.","autostart":"c4299b6d84c33e8b2b793bdc18d91189a6bc8f73f0c1a769659a6ed7dd0c0f67"}],"window":"none"}}
+```
+
+Its run has `removed_autostart`, the old entries (`data` is the registry value as bytes, cut here):
+
+```json
+{"run":"r3","plan":"p4","state":"done","started_at_ms":1798521289621,"ended_at_ms":1798521289661,"freed_bytes":40000,
+ "items":[{"target":"leftovers","path":"C:\\Users\\you\\AppData\\Roaming\\Paint Pal","result":"done","freed_bytes":40000,"error":null},{"target":"leftovers","path":"Run: PaintPal","result":"done","freed_bytes":0,"error":null}],
+ "removed_autostart":[{"kind":"run","name":"PaintPal","value_type":"REG_SZ","data":[34,0,67,0,58,0]}]}
+```
+
 ### check
 Every target asked for, each with its `items`. `total_bytes` counts each file once (a model inside a listed cache counts with the cache, and what lies in a leftover counts with the leftover). `free_bytes` is what `run` would clean. `disk` is the drive of the user profile, or null. `skipped_dirs` counts folders that could not be read.
 
@@ -243,7 +314,7 @@ The answer of `apply`, `run` and `clean`. `state` is `done`, `partial` (somethin
   {"target":"temp","path":"C:\\Users\\you\\AppData\\Local\\Temp\\held.bin","result":"skipped","freed_bytes":0,"error":"The process cannot access the file because it is being used by another process. (os error 32)"}]}
 ```
 
-A run that repointed launchers also has `launcher_updates`, a list of `{"launcher","backup","from","to"}` paths.
+A run that repointed launchers also has `launcher_updates`, a list of `{"launcher","backup","from","to"}` paths. A run that removed apps also has `apps`, and one that removed autostart entries `removed_autostart`, see [apps](#apps).
 
 ### asked
 The answer when something waits. `items` are full item documents, so a caller can say what waits and why. `plan` is the plan that waits, `window` one of `opened`, `busy`, `none`.

@@ -239,3 +239,58 @@ A folder directly in one of five known places whose whole name is a name of an a
 
 Why: such a folder can hold settings and work, and a name alone proves little while another version or a program of the same maker is installed.
 Rejected: publisher folders; apps that were removed without cclean; a match on part of a name.
+
+## 2026-12-29 · Uninstallers run as a normal program
+An app is started like any program, also an admin app: its own uninstaller brings up the admin prompt. The elevated copy of cclean never runs one.
+
+Why: the command comes from a registry entry, and a copy with admin rights must take nothing from there.
+
+## 2026-12-29 · Apps are removed by name
+`apps`, `apps remove <app>...` and `plan apps remove <app>...`. `<app>` is the whole display name or an id (`user/`, `pc/`, `pc32/` and the key). A name of two apps is an error that names the ids. No partial names, no `clean apps`.
+
+Why: a removal cannot be undone, so nothing may be picked for the user.
+
+## 2026-12-29 · What `apps` does not list
+Entries without a name or uninstaller, system components, those marked not removable, updates, drivers, runtimes and redistributables. They cannot be removed with cclean.
+
+Why: other programs depend on them.
+
+## 2026-12-29 · Entertainment apps are not offered
+A list compiled into cclean (store keys and links, store folders, publishers, names). `apps` gives only their number; only the exact name or id takes one.
+
+Why: an agent cannot suggest what it was not told.
+
+## 2026-12-29 · Which uninstall command runs
+The quiet text, else the normal one. MSI becomes `msiexec /X{code} /passive /norestart`, a winget entry runs winget with the key as product code. A program path that is not clear is refused.
+
+Why: the text is free text of the registry.
+
+## 2026-12-29 · An app is removed when its entry is gone
+Whatever the exit code says. cclean looks 2 minutes after the end, stops waiting after 30 minutes and ends nothing.
+
+Why: exit codes of uninstallers are unreliable, and ending one can leave half an app.
+
+## 2026-12-29 · Leftovers need a saved run
+The run names each app before its uninstaller starts. Leftovers are only of those apps once their entry is gone.
+
+Why: without that record there is no proof whose a folder was.
+
+## 2026-12-29 · Shared folders are never leftovers
+On top of "What a leftover is": folders shared by many programs and the folders of command-line tools are never taken, also when the name fits.
+
+Why: `Python 3.11` must not take the folder of 3.14, nor the app Claude the folder of Claude Code.
+
+## 2026-12-29 · Entertainment leftovers are not shown
+Each leftover needs its own `--item`. Those of an entertainment app are not in `check`; the exact path takes them.
+
+Why: same rule as for the apps.
+
+## 2026-12-29 · Autostart leftovers are removed with a copy
+Run values, Startup folder files and scheduled tasks whose program lay in the removed app folder and is gone. The run saves the old value, file or task XML.
+
+Why: they start nothing any more, and the copy allows a restore by hand.
+
+## 2026-12-29 · Tests use their own registry key
+A test home reads apps from `HKCU\Software\cclean-test\<hash of the home>` and starts no uninstaller, `msiexec`, `winget`, `schtasks` or PowerShell: stand-ins say what would have happened. A moved state folder has no apps.
+
+Why: a test must never remove a real program.

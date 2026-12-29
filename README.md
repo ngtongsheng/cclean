@@ -1,8 +1,8 @@
 # cclean
 
-Finds and clears the files that fill a Windows drive, such as caches, build output and big files.
+Finds and clears the files that fill a Windows drive, such as caches, build output and big files, and removes installed programs you name.
 
-It knows temp files, crash dumps, the caches of browsers, editors, npm, pnpm, pip, uv and Cargo, build output of projects, old installers, the Recycle Bin, the Windows Update cache, AI models and the folders that removed apps left behind. `cclean list` names them all.
+It knows temp files, crash dumps, the caches of browsers, editors, npm, pnpm, pip, uv and Cargo, build output of projects, old installers, the Recycle Bin, the Windows Update cache, AI models, installed programs and what removed apps left behind. `cclean list` names them all.
 
 ## Install
 `bash scripts/install.sh`
@@ -15,7 +15,9 @@ Builds `cclean`, installs it for the current user (`cargo install --path . --loc
 | `cclean check [target...]` | Shows what takes space; changes nothing |
 | `cclean run` | Cleans all that is free |
 | `cclean clean [target...]` | Cleans the named targets |
-| `cclean plan run`, `cclean plan clean [target...]` | Saves what would be done; changes nothing |
+| `cclean apps` | Lists the programs that can be removed; changes nothing |
+| `cclean apps remove <app>...` | Removes the named programs with their own uninstallers, after your yes |
+| `cclean plan run`, `cclean plan clean [target...]`, `cclean plan apps remove <app>...` | Saves what would be done; changes nothing |
 | `cclean apply <plan>` | Does what a saved plan says |
 | `cclean answer <plan>` | Asks again about a plan that waits for a yes |
 | `cclean history [run\|plan]` | Shows earlier runs and what became of a question |

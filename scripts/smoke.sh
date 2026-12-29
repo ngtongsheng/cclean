@@ -6,7 +6,10 @@ cd "$(dirname "$0")/.."
 
 work="$(mktemp -d)"
 holder=""
+# The registry key of this test home, set below. Nothing else in the registry is written.
+apps_key=""
 cleanup() {
+  [ -z "$apps_key" ] || MSYS_NO_PATHCONV=1 reg.exe delete "$apps_key" /f >/dev/null 2>&1 || true
   : >"$work/release"
   [ -z "$holder" ] || wait "$holder" 2>/dev/null || true
   rm -rf "$work"
@@ -270,3 +273,77 @@ has '"run":"r2"' "history lists the second run"
 has '"run":"r1"' "history lists the first run"
 expect 0 history r1 --json
 has '"plan":"p1"' "history shows one run"
+
+# Installed apps. They are entries in the test key of this home, which cclean names by a hash of
+# the real path of the home. No uninstaller starts: stand-ins/uninstall.txt says what one does.
+# reg <arguments>: reg.exe must get /v and its like as they are.
+reg() { MSYS_NO_PATHCONV=1 reg.exe "$@"; }
+real="$(cygpath -wl "$h" | tr '[:upper:]' '[:lower:]')"
+apps_key="HKCU\\Software\\cclean-test\\$(printf '%s' "\\\\?\\$real" | sha256sum | cut -c1-32)"
+# value <key below the test key> <name> <text>
+value() { reg add "$apps_key\\$1" /v "$2" /d "$3" /f >/dev/null; }
+# app <key> <name> <folder of its uninstaller, below the home>; the program has to be there.
+app() {
+  value "user\\$1" DisplayName "$2"
+  mkdir -p "$h/$3"
+  : >"$h/$3/uninstall.exe"
+  value "user\\$1" UninstallString "$(cygpath -wl "$h/$3/uninstall.exe")"
+}
+programs="AppData/Local/Programs"
+tool_folder="$(cygpath -wl "$h")\\AppData\\Local\\Programs\\Smoke Tool"
+app SmokeTool "Smoke Tool" "$programs/Smoke Tool"
+value 'user\SmokeTool' InstallLocation "$tool_folder"
+app SmokeStays "Smoke Stays" Apps/Stays
+app SmokeGame "Smoke Game" Apps/Game
+value Run SmokeTool "\"$tool_folder\\tool.exe\""
+mkdir -p "$h/AppData/Roaming/Smoke Tool" "$h/AppData/Roaming/Smoke Stays"
+leftovers=("$programs/Smoke Tool" "AppData/Roaming/Smoke Tool")
+file "$h/$programs/Smoke Tool/log.txt" 512
+file "$h/AppData/Roaming/Smoke Tool/settings.ini" 512
+file "$h/AppData/Roaming/Smoke Stays/keep.ini" 512
+printf '%s\n' 'user/SmokeTool=done' 'user/SmokeStays=stays' >"$h/stand-ins/uninstall.txt"
+
+# hasnt <text> <what>: the last stdout must not contain the literal text.
+hasnt() {
+  if printf '%s' "$out" | grep -Fq -- "$1"; then
+    fail "$2: stdout was: $out"
+  fi
+  echo "pass  $2"
+}
+
+expect 0 apps --json
+has '"name":"Smoke Tool"' "apps lists an installed app"
+has '"entertainment":1' "apps counts what it leaves out"
+hasnt 'Smoke Game' "apps does not name an entertainment app"
+
+expect 3 apps remove "Smoke Tool" "Smoke Stays" --json
+has '"asked":{"plan":"p9"' "removing apps waits for a yes"
+expect 0 history p9 --json
+has '"run":"r7"' "yes to the apps names its run"
+# One app stays, so the run is partial.
+expect 0 history r7 --json
+has '"state":"partial"' "an app that stays makes the run partial"
+has 'the app is still there' "the run says why it stays"
+expect 0 apps --json
+hasnt '"name":"Smoke Tool"' "the removed app is gone"
+has '"name":"Smoke Stays"' "the other app is still installed"
+
+expect 0 check leftovers --json
+has 'Run: SmokeTool' "check finds the Run value of the removed app"
+has 'Programs\\Smoke Tool' "check finds its program folder"
+has 'Roaming\\Smoke Tool' "check finds its settings folder"
+hasnt 'Smoke Stays' "the folder of an installed app is no leftover"
+expect 2 clean leftovers --json
+there "leftovers go only by name" "${leftovers[@]}"
+
+expect 3 clean leftovers --item "$home/$programs/Smoke Tool" --item "$home/AppData/Roaming/Smoke Tool" \
+  --item "Run: SmokeTool" --json
+has '"asked":{"plan":"p10"' "the leftovers wait for a yes"
+expect 0 history p10 --json
+has '"run":"r8"' "yes to the leftovers names its run"
+expect 0 history r8 --json
+has '"state":"done"' "the leftovers are removed"
+gone "yes deletes the leftover folders" "${leftovers[@]}"
+! reg query "$apps_key\\Run" /v SmokeTool >/dev/null 2>&1 || fail "the Run value is still there"
+echo "pass  yes deletes the Run value"
+there "the folder of another app is kept" AppData/Roaming/Smoke\ Stays/keep.ini

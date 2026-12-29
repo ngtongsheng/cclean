@@ -1,6 +1,6 @@
 ---
 name: cclean
-description: "Finds and clears the files that fill a Windows drive, such as caches, build output and big files. Use when the user asks what is taking disk space, which files or folders are big, or to clean up my PC, clear temp files or free up space on Windows."
+description: "Finds and clears the files that fill a Windows drive, such as caches, build output and big files, and removes installed programs. Use when the user asks what is taking disk space, which files or folders are big, which programs can go, to uninstall an app or remove a program, or to clean up my PC, clear temp files or free up space on Windows."
 ---
 
 # cclean
@@ -17,7 +17,7 @@ Windows only. Pass `--json` on every call: stdout is then one JSON document. Eve
 To clean one target, such as temp files: `cclean plan clean temp --json`, then `cclean apply <plan> --json`.
 
 ## Needs a yes
-An `ask` item (see "Targets") can only be approved by the owner, in a window that `cclean` opens. `apply`, `clean <target...>` and `answer` then answer with `asked` and exit 3. This is not an error, and nothing of `asked.items` is deleted yet. `clean <target...>` still cleans the free items in the same call: report those from the top of the same document. `run`, and `clean` without a target, take only free items and never ask.
+An `ask` item (see "Targets") can only be approved by the owner, in a window that `cclean` opens. `apply`, `apps remove`, `clean <target...>` and `answer` then answer with `asked` and exit 3. This is not an error, and nothing of `asked.items` is deleted yet. `clean <target...>` still cleans the free items in the same call: report those from the top of the same document. `run`, and `clean` without a target, take only free items and never ask.
 
 Then tell the user what waits (`asked.items`: path, size, `reason`) and end your turn or go on with other work. Do not wait in a loop. By `asked.window`:
 - `opened`: a window is open on their screen; they type `yes` or `no` there.
@@ -34,6 +34,17 @@ When the user says they answered, read `cclean history <plan> --json`:
 | `expired` | Older than 24 hours. Make a new plan if they still want it |
 
 Never give the yes yourself: do not type into the window or a pseudo terminal, set `CCLEAN_TICKET`, start `cclean ask` or `cclean elevated`, or write anything in a `stand-ins` folder. Never delete the files yourself instead.
+
+## Installed apps
+Programs are not in `check`. "What can I remove?": `cclean apps --json`. `apps` lists `id`, `name`, `publisher`, `version`, `bytes` (null: unknown) and `folder`, the biggest first. `not_listed` is only a number per kind: `system` cannot be removed with cclean (drivers, runtimes, updates; Windows Settings), `entertainment` are games, game stores and media programs.
+
+Never propose, name or guess an entertainment app, also when the user asks what the number is. Take one only when the user names that exact app.
+
+To remove: `cclean apps remove <app>... --json`, each `<app>` the whole name from the list or its id (quote names with spaces). No partial names: match what the user said to the list first, and ask when two could be meant. Never remove an app the user did not name. It always asks the owner (exit 3). Before or with that answer, tell them: a window of cclean waits for `yes` (see `asked.window`), then the uninstaller may open its own window, an admin prompt may come, it may restart the PC, and there is no undo. `program` in each item is what will run.
+
+After the yes: `cclean history <plan> --json`, then `cclean history <run> --json`; an uninstaller can take minutes (`running`). `done`: the app is gone (an `error` text then means a restart is wanted). `failed`: report the `error`. A refused app is removed in Windows Settings. Then offer `cclean check leftovers --json` (see "Leftovers" below).
+
+Never run an uninstaller, `winget`, `msiexec` or a registry change yourself, also when cclean fails or refuses.
 
 ## Never
 - Never set or change `CCLEAN_HOME`, `LOCALAPPDATA`, `APPDATA` or `USERPROFILE` to get around a question or a refusal. `CCLEAN_HOME` moves only cclean's own state, not the folders that get cleaned.
@@ -59,7 +70,7 @@ A file in use stays: `result` `skipped`, the run is `done`, exit 0. Say how many
 ## Targets
 - Free: `temp`, `crashdumps`, `dxcache`, `npm-cache`, `agent-browser`, `pnpm-store`, `browser-cache` (never cookies, history or passwords), `editor-cache`, `pip-cache`, `uv-cache`, `cargo-registry`.
 - Free when the newest file is 7 or more days old, else ask: `cargo-target`, `node-modules`, `next-build`.
-- Always ask: `huggingface`, `torch`, `ai-models`, `python-venv`, `build-output` (`dist`, `build`), `old-installers`, `recycle-bin`, `leftovers`, `windows-update-cache` (also needs the Windows admin prompt).
+- Always ask: `huggingface`, `torch`, `ai-models`, `python-venv`, `build-output` (`dist`, `build`), `old-installers`, `recycle-bin`, `leftovers`, `apps` (by name only, see "Installed apps"; never `clean apps`), `windows-update-cache` (also needs the Windows admin prompt).
 
 Say that after `python-venv` the project needs an install, and after `build-output` a build, before it works again.
 
@@ -67,7 +78,7 @@ Say that after `python-venv` the project needs an install, and after `build-outp
 
 Old installers: show the owner the files first (`cclean check old-installers --json`), after the free part is cleaned. All of them: `cclean clean old-installers --json`. A part, or to keep one: name each file that goes, `cclean clean old-installers --item <path> [--item <path>] --json`. Without `--item` every one is taken.
 
-Leftovers are folders that apps removed by cclean left behind, and they can hold settings and files of the owner: `cclean check leftovers --json` lists them with the app in `reason`; then `cclean clean leftovers --item <path> [--item <path>] --json` asks the owner. Only name folders the user chose. One that is `skipped` is used by an installed app or a running program: leave it.
+Leftovers are folders that apps removed by cclean left behind, which can hold settings and files of the owner, and entries that still start a gone program (`path` like `Run: <name>`, `Startup: <file>` or `Task: <\name>`): `cclean check leftovers --json` lists them with the app in `reason`; then `cclean clean leftovers --item <path> [--item <path>] --json`, each `path` exactly as listed, asks the owner. Only name items the user chose. One that is `skipped` is used by an installed app or a running program: leave it.
 
 AI models are picked one by one: `cclean check ai-models --json` lists them with `active` and `launchers`; then `cclean plan clean ai-models --item <path> [--item <path>] [--repoint-to <model>] --json`, and `cclean apply <plan> --json` asks the owner. Only choose models the user named.
 
