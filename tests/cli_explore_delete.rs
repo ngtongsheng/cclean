@@ -253,6 +253,60 @@ fn git_repositories_are_refused() {
 }
 
 #[test]
+fn all_of_a_git_work_tree_is_refused() {
+    let home = Home::new();
+    home.profile("code/app/.git/HEAD", 1);
+    home.profile("code/app/notes.txt", 1);
+    home.profile("code/app/src/deep/down/a.rs", 1);
+    home.profile("code/tree/.git", 1);
+    home.profile("code/tree/a.txt", 1);
+    home.profile("code/app-notes/a.txt", 1);
+    let code = home.user_profile.join("code");
+
+    for (repository, inside) in [
+        ("app", "notes.txt"),
+        ("app", "src"),
+        ("app", r"src\deep\down\a.rs"),
+        ("tree", "a.txt"),
+    ] {
+        let repository = code.join(repository);
+        let expected = format!(
+            "It lies in a git repository: {}.",
+            real(&repository).display()
+        );
+        refused_in_each_spelling(&home, &repository.join(inside), &expected);
+    }
+    refused_in_each_spelling(&home, &code.join("tree"), "It is a git repository.");
+    plan_of(&home, &[&code.join("app-notes")]);
+
+    let app = code.join("app");
+    let report = json(&home.run(&["explore", app.to_str().unwrap(), "--json"]), 0);
+    let entries = report["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 3);
+    for entry in entries {
+        let why = entry["why_not"].as_str().unwrap();
+        assert!(why.contains("git repository"), "{why}");
+    }
+}
+
+#[test]
+fn a_plan_made_before_git_init_moves_nothing() {
+    let home = Home::new();
+    let file = home.profile("code/a.txt", 4);
+
+    let plan = plan_of(&home, &[&file]);
+    home.profile("code/.git/HEAD", 1);
+    let run = yes(&home, id(&plan));
+
+    assert_eq!(run["state"], "failed");
+    assert_eq!(run["items"][0]["result"], "failed");
+    let error = run["items"][0]["error"].as_str().unwrap();
+    assert!(error.contains("It lies in a git repository: "), "{error}");
+    assert!(file.exists());
+    assert_eq!(in_bin(&home), 0);
+}
+
+#[test]
 fn some_folders_are_refused_only_as_a_whole() {
     let home = Home::new();
     let profile = &home.user_profile;

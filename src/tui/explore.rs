@@ -940,6 +940,24 @@ mod tests {
     }
 
     #[test]
+    fn what_is_in_a_git_work_tree_cannot_be_ticked_and_says_why() {
+        let home = home();
+        home.profile("site/.git/HEAD", 1);
+        home.profile("site/notes.txt", 5000);
+        let mut app = open(&home);
+        app.press(KeyCode::Home);
+        app.press(KeyCode::Right);
+
+        tick(&mut app, "notes.txt");
+
+        assert!(app.marked().contains("[ ]"), "{}", app.marked());
+        let text = flowed(&app.text());
+        assert!(text.contains("It lies in a git repository"), "{text}");
+        app.press(KeyCode::Enter);
+        assert!(app.text().contains("Nothing is selected."));
+    }
+
+    #[test]
     fn a_git_repository_deep_inside_is_refused_at_enter_and_the_ticks_stay() {
         let home = home();
         home.profile("old/work/site/.git/HEAD", 10);

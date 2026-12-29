@@ -644,3 +644,10 @@ It is `<CCLEAN_HOME>\RecycleBin`, with its limit in a stand-in file. With a move
 Why: No test and no agent puts anything in the real bin.
 
 Rejected: Trying it with a temporary file.
+
+## 2026-12-30 · All of a git work tree is refused
+`explore delete` and the Explore screen refuse a path when it or a folder above it has an entry `.git`, folder or file, ignored and untracked files too. When that cannot be seen, it is refused. cclean does not ask `git`.
+
+Why: Source files are protected wherever the repository is, and nobody can bring back an untracked file from git.
+
+Rejected: Calling `git` for each path; allowing ignored files.

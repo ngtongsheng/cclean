@@ -651,7 +651,8 @@ The run of it, from `history r1`. `recycled_bytes` is what went to the bin. It i
 - `vault`, `.ssh`, `Pictures`, `Documents` and `Desktop` in the user profile, the Windows folder, `Windows.old` and both Program Files folders;
 - cclean's own program, plans and runs; `WinGet\Packages` and `Package Cache`;
 - AI model files that `ai-models` lists, and folders of installed apps and of their uninstallers;
-- `projects` and `worktrees` in the user profile, and anything in or holding a `.git`;
+- `projects` and `worktrees` in the user profile;
+- all of a git work tree, wherever it is: what has a `.git`, folder or file, or lies below a folder that has one, also files that git ignores or does not track; `.git` itself and a folder that holds one. When that cannot be seen, it is refused;
 - `.exe` and `.dll` files below `%USERPROFILE%\ai`.
 
 **Refused as a whole**, while what is in them can go: the user profile, `AppData` with `Local`, `LocalLow` and `Roaming`, `%PROGRAMDATA%`, `Downloads`, `Music`, `Videos`, and the tool folders that [Leftovers](#leftovers) never take, such as `.claude` and `.cargo`.

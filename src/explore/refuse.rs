@@ -266,8 +266,8 @@ impl<'a> Refusals<'a> {
         if named.real.ancestors().any(is_git) {
             return Some("It is a part of a git repository.".to_owned());
         }
-        if fs::symlink_metadata(named.real.join(".git")).is_ok() {
-            return Some("It is a git repository.".to_owned());
+        if let Some(reason) = work_tree_reason(&named.real) {
+            return Some(reason);
         }
         self.is_ai_program(&named.real)
             .then(|| "It is a program of your AI folder.".to_owned())
@@ -397,6 +397,30 @@ fn is_git(path: &Path) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
 }
 
+/// Why `path` stays for being in a git work tree: it or a folder above it has an entry `.git`, which
+/// is a file in a worktree and in a submodule. What cannot be looked at refuses too.
+fn work_tree_reason(path: &Path) -> Option<String> {
+    for folder in path.ancestors() {
+        match fs::symlink_metadata(folder.join(".git")) {
+            Ok(_) if folder == path => return Some("It is a git repository.".to_owned()),
+            Ok(_) => {
+                return Some(format!(
+                    "It lies in a git repository: {}.",
+                    folder.display()
+                ));
+            }
+            Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            Err(err) => {
+                return Some(format!(
+                    "It could not be seen whether {} is a git repository: {err}.",
+                    folder.display()
+                ));
+            }
+        }
+    }
+    None
+}
+
 const OTHER_NAME: &str = "A name in it has a colon, or ends with a dot or a space. Windows could \
                           take another file or folder for it.";
 
@@ -409,4 +433,17 @@ fn has_other_name(path: &Path) -> bool {
         let name = name.to_string_lossy();
         name.contains(':') || name.ends_with(['.', ' '])
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_cannot_be_looked_at_is_refused() {
+        // Windows takes no name with a NUL, so the look fails with another error than "not found".
+        let reason = work_tree_reason(Path::new("C:\\no\0name")).unwrap();
+
+        assert!(reason.starts_with("It could not be seen"), "{reason}");
+    }
 }
