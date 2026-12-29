@@ -1,28 +1,78 @@
-use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
+//! The biggest files at any depth below a folder. Changes nothing.
 
-use jwalk::WalkDir;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use jwalk::rayon::{self, Scope};
 use serde::Serialize;
 
-use crate::scan::{is_link, is_link_entry};
+use super::lossy;
+use crate::scan::{for_each_entry, is_link};
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
 const GIB: u64 = 1024 * MIB;
+const PANICKED: &str = "a reading thread panicked";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BigFile {
+pub struct FoundFile {
+    #[serde(serialize_with = "lossy")]
     pub path: PathBuf,
     pub bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BigReport {
-    pub roots: Vec<PathBuf>,
-    pub min_bytes: u64,
-    pub total_matches: u64,
-    pub files: Vec<BigFile>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundFiles {
+    /// The biggest first, then by path.
+    pub files: Vec<FoundFile>,
+    /// How many folders could not be read, the start included.
+    pub skipped_dirs: u64,
+}
+
+struct Search {
+    min_bytes: u64,
+    found: Mutex<Vec<FoundFile>>,
+    unreadable: AtomicU64,
+}
+
+/// Every file of at least `min_bytes` below `start`. No link or junction below it is followed.
+pub fn find_files(start: &Path, min_bytes: u64) -> FoundFiles {
+    let search = Search {
+        min_bytes,
+        found: Mutex::default(),
+        unreadable: AtomicU64::new(0),
+    };
+    rayon::in_place_scope(|scope| spawn_folder(scope, start.to_path_buf(), &search));
+    let mut files = search.found.into_inner().expect(PANICKED);
+    files.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+    FoundFiles {
+        files,
+        skipped_dirs: search.unreadable.into_inner(),
+    }
+}
+
+// Each folder is its own job, as in the walk of the sizes.
+fn spawn_folder<'s>(scope: &Scope<'s>, dir: PathBuf, search: &'s Search) {
+    scope.spawn(move |scope| {
+        let failed = for_each_entry(&dir, |entry, meta| {
+            if is_link(meta) {
+                return;
+            }
+            if meta.is_dir() {
+                spawn_folder(scope, entry.path(), search);
+            } else if meta.is_file() && meta.len() >= search.min_bytes {
+                let file = FoundFile {
+                    path: entry.path(),
+                    bytes: meta.len(),
+                };
+                search.found.lock().expect(PANICKED).push(file);
+            }
+        })
+        .unwrap_or(1);
+        search.unreadable.fetch_add(failed, Ordering::Relaxed);
+    });
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,83 +117,6 @@ pub fn parse_size(input: &str) -> Result<u64, ParseSizeError> {
         _ => return Err(error()),
     };
     value.checked_mul(multiplier).ok_or_else(error)
-}
-
-pub fn find_big_files(roots: &[PathBuf], min_bytes: u64, limit: usize) -> BigReport {
-    let mut matches = Vec::new();
-    for root in roots {
-        collect_root(root, min_bytes, &mut matches);
-    }
-
-    matches.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
-
-    let total_matches = matches.len() as u64;
-    if limit != 0 && matches.len() > limit {
-        matches.truncate(limit);
-    }
-
-    BigReport {
-        roots: roots.to_vec(),
-        min_bytes,
-        total_matches,
-        files: matches,
-    }
-}
-
-fn collect_root(root: &Path, min_bytes: u64, matches: &mut Vec<BigFile>) {
-    let Ok(meta) = fs::symlink_metadata(root) else {
-        return;
-    };
-    if is_link(&meta) {
-        return;
-    }
-    if meta.is_file() {
-        let bytes = meta.len();
-        if bytes >= min_bytes {
-            matches.push(BigFile {
-                path: root.to_path_buf(),
-                bytes,
-            });
-        }
-        return;
-    }
-    if !meta.is_dir() {
-        return;
-    }
-
-    let walker = WalkDir::new(root)
-        .skip_hidden(false)
-        .follow_links(false)
-        .process_read_dir(|_depth, _path, _state, children| {
-            children.retain(|child| {
-                let Ok(entry) = child else {
-                    return true;
-                };
-                !is_link_entry(entry)
-            });
-        });
-
-    for entry in walker {
-        let Ok(entry) = entry else {
-            continue;
-        };
-        if entry.depth == 0 || !entry.file_type().is_file() {
-            continue;
-        }
-        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
-            continue;
-        };
-        if is_link(&meta) || !meta.is_file() {
-            continue;
-        }
-        let bytes = meta.len();
-        if bytes >= min_bytes {
-            matches.push(BigFile {
-                path: entry.path(),
-                bytes,
-            });
-        }
-    }
 }
 
 #[cfg(test)]

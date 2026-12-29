@@ -8,7 +8,6 @@ mod apply_optimise;
 mod apply_startup;
 pub mod approve;
 pub mod apps;
-pub mod big;
 pub mod clean;
 pub mod debloat;
 pub mod disk;
@@ -39,7 +38,6 @@ pub use apps::{
     RunValueType, StillInstalled, UninstallCommand, is_autostart_entry, list_apps, offer, test_key,
     uninstall, uninstall_command,
 };
-pub use big::{BigFile, BigReport, ParseSizeError, find_big_files, parse_size};
 pub use clean::ProtectedPaths;
 pub use debloat::{
     FoundSetting, FoundStoreApp, Hive, OldValue, Package, Packages, SETTINGS, STORE_APPS, Setting,
@@ -48,7 +46,10 @@ pub use debloat::{
 };
 pub use disk::{Disk, Drive, disk_of};
 pub use elevate::{CopyError, Order, carry_out};
-pub use explore::{EntryKind, FolderEntry, FolderSizes, StartError, list_folder, start_folder};
+pub use explore::{
+    EntryKind, FolderEntry, FolderSizes, FoundFile, FoundFiles, ParseSizeError, StartError,
+    find_files, list_folder, parse_size, start_folder,
+};
 pub use history::{
     ChangedSetting, ChangedStartup, History, ItemResult, RemovedApp, RemovedStoreApp, Run, RunItem,
     RunState, history, read_run,

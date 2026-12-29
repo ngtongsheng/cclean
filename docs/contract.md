@@ -370,7 +370,7 @@ With `CCLEAN_HOME` set and no test home, `disks`, `restart_pending`, `power_plan
 | `cclean clean [target...] [--item <path>] [--repoint-to <model>]` | Without a target the same as `run`; a named target takes all its items, ask ones too | [run](#run) |
 | `cclean answer <plan>` | Asks again about a plan that waits for a yes | [asked](#asked) |
 | `cclean history [run\|plan]` | All runs, one run, or what became of the question about a plan | [history](#history) |
-| `cclean big [path...] [--min-size <size>] [--limit <n>]` | Lists big files, changes nothing | [big](#big) |
+| `cclean explore [folder] [--files [--min-size <size>]] [--limit <n>]` | Lists what is in a folder by size, or its biggest files, changes nothing | [explore](#explore) |
 
 `--json` works in every position and gives exactly one JSON document on stdout. `--paths` adds the paths to text output. `--version` and `--help` print text.
 
@@ -600,11 +600,19 @@ When free items ran in the same call, the document is that [run](#run) with `ask
 {"plan":"p3","state":"yes","items":[{"target":"torch","path":"C:\\Users\\you\\.cache\\torch","bytes":2000,"approval":"ask","reason":"A program may still use these files, and getting them back means a large download."}],"run":"r2"}
 ```
 
-### big
-Defaults: `%USERPROFILE%`, `--min-size 100M`, `--limit 50` (0 for no limit). A size is bytes or an integer with `K`, `M` or `G`. Links are not followed.
+### explore
+Defaults: the folder `%USERPROFILE%`, `--limit 50` (0 for no limit). Links are not followed, and a folder that cannot be read is counted in `skipped_dirs`. A missing folder, a file or a link as the folder is a usage error.
+
+Without `--files`, what is directly in the folder, the biggest first. `kind` is `folder`, `file` or `link`, and a link counts 0 bytes.
 
 ```json
-{"roots":["C:\\Users\\you"],"min_bytes":1024,"total_matches":2,"files":[{"path":"C:\\Users\\you\\projects\\new\\target\\n.bin","bytes":4000},{"path":"C:\\Users\\you\\ai\\models\\drop.gguf","bytes":2000}]}
+{"folder":"C:\\Users\\you","bytes":6000,"total_entries":2,"skipped_dirs":0,"entries":[{"path":"C:\\Users\\you\\projects","kind":"folder","bytes":4000},{"path":"C:\\Users\\you\\ai","kind":"folder","bytes":2000}]}
+```
+
+With `--files`, the biggest files at any depth, from `--min-size 100M` on. A size is bytes or an integer with `K`, `M` or `G`. `--min-size` without `--files` is a usage error.
+
+```json
+{"folder":"C:\\Users\\you","min_bytes":1024,"total_matches":2,"skipped_dirs":0,"files":[{"path":"C:\\Users\\you\\projects\\new\\target\\n.bin","bytes":4000},{"path":"C:\\Users\\you\\ai\\models\\drop.gguf","bytes":2000}]}
 ```
 
 ## AI models

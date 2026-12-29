@@ -103,7 +103,7 @@ A file in use stays: `result` `skipped`, the run is `done`, exit 0. Say how many
 | Running programs by memory | `cclean memory --json` |
 | Windows extras that can go off | `cclean debloat --json` |
 | What an undo would do, without asking | `cclean plan undo <run> --json` |
-| Big files (default: the user profile, 100M, 50 files) | `cclean big [path...] --min-size 500M --limit 20 --json` |
+| Big files (default: the user profile, 100M, 50 files) | `cclean explore [folder] --files --min-size 500M --limit 20 --json` |
 
 `run` and `clean` delete free items at once, for good. Use them only when the user asked to clean without seeing a plan first.
 

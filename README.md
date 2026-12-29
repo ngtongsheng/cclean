@@ -62,7 +62,7 @@ The last line always names the keys that work now. Nothing is changed before the
 | `cclean answer <plan>` | Asks again about a plan that waits for a yes |
 | `cclean history [run\|plan]` | Shows earlier runs and what became of a question |
 | `cclean list` | Names the targets |
-| `cclean big [path...]` | Lists big files |
+| `cclean explore [folder] [--files]` | Lists what fills a folder, or its biggest files; changes nothing |
 
 Every command takes `--json`. Items are `free` (safe caches, build output of 7 days or older) or need your yes. In a terminal you get a `[y/N]` question. When an agent or script asks, a small window opens where you type `yes` or `no`, and the caller does not wait. Items that need admin rights run after one Windows prompt. This guards against mistakes, not against a hostile program on your account. Deleting is permanent; `undo` brings back no deleted file. Targets, approval, JSON documents and exit codes: [docs/contract.md](docs/contract.md).
 

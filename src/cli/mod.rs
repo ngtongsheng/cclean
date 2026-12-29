@@ -3,7 +3,6 @@ mod answer;
 pub(crate) mod apply;
 mod apps;
 mod ask;
-mod big;
 pub(crate) mod check;
 mod choose;
 pub(crate) mod debloat;
@@ -91,8 +90,6 @@ pub enum Command {
     Optimise(optimise::OptimiseArgs),
     /// Put back the Windows settings that a run changed
     Undo(undo::UndoArgs),
-    /// List files at or above a size threshold without deleting anything
-    Big(big::BigArgs),
 }
 
 #[derive(Debug)]
@@ -198,7 +195,6 @@ pub fn dispatch(cli: &Cli, command: &Command) -> Result<(), CliError> {
         Command::Status => status::run(cli.json),
         Command::Optimise(ref args) => optimise::run(args, cli.json, cli.paths),
         Command::Undo(ref args) => undo::run(args, cli.json, cli.paths),
-        Command::Big(ref args) => big::run(args, cli.json),
     }
 }
 

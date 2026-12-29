@@ -1,4 +1,4 @@
-//! `explore`: a folder of a test home by size. Changes nothing.
+//! `explore`: a folder of a test home by size, and its biggest files. Changes nothing.
 #![cfg(windows)]
 
 #[allow(dead_code)]
@@ -209,4 +209,182 @@ fn a_name_that_is_no_unicode_does_not_fail_the_document() {
     let report = json(&home.run(&["explore", "--json"]), 0);
 
     assert_eq!(entries(&report), [entry("a\u{FFFD}", "file", 3)]);
+}
+
+const DEFAULT_MIN_BYTES: u64 = 100 * 1024 * 1024;
+
+/// The path below the profile and the bytes of each file.
+fn files(home: &Home, report: &Value) -> Vec<(String, u64)> {
+    let files = report["files"].as_array().unwrap();
+    files
+        .iter()
+        .map(|file| {
+            let path = Path::new(file["path"].as_str().unwrap());
+            (
+                path.strip_prefix(&home.user_profile)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                file["bytes"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn file(path: &str, bytes: u64) -> (String, u64) {
+    (path.to_owned(), bytes)
+}
+
+#[test]
+fn files_below_the_default_threshold_are_left_out() {
+    let home = filled();
+
+    let report = json(&home.run(&["explore", "--files", "--json"]), 0);
+
+    assert_eq!(report["folder"], home.user_profile.to_str().unwrap());
+    assert_eq!(report["min_bytes"], DEFAULT_MIN_BYTES);
+    assert_eq!(report["total_matches"], 0);
+    assert_eq!(report["skipped_dirs"], 0);
+    assert!(files(&home, &report).is_empty());
+
+    let output = text(&home.run(&["explore", "--files"]));
+    assert_eq!(output, "No files at or above 100.0 MB.\n");
+}
+
+#[test]
+fn files_of_any_depth_from_the_threshold_on_are_listed_biggest_first() {
+    let home = filled();
+
+    let report = json(
+        &home.run(&["explore", "--files", "--min-size", "100", "--json"]),
+        0,
+    );
+
+    assert_eq!(report["min_bytes"], 100);
+    assert_eq!(report["total_matches"], 3);
+    assert_eq!(
+        files(&home, &report),
+        [
+            file(r"deep\a\b\c\one.bin", 300),
+            file(r"deep\a\two.bin", 200),
+            file(r"deep\three.bin", 100),
+        ]
+    );
+}
+
+#[test]
+fn a_size_takes_a_binary_suffix() {
+    let home = Home::new();
+    home.profile("small.bin", 1023);
+    home.profile("equal.bin", 1024);
+
+    let report = json(
+        &home.run(&["explore", "--files", "--min-size", "1K", "--json"]),
+        0,
+    );
+
+    assert_eq!(report["min_bytes"], 1024);
+    assert_eq!(files(&home, &report), [file("equal.bin", 1024)]);
+}
+
+#[test]
+fn equal_sizes_sort_by_path() {
+    let home = Home::new();
+    for name in ["zebra.bin", "alpha.bin", "middle.bin"] {
+        home.profile(name, 500);
+    }
+
+    let report = json(
+        &home.run(&["explore", "--files", "--min-size", "1", "--json"]),
+        0,
+    );
+
+    assert_eq!(
+        files(&home, &report),
+        [
+            file("alpha.bin", 500),
+            file("middle.bin", 500),
+            file("zebra.bin", 500),
+        ]
+    );
+}
+
+#[test]
+fn the_limit_cuts_the_files_and_not_the_matches() {
+    let home = filled();
+    let run = |limit| {
+        home.run(&[
+            "explore",
+            "--files",
+            "--min-size",
+            "1",
+            "--limit",
+            limit,
+            "--json",
+        ])
+    };
+
+    let report = json(&run("2"), 0);
+    assert_eq!(report["total_matches"], 5);
+    assert_eq!(files(&home, &report).len(), 2);
+    assert_eq!(files(&home, &json(&run("0"), 0)).len(), 5);
+
+    let output = text(&home.run(&["explore", "--files", "--min-size", "1", "--limit", "2"]));
+    assert!(
+        output.starts_with("Files at or above 1 B: 5 matches (showing 2)\n"),
+        "{output}"
+    );
+    let full = home.user_profile.join(r"deep\a\b\c\one.bin");
+    assert!(
+        output.contains(&format!("300 B  {}\n", full.display())),
+        "{output}"
+    );
+}
+
+#[test]
+fn files_are_listed_from_the_named_folder_and_not_through_a_junction() {
+    let home = filled();
+    let folder = home.user_profile.join("small");
+    junction(&folder.join("link"), &home.user_profile.join("deep"));
+
+    let report = json(
+        &home.run(&[
+            "explore",
+            folder.to_str().unwrap(),
+            "--files",
+            "--min-size",
+            "1",
+            "--json",
+        ]),
+        0,
+    );
+
+    assert_eq!(files(&home, &report), [file(r"small\x.bin", 10)]);
+}
+
+#[test]
+fn a_bad_or_misplaced_min_size_is_a_usage_error() {
+    let home = Home::new();
+
+    for (args, expected) in [
+        (&["explore", "--files", "--min-size", "lots"][..], "lots"),
+        (&["explore", "--files", "--min-size"][..], "--min-size"),
+        (&["explore", "--min-size", "1K"][..], "needs --files"),
+    ] {
+        let mut args = args.to_vec();
+        args.push("--json");
+        let report = json(&home.run(&args), 2);
+        assert_eq!(report["error"]["code"], "usage");
+        let message = report["error"]["message"].as_str().unwrap();
+        assert!(message.contains(expected), "{message}");
+    }
+}
+
+#[test]
+fn big_is_gone() {
+    let home = Home::new();
+
+    assert_eq!(home.run(&["big"]).status.code(), Some(2));
+    let report = json(&home.run(&["big", "--json"]), 2);
+    assert_eq!(report["error"]["code"], "usage");
 }

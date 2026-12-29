@@ -41,7 +41,7 @@ file "$h/vault/keep.bin" 1024
 file "$h/ai/models/drop.gguf" 512
 touch -d '10 days ago' "$h/projects/old/target/out.bin"
 
-# One thing for each other kind of target. All under 1 KB, so big finds what it found before.
+# One thing for each other kind of target. All under 1 KB, so explore --files finds what it found before.
 chrome="AppData/Local/Google/Chrome/User Data/Default"
 installers="Downloads"
 mkdir -p "$h/$chrome/Cache" "$h/$chrome/Network" "$h/AppData/Roaming/Code/CachedData" \
@@ -158,8 +158,8 @@ for id in browser-cache editor-cache pip-cache uv-cache cargo-registry next-buil
 done
 has '"approval":"ask"' "check marks the fresh build folder and the model"
 
-expect 0 big --min-size 1K --limit 2 --json
-has '"total_matches":6' "big finds the files of 1 KB and more"
+expect 0 explore --files --min-size 1K --limit 2 --json
+has '"total_matches":6' "explore --files finds the files of 1 KB and more"
 
 expect 0 plan run --json
 has '"plan":"p1"' "plan run saves plan p1"
