@@ -2,7 +2,7 @@ use std::path::{Component, Path};
 use std::time::SystemTime;
 
 use cclean::{
-    AI_MODELS, Approval, Disk, Group, Item, LEFTOVERS, ProtectedPaths, Target, disk_of, find_items,
+    AI_MODELS, Disk, Item, LEFTOVERS, ProtectedPaths, Target, disk_of, find_items, free_bytes,
     listed_targets,
 };
 use clap::Args;
@@ -69,11 +69,7 @@ pub fn run(args: &CheckArgs, json: bool, paths: bool) -> Result<(), CliError> {
         .collect();
     let check = Check {
         total_bytes: total_bytes(&findings.items),
-        free_bytes: checked
-            .iter()
-            .filter(|checked| checked.target.group == Group::Clean)
-            .map(|checked| bytes(&checked.items, true))
-            .sum(),
+        free_bytes: free_bytes(&findings.items),
         disk: disk_of(&session.roots.user_profile),
         skipped_dirs: findings.skipped_dirs,
         targets: checked,
@@ -98,14 +94,6 @@ fn total_bytes(items: &[Item]) -> u64 {
         .iter()
         .copied()
         .chain(others)
-        .map(|item| item.bytes)
-        .sum()
-}
-
-fn bytes(items: &[Item], free: bool) -> u64 {
-    items
-        .iter()
-        .filter(|item| (item.approval == Approval::Free) == free)
         .map(|item| item.bytes)
         .sum()
 }

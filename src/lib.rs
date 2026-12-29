@@ -23,6 +23,7 @@ pub mod roots;
 pub mod scan;
 pub mod startup;
 pub mod state;
+pub mod status;
 pub mod target;
 pub mod undo;
 
@@ -44,7 +45,7 @@ pub use debloat::{
     SettingChange, SettingsListing, SettingsRegistry, StoreApp, Topic, Value, list_settings,
     list_store_apps, package_of, setting, store_app,
 };
-pub use disk::{Disk, disk_of};
+pub use disk::{Disk, Drive, disk_of};
 pub use elevate::{CopyError, Order, carry_out};
 pub use history::{
     ChangedSetting, ChangedStartup, History, ItemResult, RemovedApp, RemovedStoreApp, Run, RunItem,
@@ -62,6 +63,10 @@ pub use roots::{MissingEnvVar, Roots};
 pub use scan::{Findings, Progress, find_items};
 pub use startup::{StartupEntry, StartupList, StartupSource, StartupState, list_startup};
 pub use state::{StateError, StateFolder};
+pub use status::{
+    Finding, Health, Kind, Memory, Parts, PhysicalDisk, StartupCount, Status, free_bytes,
+    read_status,
+};
 pub use target::{
     AI_MODELS, APPS, Approval, ApprovalRule, COMPONENT_CLEANUP, Effect, FLUSH_DNS, Group,
     ICON_CACHE, Item, LEFTOVERS, MEMORY, ModelUse, OLD_INSTALLERS, PlannedApp, PlannedStartup,

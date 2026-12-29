@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 pub(crate) use self::close::close;
-pub(crate) use self::processes::Process;
-use self::processes::{memory_of_this_pc, own_process, processes, wsl_bytes};
+pub(crate) use self::processes::{Process, memory_of_this_pc};
+use self::processes::{own_process, processes, wsl_bytes};
 use crate::approve::Place;
 use crate::clean::{lies_in, running_models};
 use crate::models::{ProcessError, paths_match};

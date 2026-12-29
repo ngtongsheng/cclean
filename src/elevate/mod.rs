@@ -23,6 +23,7 @@ use crate::plan::PlanHash;
 use crate::target::{Item, STARTUP_PC};
 
 pub use copy::{CopyError, Order, carry_out};
+pub(crate) use repairs::waits_for_restart;
 
 /// The hidden command that the copy runs.
 const COMMAND: &str = "elevated";
