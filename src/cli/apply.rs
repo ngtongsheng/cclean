@@ -142,6 +142,7 @@ mod tests {
             recycle_bin: cclean::RecycleBin::None,
             windows: None,
             processes: || Ok(Vec::new()),
+            apps: cclean::AppRegistry::None,
         };
         let model = roots.user_profile.join("ai").join("Name.gguf");
         let gone = roots.user_profile.join("ai").join("Gone.gguf");

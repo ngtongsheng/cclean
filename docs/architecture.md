@@ -8,6 +8,9 @@
 - `src/cli/mod.rs`: clap definitions (`Cli`, `Command`), global `--json`, dispatch, JSON/text error documents, exit codes `0`/`1`/`2`/`3` (something waits for a yes).
 - `src/cli/check.rs`: `check [target...]`; every target or the named ones with their items (listed in text when named), a model inside a checked cache counted once, `total_bytes`, `free_bytes` (what `run` would clean), the size of the drive of the user profile and `skipped_dirs`. Changes nothing.
 - `src/cli/list.rs`: `list`; the targets, without looking for files.
+- `src/cli/apps.rs`: `apps`; the installed programs that may be offered, and how many were left out. Changes nothing.
+- `src/apps/registry.rs`: the only file that knows the registry keys of installed programs (three on the PC, the same three below a test key in a test home).
+- `src/apps/listing.rs`: which entries are offered, which are entertainment and which are not for removal; no disk, no registry.
 - `src/cli/action.rs`: `run` and `clean [target...] [--item <path>] [--repoint-to <model>]`. In a terminal they show the plan and ask. With `--json` or without a terminal they apply free items at once; `clean <target...>` asks the owner about its ask items in a plan of their own, while `run` and `clean` without a target select only free items and never ask.
 - `src/cli/plan.rs`: `plan run` and `plan clean`; saves a plan and changes nothing.
 - `src/cli/apply.rs`: `apply <plan>`, and the step that runs a plan for `run` and `clean`; exit 1 with the report on stdout when an item failed.

@@ -1,6 +1,7 @@
 pub mod apply;
 mod apply_models;
 pub mod approve;
+pub mod apps;
 pub mod big;
 pub mod clean;
 pub mod disk;
@@ -20,6 +21,7 @@ pub use approve::{
     Place, QuestionState, TICKET_VARIABLE, Ticket, Window, WindowLock, decline, hold_window,
     make_ticket, open_window, question_state, take_ticket, waiting_plans,
 };
+pub use apps::{AppEntry, AppRegistry, Listing, Offer, RegistryError, list_apps, offer, test_key};
 pub use big::{BigFile, BigReport, ParseSizeError, find_big_files, parse_size};
 pub use clean::ProtectedPaths;
 pub use disk::{Disk, disk_of};

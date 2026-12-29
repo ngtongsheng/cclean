@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use cclean::{
-    AI_MODELS, Approval, Effect, Item, ItemResult, LauncherUpdate, ModelCleanReport,
+    AI_MODELS, Approval, Effect, Item, ItemResult, LauncherUpdate, Listing, ModelCleanReport,
     OLD_INSTALLERS, Plan, ProtectedPaths, Run, RunItem, RunState, Target, targets,
 };
 
@@ -109,6 +109,31 @@ fn details(item: &Item) -> Vec<String> {
 
 fn path_line(bytes: u64, path: &Path) -> String {
     format!("{:>9}  {}", human_bytes(bytes), path.display())
+}
+
+/// Size and name of each app, and how many were left out without naming them.
+pub fn apps(listing: &Listing, paths: bool, paint: Paint) -> String {
+    let mut text = String::new();
+    if listing.apps.is_empty() {
+        text.push_str("No apps to list.\n");
+    } else {
+        let total = listing.apps.iter().filter_map(|app| app.bytes).sum();
+        let heading = format!("Installed apps  {}", human_bytes(total));
+        text.push_str(&format!("{}\n", paint.heading(&heading)));
+        for app in &listing.apps {
+            let size = app.bytes.map_or_else(|| "unknown".to_owned(), human_bytes);
+            let name = one_line(app.name.as_deref().unwrap_or_default());
+            text.push_str(&format!("  {size:>9}  {name}\n"));
+            if paths {
+                text.push_str(&format!("             {}\n", one_line(&app.id)));
+            }
+        }
+    }
+    text.push_str(&format!(
+        "\nNot listed: {} entertainment, {} system parts and drivers.\n",
+        listing.entertainment, listing.system
+    ));
+    text
 }
 
 /// That a plan waits, and who answers it.

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::approve::Place;
 use crate::approve::launch::system_root;
+use crate::apps::{AppRegistry, test_key};
 use crate::models::{ProcessList, running_model_paths};
 use crate::recycle_bin::RecycleBin;
 
@@ -20,6 +21,8 @@ pub struct Roots {
     pub windows: Option<PathBuf>,
     /// Which models running programs use.
     pub processes: ProcessList,
+    /// `None` until `locate_folders` knows where cclean runs.
+    pub apps: AppRegistry,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +56,7 @@ impl Roots {
             recycle_bin: RecycleBin::None,
             windows: None,
             processes: running_model_paths,
+            apps: AppRegistry::None,
         })
     }
 
@@ -63,6 +67,7 @@ impl Roots {
             Place::Pc => {
                 self.recycle_bin = RecycleBin::Pc;
                 self.windows = system_root().ok();
+                self.apps = AppRegistry::Pc;
                 if let Some(downloads) = moved_downloads(&self.user_profile) {
                     self.downloads = downloads;
                 }
@@ -70,10 +75,12 @@ impl Roots {
             Place::TestHome(home) => {
                 self.recycle_bin = RecycleBin::Folder(home.join("RecycleBin"));
                 self.windows = Some(home.join("Windows"));
+                self.apps = AppRegistry::TestKey(test_key(home));
             }
             Place::MovedState => {
                 self.recycle_bin = RecycleBin::None;
                 self.windows = None;
+                self.apps = AppRegistry::None;
             }
         }
     }
