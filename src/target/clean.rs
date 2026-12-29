@@ -1,6 +1,6 @@
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use super::build_proof::BuildFolder;
 use super::cache_folders::{browser_caches, cargo_registry, editor_caches};
 use super::{ApprovalRule, Effect, Group, Target};
 use crate::roots::Roots;
@@ -11,11 +11,9 @@ pub const AI_MODELS: &str = "ai-models";
 /// Proves that admin items work. See `docs/debt.md`.
 pub(crate) const ADMIN_TEST: &str = "admin-test";
 
-const CARGO_TARGET_DIR: &str = "target";
-
 const TEMP_SKIP_CHILD_DIRS: &[&str] = &["claude", "opencode"];
 
-pub(super) const TARGETS: [Target; 17] = [
+pub(super) const TARGETS: [Target; 20] = [
     Target {
         id: "temp",
         group: Group::Clean,
@@ -171,6 +169,39 @@ pub(super) const TARGETS: [Target; 17] = [
         rule: ApprovalRule::FreeWhenOld,
     },
     Target {
+        id: "next-build",
+        group: Group::Clean,
+        title: "Next.js build dirs",
+        why: "Next.js projects build these files from their source code, and the next build makes them again.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::FreeWhenOld,
+    },
+    Target {
+        id: "python-venv",
+        group: Group::Clean,
+        title: "Python environments",
+        why: "Python projects keep their downloaded packages here, and installing the project again brings them back.",
+        effect: Effect::CannotUndo,
+        undo: false,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::Ask(INSTALL_AGAIN),
+    },
+    Target {
+        id: "build-output",
+        group: Group::Clean,
+        title: "Build output dirs",
+        why: "Projects put the result of a build in these dist and build folders, and building the project again brings them back.",
+        effect: Effect::CannotUndo,
+        undo: false,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::Ask(BUILD_AGAIN),
+    },
+    Target {
         id: "pnpm-store",
         group: Group::Clean,
         title: "pnpm store",
@@ -207,6 +238,11 @@ pub(super) const TARGETS: [Target; 17] = [
 
 const MODEL_GONE: &str = "A model is deleted for good, and getting it back means a large download.";
 
+const INSTALL_AGAIN: &str = "The project does not run without it until you install the project again, which brings it back.";
+
+const BUILD_AGAIN: &str =
+    "You may still use this build, and only building the project again brings it back.";
+
 const DOWNLOAD_AGAIN: &str =
     "A program may still use these files, and getting them back means a large download.";
 
@@ -218,7 +254,7 @@ pub enum Source {
     },
     Nested {
         roots: Vec<PathBuf>,
-        dir_name: &'static str,
+        kind: BuildFolder,
     },
     /// Several folders, each its own item: those that are there now.
     Folders {
@@ -260,20 +296,6 @@ pub(crate) fn tool_cache(target: &Target) -> Option<ToolCache> {
         }),
         _ => None,
     }
-}
-
-/// Whether the directory at `path` is one a nested target may delete. A folder that is only
-/// named `target` can hold source files, so it also needs proof that Cargo made it.
-pub(crate) fn is_nested_match(dir_name: &str, path: &Path) -> bool {
-    path.file_name() == Some(OsStr::new(dir_name))
-        && (dir_name != CARGO_TARGET_DIR || is_cargo_output(path))
-}
-
-fn is_cargo_output(path: &Path) -> bool {
-    path.parent()
-        .is_some_and(|parent| parent.join("Cargo.toml").is_file())
-        || path.join("CACHEDIR.TAG").is_file()
-        || path.join(".rustc_info.json").is_file()
 }
 
 fn dev_search_roots(roots: &Roots) -> Vec<PathBuf> {
@@ -333,11 +355,23 @@ pub fn source(target: &Target, roots: &Roots) -> Option<Source> {
         }),
         "cargo-target" => Some(Source::Nested {
             roots: dev_search_roots(roots),
-            dir_name: CARGO_TARGET_DIR,
+            kind: BuildFolder::CargoTarget,
         }),
         "node-modules" => Some(Source::Nested {
             roots: dev_search_roots(roots),
-            dir_name: "node_modules",
+            kind: BuildFolder::NodeModules,
+        }),
+        "next-build" => Some(Source::Nested {
+            roots: dev_search_roots(roots),
+            kind: BuildFolder::Next,
+        }),
+        "python-venv" => Some(Source::Nested {
+            roots: dev_search_roots(roots),
+            kind: BuildFolder::PythonVenv,
+        }),
+        "build-output" => Some(Source::Nested {
+            roots: dev_search_roots(roots),
+            kind: BuildFolder::Output,
         }),
         ADMIN_TEST => Some(Source::Thing {
             name: r"HKLM\SOFTWARE",

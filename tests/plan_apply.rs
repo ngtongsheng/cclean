@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 use shared_roots::roots;
 use tempfile::TempDir;
 
+#[path = "common/git.rs"]
+mod git;
 #[path = "common/roots.rs"]
 mod shared_roots;
 
@@ -248,6 +250,34 @@ fn a_file_still_open_for_writing_counts_as_changed() {
     assert!(log.exists() && build.exists(), "{run:?}");
     assert_eq!(entry(&run, &log).result, ItemResult::Skipped);
     drop(writers);
+}
+
+#[test]
+fn a_dist_folder_goes_only_while_git_tracks_nothing_in_it() {
+    let home = Home::new();
+    let project = home.roots.user_profile.join("projects/web");
+    let file = home.profile("projects/web/dist/deep/a.js");
+    fs::write(
+        project.join("package.json"),
+        r#"{"scripts":{"build":"vite build"}}"#,
+    )
+    .unwrap();
+    fs::write(project.join(".gitignore"), "dist/\n").unwrap();
+    git::git(&project, &["init", "-q"]);
+
+    let plan = home.plan(&["build-output"]);
+    assert_eq!(plan.items.len(), 1);
+    git::git(&project, &["add", "-f", "dist/deep/a.js"]);
+    let run = home.apply(&plan, home.yes(&plan));
+    assert_eq!(run.items[0].result, ItemResult::Skipped, "{run:?}");
+    assert!(file.exists());
+
+    git::git(&project, &["rm", "-q", "--cached", "dist/deep/a.js"]);
+    let plan = home.plan(&["build-output"]);
+    let run = home.apply(&plan, home.yes(&plan));
+    assert_eq!(run.state, RunState::Done, "{run:?}");
+    assert!(!project.join("dist").exists());
+    assert!(project.join("package.json").exists());
 }
 
 #[test]

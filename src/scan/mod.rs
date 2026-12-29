@@ -14,7 +14,7 @@ use crate::target::{AI_MODELS, Item, ModelUse, Source, Target, approval, source,
 
 pub(crate) use links::{is_link, is_link_entry};
 pub(crate) use walk::is_skip_child_dir;
-use walk::{FolderSize, NestedName};
+use walk::{FolderSize, NestedKind};
 
 /// What a scan found, in the order of `targets()` and then by path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +47,7 @@ enum Search {
     /// All nested targets together, so that the project folders are read once.
     Nested {
         roots: Vec<PathBuf>,
-        names: Vec<NestedName>,
+        kinds: Vec<NestedKind>,
     },
     Models {
         target: &'static Target,
@@ -160,7 +160,7 @@ fn item(found: &Found, now: SystemTime) -> Item {
 fn searches(roots: &Roots, ids: &[&str]) -> Vec<Search> {
     let mut searches = Vec::new();
     let mut nested_roots = Vec::new();
-    let mut names = Vec::new();
+    let mut kinds = Vec::new();
     for target in targets() {
         let chosen = ids.contains(&target.id);
         if target.id == AI_MODELS && chosen {
@@ -186,13 +186,13 @@ fn searches(roots: &Roots, ids: &[&str]) -> Vec<Search> {
                 paths,
                 unreadable_dirs,
             }),
-            Some(Source::Nested { roots, dir_name }) => {
+            Some(Source::Nested { roots, kind }) => {
                 if chosen {
                     nested_roots.extend(roots);
                 }
-                names.push(NestedName {
+                kinds.push(NestedKind {
                     target,
-                    dir_name,
+                    kind,
                     chosen,
                 });
             }
@@ -207,7 +207,7 @@ fn searches(roots: &Roots, ids: &[&str]) -> Vec<Search> {
     if !nested_roots.is_empty() {
         searches.push(Search::Nested {
             roots: nested_roots,
-            names,
+            kinds,
         });
     }
     searches
@@ -245,17 +245,17 @@ impl Search {
                 }
                 result
             }
-            Self::Nested { roots, names } => {
-                let (folders, unreadable_dirs) = walk::find_nested(&roots, &names);
+            Self::Nested { roots, kinds } => {
+                let (folders, unreadable_dirs) = walk::find_nested(&roots, &kinds);
                 let inside: u64 = folders
                     .iter()
                     .map(|folder| folder.size.unreadable_dirs)
                     .sum();
                 SearchResult {
-                    finished: names
+                    finished: kinds
                         .iter()
-                        .filter(|name| name.chosen)
-                        .map(|name| name.target)
+                        .filter(|kind| kind.chosen)
+                        .map(|kind| kind.target)
                         .collect(),
                     found: folders
                         .into_iter()

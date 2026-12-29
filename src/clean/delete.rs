@@ -8,7 +8,7 @@ use crate::clean::protect::{ProtectedPaths, normalize_path};
 use crate::roots::Roots;
 use crate::scan::{is_link, is_skip_child_dir};
 use crate::state::is_in_use;
-use crate::target::{DeleteOrder, Source, Target, is_nested_match, source, tool_cache};
+use crate::target::{BuildFolder, DeleteOrder, Source, Target, source, tool_cache};
 
 pub(super) const PROTECTED_MESSAGE: &str = "protected path";
 
@@ -143,10 +143,10 @@ pub(crate) fn delete_target(
         }
         Some(Source::Nested {
             roots: search_roots,
-            dir_name,
+            kind,
         }) => {
             for path in planned_paths {
-                delete_nested(path, &search_roots, dir_name, deletion);
+                delete_nested(path, &search_roots, kind, deletion);
             }
         }
         Some(Source::Thing { .. }) | None => {}
@@ -218,7 +218,7 @@ fn delete_root_children(
 fn delete_nested(
     path: &Path,
     search_roots: &[PathBuf],
-    dir_name: &str,
+    kind: BuildFolder,
     deletion: &mut Deletion<'_>,
 ) {
     if deletion.protected.protects(path) {
@@ -249,7 +249,7 @@ fn delete_nested(
         deletion.refuse(path, "path is not a directory");
         return;
     }
-    if !is_nested_match(dir_name, path) {
+    if !kind.is_proven(path) {
         deletion.refuse(path, "directory does not match the category");
         return;
     }

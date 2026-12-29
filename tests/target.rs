@@ -83,8 +83,21 @@ fn downloaded_models_always_ask() {
 }
 
 #[test]
+fn what_a_person_may_still_use_asks_at_any_age_and_says_what_brings_it_back() {
+    for (id, words) in [
+        ("python-venv", "install the project again"),
+        ("build-output", "building the project again"),
+    ] {
+        let target = target(id);
+        assert_eq!(target.effect, Effect::CannotUndo, "{id}");
+        let text = reason(approval(target, Some(now() - DAY * 400), now()));
+        assert!(text.contains(words), "{id}: {text}");
+    }
+}
+
+#[test]
 fn build_output_is_free_from_exactly_seven_days() {
-    for id in ["cargo-target", "node-modules"] {
+    for id in ["cargo-target", "node-modules", "next-build"] {
         let target = target(id);
         let week_ago = now() - DAY * 7;
         assert_eq!(approval(target, Some(week_ago), now()), Approval::Free);
@@ -108,7 +121,7 @@ fn young_build_output_names_its_age() {
 
 #[test]
 fn build_output_of_unknown_or_future_age_asks() {
-    for id in ["cargo-target", "node-modules"] {
+    for id in ["cargo-target", "node-modules", "next-build"] {
         let target = target(id);
         assert!(reason(approval(target, None, now())).contains("unknown"));
         assert!(reason(approval(target, Some(now() + SECOND), now())).contains("future"));

@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use jwalk::rayon::{self, Scope};
 
 use super::links::is_link;
-use crate::target::{Target, is_nested_match};
+use crate::target::{BuildFolder, Target};
 
 /// What the files below one folder add up to.
 #[derive(Debug, Default)]
@@ -33,10 +33,10 @@ impl FolderSize {
     }
 }
 
-/// A folder name to look for in the project folders.
-pub(super) struct NestedName {
+/// A kind of folder to look for in the project folders.
+pub(super) struct NestedKind {
     pub target: &'static Target,
-    pub dir_name: &'static str,
+    pub kind: BuildFolder,
     /// False for a target that was not chosen: its folders are passed over, because what is
     /// inside them belongs to it.
     pub chosen: bool,
@@ -49,7 +49,7 @@ pub(super) struct NestedFolder {
 }
 
 struct NestedSearch<'a> {
-    names: &'a [NestedName],
+    kinds: &'a [NestedKind],
     found: Mutex<Vec<(&'static Target, PathBuf, SharedSize)>>,
     unreadable_dirs: AtomicU64,
 }
@@ -67,11 +67,11 @@ pub(super) fn measure(dir: &Path, skip_child_dirs: &'static [&'static str]) -> F
     std::mem::take(&mut *size.lock().expect(PANICKED))
 }
 
-/// Reads the folders below `roots` once and measures every folder that matches one of `names`.
+/// Reads the folders below `roots` once and measures every folder that is proven to be one of `kinds`.
 /// Also returns how many folders outside of these could not be read.
-pub(super) fn find_nested(roots: &[PathBuf], names: &[NestedName]) -> (Vec<NestedFolder>, u64) {
+pub(super) fn find_nested(roots: &[PathBuf], kinds: &[NestedKind]) -> (Vec<NestedFolder>, u64) {
     let search = NestedSearch {
-        names,
+        kinds,
         found: Mutex::default(),
         unreadable_dirs: AtomicU64::new(0),
     };
@@ -127,16 +127,16 @@ fn spawn_search<'s>(scope: &Scope<'s>, dir: PathBuf, search: &'s NestedSearch<'s
                 return;
             }
             let path = entry.path();
-            let name = search
-                .names
+            let nested = search
+                .kinds
                 .iter()
-                .find(|name| is_nested_match(name.dir_name, &path));
-            match name {
+                .find(|nested| nested.kind.is_proven(&path));
+            match nested {
                 None => spawn_search(scope, path, search),
-                Some(name) if name.chosen => {
+                Some(nested) if nested.chosen => {
                     let size = SharedSize::default();
                     search.found.lock().expect(PANICKED).push((
-                        name.target,
+                        nested.target,
                         path.clone(),
                         Arc::clone(&size),
                     ));

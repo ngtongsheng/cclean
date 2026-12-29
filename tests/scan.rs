@@ -6,6 +6,8 @@ use cclean::{Approval, Findings, Item, Roots, find_items, listed_targets};
 use shared_roots::roots;
 use tempfile::TempDir;
 
+#[path = "common/git.rs"]
+mod git;
 #[path = "common/roots.rs"]
 mod shared_roots;
 
@@ -143,6 +145,162 @@ fn newest_file_decides_whether_build_output_is_free() {
     let node = items(&findings, "node-modules");
     assert_eq!(node[0].newest, None);
     assert!(matches!(node[0].approval, Approval::Ask { .. }));
+}
+
+const BUILD_SCRIPT: &str = r#"{"scripts":{"build":"vite build"}}"#;
+
+impl Fixture {
+    fn write_text(&self, relative: &str, text: &str) -> PathBuf {
+        let path = self.write_profile(relative, 0);
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// A git repository with a build script that ignores `dist` and `build`.
+    fn web_project(&self, name: &str) -> PathBuf {
+        self.write_text(&format!("projects/{name}/package.json"), BUILD_SCRIPT);
+        self.write_text(&format!("projects/{name}/.gitignore"), "dist/\nbuild/\n");
+        let project = self.roots.user_profile.join("projects").join(name);
+        git::git(&project, &["init", "-q"]);
+        project
+    }
+
+    /// Paths of what is found for `target`, relative to the projects folder.
+    fn found(&self, target: &str) -> Vec<String> {
+        let projects = self.roots.user_profile.join("projects");
+        find_items(&self.roots, &[target], now(), |_| {})
+            .items
+            .iter()
+            .map(|item| item.path.strip_prefix(&projects).unwrap())
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect()
+    }
+}
+
+#[test]
+fn ignored_build_output_is_found_and_asks_at_any_age() {
+    let fixture = Fixture::new();
+    fixture.web_project("web");
+    set_age(
+        &fixture.write_profile("projects/web/dist/a.js", 10),
+        DAY * 90,
+    );
+    fixture.write_profile("projects/web/build/b.js", 20);
+    let python = fixture.web_project("python");
+    fs::remove_file(python.join("package.json")).unwrap();
+    fixture.write_profile("projects/python/pyproject.toml", 0);
+    fixture.write_profile("projects/python/dist/p.whl", 30);
+
+    let findings = find_items(&fixture.roots, &["build-output"], now(), |_| {});
+    let sizes: Vec<u64> = findings.items.iter().map(|item| item.bytes).collect();
+    assert_eq!(sizes, [30, 20, 10]);
+    for item in &findings.items {
+        assert!(matches!(item.approval, Approval::Ask { .. }), "{item:?}");
+    }
+}
+
+#[test]
+fn a_dist_or_build_folder_without_every_proof_is_no_item() {
+    let fixture = Fixture::new();
+
+    let tracked = fixture.web_project("tracked");
+    fixture.write_profile("projects/tracked/dist/a.js", 1);
+    fixture.write_profile("projects/tracked/dist/deep/mine.js", 1);
+    git::git(&tracked, &["add", "-f", "dist/deep/mine.js"]);
+
+    fixture.web_project("not-ignored");
+    fixture.write_text("projects/not-ignored/.gitignore", "other/\n");
+    fixture.write_profile("projects/not-ignored/dist/a.js", 1);
+
+    fixture.write_text("projects/no-repo/package.json", BUILD_SCRIPT);
+    fixture.write_text("projects/no-repo/.gitignore", "dist/\n");
+    fixture.write_profile("projects/no-repo/dist/a.js", 1);
+
+    fixture.web_project("no-script");
+    fixture.write_text("projects/no-script/package.json", r#"{"scripts":{}}"#);
+    fixture.write_profile("projects/no-script/build/a.js", 1);
+
+    fixture.web_project("own-repo");
+    fixture.write_profile("projects/own-repo/dist/a.js", 1);
+    git::git(
+        &fixture.roots.user_profile.join("projects/own-repo/dist"),
+        &["init", "-q"],
+    );
+
+    fixture.web_project("repo-inside");
+    fixture.write_profile("projects/repo-inside/build/vendor/mine/a.c", 1);
+    git::git(
+        &fixture
+            .roots
+            .user_profile
+            .join("projects/repo-inside/build/vendor/mine"),
+        &["init", "-q"],
+    );
+
+    assert_eq!(fixture.found("build-output"), Vec::<String>::new());
+}
+
+/// Windows does not tell `Dist` from `dist`, but the index of git does.
+#[cfg(windows)]
+#[test]
+fn a_file_tracked_in_another_spelling_of_the_folder_counts() {
+    let fixture = Fixture::new();
+    let project = fixture.web_project("web");
+    fixture.write_profile("projects/web/Dist/mine.js", 1);
+    git::git(&project, &["add", "-f", "Dist/mine.js"]);
+    fs::rename(project.join("Dist"), project.join("moved")).unwrap();
+    fs::rename(project.join("moved"), project.join("dist")).unwrap();
+
+    assert_eq!(fixture.found("build-output"), Vec::<String>::new());
+}
+
+#[test]
+fn a_real_build_folder_inside_an_unproven_one_is_found() {
+    let fixture = Fixture::new();
+    fixture.write_profile("projects/app/build/tool/.next/a.js", 1);
+    fixture.write_profile("projects/app/build/tool/package.json", 1);
+
+    assert_eq!(fixture.found("next-build"), ["app/build/tool/.next"]);
+}
+
+#[test]
+fn a_python_environment_needs_its_mark_and_a_dependency_file() {
+    let fixture = Fixture::new();
+    for file in ["pyproject.toml", "requirements.txt", "setup.py", "Pipfile"] {
+        fixture.write_profile(&format!("projects/{file}-app/{file}"), 0);
+        fixture.write_profile(&format!("projects/{file}-app/.venv/pyvenv.cfg"), 1);
+    }
+    fixture.write_profile("projects/no-mark/pyproject.toml", 0);
+    fixture.write_profile("projects/no-mark/.venv/a.py", 1);
+    fixture.write_profile("projects/no-file/.venv/pyvenv.cfg", 1);
+
+    assert_eq!(
+        fixture.found("python-venv"),
+        [
+            "Pipfile-app/.venv",
+            "pyproject.toml-app/.venv",
+            "requirements.txt-app/.venv",
+            "setup.py-app/.venv"
+        ]
+    );
+}
+
+#[test]
+fn a_next_build_is_free_when_old_and_needs_a_package_file() {
+    let fixture = Fixture::new();
+    for (project, age) in [("old", DAY * 8), ("today", Duration::ZERO)] {
+        fixture.write_profile(&format!("projects/{project}/package.json"), 0);
+        set_age(
+            &fixture.write_profile(&format!("projects/{project}/.next/a.js"), 1),
+            age,
+        );
+    }
+    fixture.write_profile("projects/plain/.next/a.js", 1);
+
+    let findings = find_items(&fixture.roots, &["next-build"], now(), |_| {});
+    assert_eq!(findings.items.len(), 2);
+    assert_eq!(findings.items[0].approval, Approval::Free);
+    assert!(matches!(findings.items[1].approval, Approval::Ask { .. }));
 }
 
 #[test]

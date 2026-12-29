@@ -1,4 +1,5 @@
 mod approval;
+mod build_proof;
 mod cache_folders;
 mod clean;
 
@@ -8,8 +9,9 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 pub use approval::{Approval, approval};
+pub use build_proof::BuildFolder;
 pub use clean::AI_MODELS;
-pub(crate) use clean::{ADMIN_TEST, DeleteOrder, is_nested_match, tool_cache};
+pub(crate) use clean::{ADMIN_TEST, DeleteOrder, tool_cache};
 pub use clean::{Source, source};
 
 /// Something cclean knows how to deal with. It need not be a folder.
