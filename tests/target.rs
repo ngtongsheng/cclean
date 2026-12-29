@@ -156,6 +156,7 @@ fn json_has_the_agreed_fields() {
         approval: Approval::Free,
         model: None,
         autostart: None,
+        change: Vec::new(),
         app: None,
     };
     let ask = Item {

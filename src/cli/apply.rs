@@ -30,7 +30,7 @@ pub fn run(args: &ApplyArgs, json: bool, paths: bool) -> Result<(), CliError> {
     }
     // A used, old or declined plan is refused before any window opens.
     look_at(&session, &plan)?;
-    let asked = answer::ask(&session, plan);
+    let asked = answer::ask(&session, plan, paths);
     answer::finish(None, asked, json, paths)
 }
 
@@ -108,7 +108,10 @@ pub fn with_progress(
         consent,
         SystemTime::now(),
         |run| {
-            line.show(&format!("Cleaning: {} freed", human_bytes(run.freed_bytes)));
+            line.show(&match run.freed_bytes {
+                0 => "Working".to_owned(),
+                bytes => format!("Cleaning: {} freed", human_bytes(bytes)),
+            });
         },
     )
 }

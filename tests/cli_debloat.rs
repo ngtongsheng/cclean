@@ -1,4 +1,4 @@
-//! `debloat`, the list of Windows settings that can go off.
+//! `debloat`: the list of Windows settings that can go off, and turning them off after a yes.
 #![cfg(windows)]
 
 #[allow(dead_code)]
@@ -8,25 +8,99 @@ mod common;
 #[path = "common/apps.rs"]
 mod test_apps;
 
-use std::fs;
+#[path = "common/roots.rs"]
+mod shared_roots;
 
-use cclean::{Hive, SETTINGS, Value, test_key};
-use common::{Home, expect, json, text};
-use serde_json::Value as Json;
+use std::fs;
+use std::path::Path;
+use std::time::SystemTime;
+
+use cclean::{
+    Consent, Hive, OldValue, Place, ProtectedPaths, SETTINGS, StateFolder, TICKET_VARIABLE, Value,
+    Workplace, apply, make_ticket, plan_hash, read_plan, test_key,
+};
+use common::{Home, asked, expect, json, text};
+use serde_json::{Value as Json, json as value};
 use test_apps::TestApps;
 use winreg::RegKey;
-use winreg::enums::HKEY_CURRENT_USER;
+use winreg::enums::{HKEY_CURRENT_USER, KEY_ALL_ACCESS, REG_OPTION_VOLATILE};
 
-fn set<T: winreg::types::ToRegValue>(home: &Home, value: &Value, data: &T) {
+const ADVERTISING: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo";
+const RULES: &str = r"HKCU\Software\Microsoft\Siuf\Rules";
+
+/// The path of `value` in the registry of the test home.
+fn key_of(home: &Home, value: &Value) -> String {
     let hive = match value.hive {
         Hive::User => "HKCU",
         Hive::Machine => "HKLM",
     };
     let test = test_key(&fs::canonicalize(home.dir.path()).unwrap());
+    format!(r"{test}\{hive}\{}", value.key)
+}
+
+fn set<T: winreg::types::ToRegValue>(home: &Home, value: &Value, data: &T) {
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
-        .create_subkey(format!(r"{test}\{hive}\{}", value.key))
+        .create_subkey(key_of(home, value))
         .unwrap();
     key.set_value(value.name, data).unwrap();
+}
+
+/// The numbers of a setting as they are now, `None` for a missing value.
+fn numbers(home: &Home, id: &str) -> Vec<Option<u32>> {
+    let number = |value: &Value| {
+        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(key_of(home, value));
+        key.and_then(|key| key.get_value(value.name)).ok()
+    };
+    values(id).iter().map(number).collect()
+}
+
+/// Makes this key of the test home one that is gone after a restart. Windows refuses to make a
+/// lasting key below such a key, so cclean cannot write there.
+fn refuse_new_keys_below(home: &Home, path: &str) {
+    let test = test_key(&fs::canonicalize(home.dir.path()).unwrap());
+    RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey_with_options_flags(
+            format!(r"{test}\HKCU\{path}"),
+            REG_OPTION_VOLATILE,
+            KEY_ALL_ACCESS,
+        )
+        .unwrap();
+}
+
+/// What the owner types in the yes window.
+fn answers(home: &Home, typed: &str) {
+    let folder = home.dir.path().join("stand-ins");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("answer.txt"), format!("{typed}\n")).unwrap();
+}
+
+/// Saves a plan that turns these settings off.
+fn plan(home: &Home, ids: &[&str]) -> String {
+    let args = [&["plan", "debloat", "--json"], ids].concat();
+    let plan = json(&home.run(&args), 0);
+    plan["plan"].as_str().unwrap().to_owned()
+}
+
+/// Changes the file of a saved plan.
+fn edit_plan(home: &Home, plan: &str, change: impl Fn(&mut Json)) {
+    let path = home.state().join("plans").join(format!("{plan}.json"));
+    let mut saved: Json = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    change(&mut saved);
+    fs::write(&path, saved.to_string()).unwrap();
+}
+
+/// Applies the plan, which the owner answers with yes. Returns its run.
+fn yes(home: &Home, plan: &str) -> Json {
+    answers(home, "yes");
+    asked(&home.run(&["apply", plan, "--json"]), 3);
+    let question = json(&home.run(&["history", plan, "--json"]), 0);
+    let run = question["run"].as_str().unwrap();
+    json(&home.run(&["history", run, "--json"]), 0)
+}
+
+fn usage_error(home: &Home, args: &[&str]) -> String {
+    let doc = json(&home.run(&[args, &["--json"]].concat()), 2);
+    doc["error"]["message"].as_str().unwrap().to_owned()
 }
 
 fn values(id: &str) -> &'static [Value] {
@@ -177,4 +251,390 @@ fn check_and_clean_never_take_a_setting() {
         assert!(!check.contains(&id), "{id}");
         assert!(list.contains(&id), "{id}");
     }
+}
+
+#[test]
+fn naming_a_setting_asks_and_changes_nothing() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    set(&home, &values("advertising-id")[0], &1_u32);
+
+    let args = ["debloat", "advertising-id", "advertising-id", "--json"];
+    let doc = asked(&home.run(&args), 3);
+
+    assert_eq!(
+        doc["asked"]["items"],
+        value!([{
+            "target": "advertising-id",
+            "path": "Advertising id for apps",
+            "bytes": 0,
+            "approval": "ask",
+            "reason": "It changes a setting of Windows.",
+            "change": [{"key": ADVERTISING, "name": "Enabled", "from": 1, "to": 0}],
+        }])
+    );
+    assert_eq!(numbers(&home, "advertising-id"), [Some(1)]);
+    let history = json(&home.run(&["history", "--json"]), 0);
+    assert_eq!(history["runs"], value!([]));
+}
+
+#[test]
+fn after_yes_the_values_are_off_and_the_run_has_the_old_ones() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let [first, second, _] = values("typing-data") else {
+        panic!("typing-data has three values");
+    };
+    set(&home, first, &"1");
+    set(&home, second, &1_u32);
+
+    let run = yes(&home, &plan(&home, &["typing-data"]));
+
+    assert_eq!(run["state"], "done");
+    assert_eq!(run["freed_bytes"], 0);
+    assert_eq!(run["items"][0]["result"], "done", "{run}");
+    let personalization = r"HKCU\Software\Microsoft\InputPersonalization";
+    // The second one was off already.
+    assert_eq!(
+        run["changed_settings"],
+        value!([{"target": "typing-data", "values": [
+            {
+                "key": r"HKCU\Software\Microsoft\Input\TIPC",
+                "name": "Enabled",
+                "from": {"type": 1, "data": [49, 0, 0, 0]},
+                "to": 0,
+            },
+            {
+                "key": personalization,
+                "name": "RestrictImplicitInkCollection",
+                "from": null,
+                "to": 1,
+            },
+        ]}])
+    );
+    assert_eq!(numbers(&home, "typing-data"), [Some(0), Some(1), Some(1)]);
+    assert_eq!(state(&debloat(&home), "typing-data"), "off");
+}
+
+#[test]
+fn the_old_values_are_saved_before_the_first_one_is_written() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let plan = plan(&home, &["suggested-apps"]);
+    let place = Place::TestHome(fs::canonicalize(home.dir.path()).unwrap());
+    let mut roots = shared_roots::roots(home.local_appdata.clone(), home.user_profile.clone());
+    roots.locate_folders(&place);
+    let state = StateFolder::new(home.dir.path());
+    let shown = plan_hash(&read_plan(&state, &plan).unwrap()).unwrap();
+    let mut seen_before = false;
+
+    apply(
+        &state,
+        Workplace {
+            roots: &roots,
+            protected: &ProtectedPaths::from_roots(&roots, &[]),
+            place: &place,
+            program: Path::new("cclean"),
+        },
+        &plan,
+        Consent::Person(shown),
+        SystemTime::now(),
+        |run| {
+            if run.items.is_empty()
+                && let [saved] = run.changed_settings.as_slice()
+            {
+                assert_eq!(saved.values.len(), 3);
+                assert!(saved.values.iter().all(|v| v.from == OldValue::Missing));
+                assert_eq!(numbers(&home, "suggested-apps"), [None; 3]);
+                seen_before = true;
+            }
+        },
+    )
+    .unwrap();
+
+    assert!(seen_before);
+    assert_eq!(numbers(&home, "suggested-apps"), [Some(0); 3]);
+}
+
+#[test]
+fn after_no_nothing_is_changed() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    answers(&home, "no");
+
+    let doc = asked(&home.run(&["debloat", "suggested-apps", "--json"]), 3);
+
+    let plan = doc["asked"]["plan"].as_str().unwrap();
+    let question = json(&home.run(&["history", plan, "--json"]), 0);
+    assert_eq!(question["state"], "no");
+    assert_eq!(numbers(&home, "suggested-apps"), [None; 3]);
+}
+
+#[test]
+fn a_setting_that_changed_after_the_plan_is_left_as_it_is() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let plan = plan(&home, &["suggested-apps"]);
+    set(&home, &values("suggested-apps")[2], &1_u32);
+
+    let run = yes(&home, &plan);
+
+    assert_eq!(run["items"][0]["result"], "skipped", "{run}");
+    let error = run["items"][0]["error"].as_str().unwrap();
+    assert!(error.contains("changed"), "{error}");
+    assert_eq!(run["changed_settings"], Json::Null);
+    assert_eq!(numbers(&home, "suggested-apps"), [None, None, Some(1)]);
+}
+
+#[test]
+fn a_plan_file_that_says_free_still_asks() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let plan = plan(&home, &["advertising-id"]);
+    edit_plan(&home, &plan, |saved| {
+        saved["items"][0]["approval"] = "free".into();
+        saved["items"][0]["reason"] = Json::Null;
+    });
+
+    asked(&home.run(&["apply", &plan, "--json"]), 3);
+
+    assert_eq!(numbers(&home, "advertising-id"), [None]);
+}
+
+#[test]
+fn a_plan_file_cannot_name_another_key_or_value() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let edits: [(&str, Json); 4] = [
+        ("key", r"HKCU\Software\Microsoft\Siuf\Rules".into()),
+        ("name", "Other".into()),
+        ("to", 7.into()),
+        ("from", 5.into()),
+    ];
+    for (field, wrong) in edits {
+        let plan = plan(&home, &["advertising-id"]);
+        edit_plan(&home, &plan, |saved| {
+            saved["items"][0]["change"][0][field] = wrong.clone();
+        });
+
+        let run = yes(&home, &plan);
+
+        assert_eq!(run["items"][0]["result"], "skipped", "{field}: {run}");
+        assert_eq!(numbers(&home, "advertising-id"), [None], "{field}");
+        assert_eq!(numbers(&home, "feedback-questions"), [None; 2], "{field}");
+    }
+}
+
+#[test]
+fn a_write_that_fails_is_told_and_the_old_values_are_saved() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    set(&home, &values("advertising-id")[0], &1_u32);
+    refuse_new_keys_below(&home, r"Software\Microsoft\Siuf");
+
+    let run = yes(
+        &home,
+        &plan(&home, &["advertising-id", "feedback-questions"]),
+    );
+
+    assert_eq!(run["state"], "partial", "{run}");
+    assert_eq!(run["items"][0]["result"], "done");
+    assert_eq!(run["items"][1]["result"], "failed");
+    let error = run["items"][1]["error"].as_str().unwrap();
+    assert!(error.contains("could not be written"), "{error}");
+    let old = &run["changed_settings"][1];
+    assert_eq!(old["target"], "feedback-questions");
+    assert_eq!(
+        old["values"][0],
+        value!({"key": RULES, "name": "NumberOfSIUFInPeriod", "from": null, "to": 0})
+    );
+    assert_eq!(numbers(&home, "advertising-id"), [Some(0)]);
+
+    let run = yes(&home, &plan(&home, &["feedback-questions"]));
+    assert_eq!(run["state"], "failed", "{run}");
+}
+
+#[test]
+fn a_setting_that_is_written_in_part_makes_the_run_partial() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    // The first value fits in this key, the other two need a new one next to it.
+    let advanced = values("start-suggestions")[0].key;
+    refuse_new_keys_below(&home, advanced);
+
+    let run = yes(&home, &plan(&home, &["start-suggestions"]));
+
+    assert_eq!(run["state"], "partial", "{run}");
+    assert_eq!(run["items"][0]["result"], "failed");
+    let old = run["changed_settings"][0]["values"].as_array().unwrap();
+    assert_eq!(old.len(), 3);
+    assert_eq!(numbers(&home, "start-suggestions"), [Some(0), None, None]);
+}
+
+#[test]
+fn a_setting_that_is_off_gives_no_item() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    set(&home, &values("advertising-id")[0], &0_u32);
+    set(&home, &values("recall")[0], &1_u32);
+
+    let run = json(
+        &home.run(&["debloat", "advertising-id", "recall", "--json"]),
+        0,
+    );
+    assert_eq!(run["state"], "done");
+    assert_eq!(run["items"], value!([]));
+    for args in [
+        &["debloat", "advertising-id"][..],
+        &["plan", "debloat", "advertising-id"],
+    ] {
+        let output = home.run(args);
+        expect(&output, 0);
+        let said = text(&output);
+        assert!(said.contains("Off already: advertising-id."), "{said}");
+    }
+
+    let args = [
+        "plan",
+        "debloat",
+        "advertising-id",
+        "explorer-ads",
+        "--json",
+    ];
+    let plan = json(&home.run(&args), 0);
+    let items = plan["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["target"], "explorer-ads");
+}
+
+#[test]
+fn an_unknown_or_an_admin_setting_is_a_usage_error() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+
+    for args in [
+        &["debloat", "advertising"][..],
+        &["plan", "debloat", "advertising"],
+    ] {
+        let message = usage_error(&home, args);
+        assert!(message.contains("\"advertising-id\""), "{message}");
+    }
+    let message = usage_error(&home, &["debloat", "advertising-id", "recall"]);
+    assert!(message.contains("admin rights"), "{message}");
+}
+
+#[test]
+fn a_plan_file_with_an_admin_setting_changes_nothing() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let plan = plan(&home, &["advertising-id"]);
+    edit_plan(&home, &plan, |saved| {
+        saved["items"][0]["target"] = "recall".into();
+    });
+
+    let run = yes(&home, &plan);
+
+    assert_eq!(run["state"], "failed", "{run}");
+    let error = run["items"][0]["error"].as_str().unwrap();
+    assert!(error.contains("admin rights"), "{error}");
+    assert_eq!(numbers(&home, "recall"), [None]);
+}
+
+#[test]
+fn a_moved_state_folder_turns_nothing_off() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+
+    let output = home
+        .command(&["debloat", "advertising-id", "--json"])
+        .env("CCLEAN_HOME", &home.user_profile)
+        .output()
+        .unwrap();
+
+    let doc = json(&output, 1);
+    let message = doc["error"]["message"].as_str().unwrap();
+    assert!(message.contains("moved state folder"), "{message}");
+}
+
+#[test]
+fn text_names_the_setting_and_with_paths_its_values() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    set(&home, &values("advertising-id")[0], &1_u32);
+    let setting = SETTINGS.iter().find(|s| s.id == "advertising-id").unwrap();
+    let change = format!(r"{ADVERTISING}\Enabled: 1 -> 0");
+    // The window breaks long lines.
+    let flat = |said: &str| said.split_whitespace().collect::<Vec<_>>().join(" ");
+    let show = |args: &[&str]| {
+        let output = home.run(args);
+        expect(&output, 0);
+        flat(&text(&output))
+    };
+    let check = |said: &str, with_values: bool| {
+        assert!(said.contains(setting.title), "{said}");
+        assert!(said.contains(setting.why), "{said}");
+        assert_eq!(said.contains(&change), with_values, "{said}");
+        for word in ["Freed", " 0 B", "takes space", "delete"] {
+            assert!(!said.contains(word), "{word}: {said}");
+        }
+    };
+
+    check(&show(&["plan", "debloat", "advertising-id"]), false);
+    check(
+        &show(&["plan", "debloat", "advertising-id", "--paths"]),
+        true,
+    );
+
+    let window = |plan: &str, options: &[&str], typed: &str| {
+        let state = StateFolder::new(home.dir.path());
+        let ticket = make_ticket(&state, plan, SystemTime::now()).unwrap();
+        let input = home.dir.path().join("typed.txt");
+        fs::write(&input, typed).unwrap();
+        let output = home
+            .command(&[&["ask", plan], options].concat())
+            .env(TICKET_VARIABLE, ticket.plain())
+            .stdin(fs::File::open(input).unwrap())
+            .output()
+            .unwrap();
+        expect(&output, 0);
+        flat(&text(&output))
+    };
+    let said = window("p1", &[], "no\n");
+    assert!(said.contains("may it turn this off?"), "{said}");
+    check(&said, false);
+    check(&window("p2", &["--paths"], "yes\n"), true);
+
+    check(&show(&["history", "r1"]), false);
+    check(&show(&["history", "r1", "--paths"]), true);
+    let list = show(&["history"]);
+    assert!(list.contains("r1 done plan p2"), "{list}");
+}
+
+#[test]
+fn files_from_before_the_settings_are_still_read() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let temp = home.local("Temp/a.tmp", 100);
+    let run = value!({"version": 1, "run": "r1", "plan": "p1", "state": "done",
+    "started_at_ms": 1, "ended_at_ms": 2, "freed_bytes": 5, "items": [
+        {"target": "temp", "path": "a", "result": "done", "freed_bytes": 5, "error": null}
+    ]});
+    // Rounded up: a file that is newer than its plan is left alone.
+    let made = 1 + SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let plan = value!({"version": 1, "plan": "p1", "made_at_ms": made, "used_by": null, "items": [
+        {"target": "temp", "path": temp.parent().unwrap(), "bytes": 100, "approval": "free", "reason": null}
+    ]});
+    for (folder, name, doc) in [("runs", "r1.json", &run), ("plans", "p1.json", &plan)] {
+        let folder = home.state().join(folder);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(name), doc.to_string()).unwrap();
+    }
+
+    let old = json(&home.run(&["history", "r1", "--json"]), 0);
+    assert_eq!(old["freed_bytes"], 5);
+    let run = json(&home.run(&["apply", "p1", "--json"]), 0);
+    assert_eq!(run["freed_bytes"], 100, "{run}");
 }

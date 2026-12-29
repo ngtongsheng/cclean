@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::apps::AutostartCopy;
+use crate::debloat::SettingChange;
 use crate::models::LauncherUpdate;
 use crate::state::{RUNS, StateError, StateFolder};
 
@@ -30,6 +31,17 @@ pub struct Run {
     /// The autostart entries as they were, each saved before it was removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_autostart: Vec<AutostartCopy>,
+    /// The Windows settings with their old values, each saved before its first value was written.
+    /// One is here too when writing it failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed_settings: Vec<ChangedSetting>,
+}
+
+/// The values of a Windows setting that were not off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedSetting {
+    pub target: String,
+    pub values: Vec<SettingChange>,
 }
 
 /// What is known about an app before its uninstaller starts.
@@ -53,9 +65,9 @@ pub struct RemovedApp {
 pub enum RunState {
     Running,
     Done,
-    /// Something failed and something was deleted.
+    /// Something failed and something was deleted or changed.
     Partial,
-    /// Something failed and nothing was deleted.
+    /// Something failed and nothing was deleted or changed.
     Failed,
     /// Its process ended before the run did.
     Interrupted,

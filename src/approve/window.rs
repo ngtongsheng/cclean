@@ -49,12 +49,13 @@ pub fn hold_window(state: &StateFolder) -> Result<Option<WindowLock>, StateError
 
 /// Asks a person about a plan. From here on the plan waits for an answer, also when no window
 /// opens. `program` is the full path of cclean. In a test home the answer comes from a file, and
-/// what it asks for is done when this returns.
+/// what it asks for is done when this returns. `paths` is the `--paths` of the caller.
 pub fn open_window(
     state: &StateFolder,
     place: &Place,
     program: &Path,
     plan_id: &str,
+    paths: bool,
     now: SystemTime,
 ) -> Result<Window, ApplyError> {
     // Held until the window has its own lock, or two callers at once would open two.
@@ -65,13 +66,17 @@ pub fn open_window(
         return Ok(Window::Busy);
     }
     let ticket = make_ticket(state, plan_id, now)?;
+    let mut arguments = vec!["ask", plan_id];
+    if paths {
+        arguments.push("--paths");
+    }
     let not_opened = |why: String| Ok(Window::NotOpened { why });
     match place {
         Place::MovedState => {
             not_opened("CCLEAN_HOME is set, so no window opens on this PC".to_owned())
         }
         Place::TestHome(home) => {
-            not_opened(match answer_from_file(home, program, plan_id, &ticket) {
+            not_opened(match answer_from_file(home, program, &arguments, &ticket) {
                 Ok(None) => "this is a test home, so no window opens".to_owned(),
                 Ok(Some(error)) => {
                     format!("the question went to {ANSWER} and ended with an error: {error}")
@@ -81,7 +86,7 @@ pub fn open_window(
         }
         Place::Pc => {
             let secret = (TICKET_VARIABLE, ticket.plain());
-            if let Err(why) = start_in_new_console(program, &["ask", plan_id], secret) {
+            if let Err(why) = start_in_new_console(program, &arguments, secret) {
                 return not_opened(why);
             }
             if !comes_up(state, plan_id, &ticket, COMES_UP_WITHIN)? {
@@ -117,7 +122,7 @@ fn comes_up(
 fn answer_from_file(
     home: &Path,
     program: &Path,
-    plan_id: &str,
+    arguments: &[&str],
     ticket: &Ticket,
 ) -> io::Result<Option<String>> {
     let typed = match File::open(home.join(ANSWER)) {
@@ -127,7 +132,7 @@ fn answer_from_file(
     };
     let mut command = Command::new(program);
     command
-        .args(["ask", plan_id])
+        .args(arguments)
         .env(TICKET_VARIABLE, ticket.plain())
         .stdin(typed)
         .stdout(Stdio::null());

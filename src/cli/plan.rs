@@ -8,7 +8,7 @@ use super::action::CleanArgs;
 use super::apps::{self, AppsAction};
 use super::session::Session;
 use super::style::Paint;
-use super::{output, report, selection};
+use super::{debloat, output, report, selection};
 
 #[derive(Debug, Args)]
 pub struct PlanArgs {
@@ -24,12 +24,21 @@ pub enum PlanAction {
     Clean(CleanArgs),
     /// The named installed apps
     Apps(PlanAppsArgs),
+    /// The named Windows extras
+    Debloat(PlanDebloatArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct PlanAppsArgs {
     #[command(subcommand)]
     pub action: AppsAction,
+}
+
+#[derive(Debug, Args)]
+pub struct PlanDebloatArgs {
+    /// Settings from cclean debloat
+    #[arg(value_name = "ID", required = true)]
+    pub ids: Vec<String>,
 }
 
 pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
@@ -41,6 +50,13 @@ pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
         PlanAction::Apps(PlanAppsArgs {
             action: AppsAction::Remove(remove),
         }) => apps::selection(&remove.apps, &session)?,
+        PlanAction::Debloat(PlanDebloatArgs { ids }) => {
+            let selection = debloat::selection(ids, &session)?;
+            if selection.items.is_empty() && !json {
+                return output::line(&debloat::off_already(ids));
+            }
+            selection
+        }
     };
     let preview = preview_models(
         &session.roots,

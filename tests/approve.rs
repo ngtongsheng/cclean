@@ -169,6 +169,7 @@ fn full_plan() -> Plan {
                 launchers: vec![PathBuf::from("start.bat")],
             }),
             autostart: None,
+            change: Vec::new(),
             app: Some(PlannedApp {
                 id: "user/Tool".to_owned(),
                 publisher: Some("Publisher".to_owned()),

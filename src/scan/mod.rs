@@ -190,6 +190,7 @@ fn item(found: &Found, now: SystemTime) -> Item {
         model: model.clone(),
         app: None,
         autostart: autostart.clone(),
+        change: Vec::new(),
     }
 }
 

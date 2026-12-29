@@ -4,8 +4,9 @@ use std::path::Path;
 
 use cclean::{
     AI_MODELS, APPS, Approval, Effect, Item, ItemResult, LEFTOVERS, LauncherUpdate, Listing,
-    ModelCleanReport, OLD_INSTALLERS, Plan, PlannedApp, ProtectedPaths, Run, RunItem, RunState,
-    SettingsListing, Target, Topic, is_autostart_entry, targets,
+    ModelCleanReport, OLD_INSTALLERS, OldValue, Plan, PlannedApp, ProtectedPaths, Run, RunItem,
+    RunState, Setting, SettingChange, SettingsListing, Target, Topic, is_autostart_entry, setting,
+    targets,
 };
 
 use super::answer::WindowWord;
@@ -218,6 +219,12 @@ pub fn asked(plan: &str, items: &[Item], window: WindowWord) -> String {
 
 /// How many items and how big, each file once.
 pub fn amount(items: &[Item]) -> String {
+    if all_settings(items.iter().map(|item| item.target.as_str())) {
+        return match items.len() {
+            1 => "1 setting".to_owned(),
+            count => format!("{count} settings"),
+        };
+    }
     let bytes = counted(items).iter().map(|item| item.bytes).sum();
     let count = match items.len() {
         1 => "1 item".to_owned(),
@@ -242,6 +249,14 @@ pub fn preview(
         if let Some(app) = planned_app(item) {
             text.push_str(&app_block(item, app));
         }
+        if let Some(setting) = setting(&item.target) {
+            text.push_str(&format!(
+                "Turn off: {}\n  {}\n{}",
+                setting.title,
+                setting.why,
+                value_lines(&item.change, paths)
+            ));
+        }
     }
     let admin = admin_note(chosen);
     if text.is_empty() && admin.is_empty() {
@@ -261,11 +276,27 @@ pub fn preview(
 }
 
 /// A plan as the yes window shows it: each item with its reason, then what all of it means.
-pub fn question(plan: &Plan, models: Option<&ModelCleanReport>) -> String {
-    let removes_apps = plan.items.iter().any(|item| planned_app(item).is_some());
-    let verb = if removes_apps { "remove" } else { "delete" };
-    let mut text = format!("cclean asks: may it {verb} this? (plan {})\n\n", plan.plan);
+pub fn question(plan: &Plan, models: Option<&ModelCleanReport>, paths: bool) -> String {
+    let what = if plan.items.iter().any(|item| planned_app(item).is_some()) {
+        "remove this"
+    } else if all_settings(plan.items.iter().map(|item| item.target.as_str())) {
+        "turn this off"
+    } else {
+        "delete this"
+    };
+    let mut text = format!("cclean asks: may it {what}? (plan {})\n\n", plan.plan);
     for item in &plan.items {
+        // The words of cclean, whatever the plan file says.
+        if let Some(setting) = setting(&item.target) {
+            text.push_str(&format!(
+                "Turn off: {}\n  What changes: {}\n  Why it asks: {}\n{}\n",
+                setting.title,
+                setting.why,
+                setting.asks,
+                value_lines(&item.change, paths)
+            ));
+            continue;
+        }
         if let Some(app) = planned_app(item) {
             text.push_str(&format!("{}\n", app_block(item, app)));
             continue;
@@ -338,6 +369,33 @@ fn app_block(item: &Item, app: &PlannedApp) -> String {
     )
 }
 
+/// Whether these targets are Windows settings and nothing else, so that no space gets free.
+fn all_settings<'a>(targets: impl Iterator<Item = &'a str>) -> bool {
+    let mut targets = targets.peekable();
+    targets.peek().is_some() && targets.all(|id| setting(id).is_some())
+}
+
+/// Whether `run` was about more than Windows settings. One that was cut off has no item yet.
+pub fn is_about_space(run: &Run) -> bool {
+    let items = run.items.iter().map(|item| &item.target);
+    let changed = run.changed_settings.iter().map(|changed| &changed.target);
+    !all_settings(items.chain(changed).map(String::as_str))
+}
+
+/// Empty without `--paths`.
+fn value_lines(values: &[SettingChange], paths: bool) -> String {
+    let shown = |value: &OldValue| match value {
+        OldValue::Missing => "not set".to_owned(),
+        OldValue::Number(number) => number.to_string(),
+        OldValue::Other { .. } => "not a number".to_owned(),
+    };
+    let line = |change: &SettingChange| {
+        let place = one_line(&format!(r"{}\{}", change.key, change.name));
+        format!("      {place}: {} -> {}\n", shown(&change.from), change.to)
+    };
+    values.iter().filter(|_| paths).map(line).collect()
+}
+
 /// The titles of the targets of `items` that fit, each once.
 fn titles(items: &[Item], fits: fn(&Target) -> bool) -> String {
     let titles: Vec<&str> = targets()
@@ -364,7 +422,8 @@ fn launcher_line(word: &str, update: &LauncherUpdate) -> String {
     )
 }
 
-/// Freed space by target, one line for files in use, and each failure with its reason.
+/// Freed space by target when there was any to free, one line for files in use, each setting that
+/// is off now, and each failure with its reason.
 pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
     let mut rows: Vec<Row> = targets()
         .filter_map(|target| {
@@ -395,7 +454,11 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
         bytes: run.freed_bytes,
         rows,
     };
-    let mut text = layout::blocks(&[block], paint);
+    let mut text = if is_about_space(run) {
+        layout::blocks(&[block], paint)
+    } else {
+        String::new()
+    };
     text.push_str(&left(run));
     for item in &run.items {
         if item.target == APPS && item.result == ItemResult::Done {
@@ -409,6 +472,10 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
         {
             let line = format!("Removed: {}", item.path.display());
             text.push_str(&format!("{}\n", one_line(&line)));
+        }
+        if let Some(setting) = setting(&item.target) {
+            text.push_str(&setting_result(run, item, setting, paths, paint));
+            continue;
         }
         if item.result == ItemResult::Failed {
             let line = format!(
@@ -427,12 +494,36 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
     text
 }
 
-/// What was skipped: files in use in one line, other reasons once for each target.
+/// What became of a setting, with the values that are saved in the run.
+fn setting_result(
+    run: &Run,
+    item: &RunItem,
+    setting: &Setting,
+    paths: bool,
+    paint: Paint,
+) -> String {
+    let title = setting.title;
+    let error = one_line(item.error.as_deref().unwrap_or("no reason given"));
+    let first = match item.result {
+        ItemResult::Skipped => format!("Left: {title}: {error}"),
+        ItemResult::Done => format!("Turned off: {title}"),
+        ItemResult::Failed => paint.bad(&format!("Failed: {title}: {error}")),
+    };
+    let values = run
+        .changed_settings
+        .iter()
+        .filter(|changed| changed.target == setting.id)
+        .map(|changed| value_lines(&changed.values, paths))
+        .collect::<String>();
+    format!("{first}\n  {}\n{values}", setting.why)
+}
+
+/// What was skipped, without the settings: files in use in one line, other reasons once for each target.
 fn left(run: &Run) -> String {
     let mut in_use = 0;
     let mut others: Vec<(String, usize)> = Vec::new();
     for item in &run.items {
-        if item.result != ItemResult::Skipped {
+        if item.result != ItemResult::Skipped || setting(&item.target).is_some() {
             continue;
         }
         let error = item.error.as_deref().unwrap_or_default();

@@ -213,7 +213,7 @@ fn a_window_that_cannot_ask_names_answer() {
 fn open_while_busy(home: &Home, plan: &str) -> Result<Window, ApplyError> {
     let program = Path::new(env!("CARGO_BIN_EXE_cclean"));
     let now = SystemTime::now();
-    open_window(&state(home), &Place::MovedState, program, plan, now)
+    open_window(&state(home), &Place::MovedState, program, plan, false, now)
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn opens_for_the_home_in_the_environment() {
     assert_ne!(place, Place::Pc);
     let state = StateFolder::from_env(&roots);
     let program = Path::new(env!("CARGO_BIN_EXE_cclean"));
-    let window = open_window(&state, &place, program, &plan, SystemTime::now()).unwrap();
+    let window = open_window(&state, &place, program, &plan, false, SystemTime::now()).unwrap();
     println!("{window:?}");
     assert_ne!(window, Window::Opened);
 }

@@ -51,6 +51,7 @@ pub fn app_item(entry: &AppEntry, roots: &Roots) -> Result<Item, String> {
         },
         model: None,
         autostart: None,
+        change: Vec::new(),
         app: Some(PlannedApp {
             id: entry.id.clone(),
             publisher: entry.publisher.clone(),

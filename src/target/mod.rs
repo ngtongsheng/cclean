@@ -11,12 +11,15 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::debloat::SettingChange;
+
 pub use approval::{Approval, approval};
 pub use apps::{APPS, PlannedApp, app_item};
 pub use build_proof::BuildFolder;
 pub(crate) use clean::{ADMIN_TEST, DeleteOrder, UPDATE_CACHE, tool_cache, update_cache_folder};
 pub use clean::{AI_MODELS, LEFTOVERS, OLD_INSTALLERS};
 pub use clean::{Source, source};
+pub use debloat::setting_item;
 pub(crate) use installers::{is_old_installer, old_installers};
 
 /// Something cclean knows how to deal with. It need not be a folder.
@@ -87,6 +90,9 @@ pub struct Item {
     /// Only for autostart entries: stands for the entry as it was found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autostart: Option<String>,
+    /// Only for the Windows settings: the values that are to be written, and how they were found.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub change: Vec<SettingChange>,
 }
 
 /// Who uses a model file.

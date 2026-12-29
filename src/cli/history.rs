@@ -78,11 +78,16 @@ pub fn run(args: &HistoryArgs, json: bool, paths: bool) -> Result<(), CliError> 
         output::line("No runs yet.")?;
     }
     for run in &history.runs {
+        let freed = if report::is_about_space(run) {
+            human_bytes(run.freed_bytes)
+        } else {
+            String::new()
+        };
         output::line(&format!(
             "{:<6}{:<13}{:>9}   plan {}",
             run.run,
             report::state(run.state),
-            human_bytes(run.freed_bytes),
+            freed,
             run.plan
         ))?;
     }

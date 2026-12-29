@@ -37,7 +37,7 @@ enum Answer {
     No,
 }
 
-pub fn run(args: &AskArgs, json: bool) -> Result<(), CliError> {
+pub fn run(args: &AskArgs, json: bool, paths: bool) -> Result<(), CliError> {
     if json {
         return Err(CliError::Usage(
             "ask talks to a person, so it has no --json".to_owned(),
@@ -54,7 +54,10 @@ pub fn run(args: &AskArgs, json: bool) -> Result<(), CliError> {
     }
 
     let (_lock, result) = match hold_window(&session.state) {
-        Ok(Some(lock)) => (Some(lock), dialog(&session, &args.plan, &ticket, in_window)),
+        Ok(Some(lock)) => (
+            Some(lock),
+            dialog(&session, &args.plan, &ticket, in_window, paths),
+        ),
         Ok(None) => {
             let message = format!(
                 "another question is on the screen; plan {} still waits",
@@ -89,11 +92,12 @@ fn dialog(
     plan_id: &str,
     ticket: &Ticket,
     in_window: bool,
+    paths: bool,
 ) -> Result<(), CliError> {
     let plan =
         take_ticket(&session.state, plan_id, ticket)?.ok_or_else(|| no_right_to_ask(plan_id))?;
     let (shown, models) = apply::look_at(session, &plan)?;
-    say(&report::question(&plan, models.as_ref()))?;
+    say(&report::question(&plan, models.as_ref(), paths))?;
     say("  yes  do it\n  no   change nothing, now or later\n\n\
          Type yes or no, then Enter. Closing this window is no answer.")?;
 
@@ -107,7 +111,7 @@ fn dialog(
             Answer::Yes => {
                 match apply::with_progress(session, plan_id, Consent::Person(shown), false) {
                     Ok(run) => {
-                        say(&format!("\n{}", report::run(&run, false, Paint::none())))?;
+                        say(&format!("\n{}", report::run(&run, paths, Paint::none())))?;
                         return apply::outcome(&run);
                     }
                     Err(err) => err,

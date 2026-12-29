@@ -1,7 +1,10 @@
 //! The Windows settings as targets. No scan finds them: `debloat` lists them.
 
-use super::{ApprovalRule, Effect, Group, Target};
-use crate::debloat::{SETTINGS, Setting};
+use std::io;
+use std::path::PathBuf;
+
+use super::{Approval, ApprovalRule, Effect, Group, Item, Target};
+use crate::debloat::{SETTINGS, Setting, SettingsRegistry, changes};
 
 pub(super) const TARGETS: [Target; SETTINGS.len()] = {
     let mut targets = [const { target(&SETTINGS[0]) }; SETTINGS.len()];
@@ -12,6 +15,25 @@ pub(super) const TARGETS: [Target; SETTINGS.len()] = {
     }
     targets
 };
+
+/// The item that turns `setting` off, or `None` when it is off already.
+pub fn setting_item(setting: &Setting, registry: &SettingsRegistry) -> io::Result<Option<Item>> {
+    let change = changes(setting, registry)?;
+    Ok((!change.is_empty()).then(|| Item {
+        target: setting.id.to_owned(),
+        path: PathBuf::from(setting.title),
+        bytes: 0,
+        newest: None,
+        unlisted: false,
+        approval: Approval::Ask {
+            reason: setting.asks.to_owned(),
+        },
+        model: None,
+        app: None,
+        autostart: None,
+        change,
+    }))
+}
 
 const fn target(setting: &Setting) -> Target {
     Target {

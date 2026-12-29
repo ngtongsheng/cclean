@@ -5,6 +5,7 @@ use std::time::SystemTime;
 
 use crate::apply_apps::apply_apps;
 use crate::apply_autostart::apply_autostart;
+use crate::apply_debloat::apply_debloat;
 use crate::apply_models::apply_models;
 use crate::approve::Place;
 use crate::apps::is_autostart_entry;
@@ -12,6 +13,7 @@ use crate::clean::{
     Deletion, Left, LeftReason, ProtectedPaths, delete_target, inspect_unused, lies_in,
     program_using, running_programs,
 };
+use crate::debloat::setting;
 use crate::elevate::run_admin_items;
 use crate::history::{
     ItemResult, Run, RunItem, RunState, close_interrupted, running_run, save_run,
@@ -163,15 +165,20 @@ pub fn apply(
         launcher_updates: Vec::new(),
         apps: Vec::new(),
         removed_autostart: Vec::new(),
+        changed_settings: Vec::new(),
     })?;
     mark_used(state, &mut plan, &run.run)?;
     on_saved(&run);
 
     let mut deleted_something = false;
-    let (admin, others): (Vec<Item>, Vec<Item>) = plan
+    // First, so that a setting never gets to the code that scans and deletes.
+    let (settings, others): (Vec<Item>, Vec<Item>) = plan
         .items
         .iter()
         .cloned()
+        .partition(|item| setting(&item.target).is_some());
+    let (admin, others): (Vec<Item>, Vec<Item>) = others
+        .into_iter()
         .partition(|item| needs_admin(&item.target));
     let (apps, others): (Vec<Item>, Vec<Item>) =
         others.into_iter().partition(|item| item.target == APPS);
@@ -220,6 +227,14 @@ pub fn apply(
 
     if !autostart.is_empty() {
         deleted_something |= apply_autostart(roots, &autostart, &mut run, |run| {
+            save_run(state, run)?;
+            on_saved(run);
+            Ok(())
+        })?;
+    }
+
+    if !settings.is_empty() {
+        deleted_something |= apply_debloat(&roots.settings(), &settings, &mut run, |run| {
             save_run(state, run)?;
             on_saved(run);
             Ok(())
@@ -309,11 +324,12 @@ pub fn check_usable(
 }
 
 /// Whether a person has to say yes before this item is done. The plan file can be edited, and
-/// admin rights, apps and what they left behind are never free.
+/// admin rights, apps, what they left behind and the settings of Windows are never free.
 pub fn needs_yes(item: &Item) -> bool {
     item.approval != Approval::Free
         || [APPS, LEFTOVERS].contains(&item.target.as_str())
         || needs_admin(&item.target)
+        || setting(&item.target).is_some()
 }
 
 /// The state folder, also in the spelling it has when it is reached through an item:

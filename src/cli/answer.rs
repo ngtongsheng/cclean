@@ -51,7 +51,7 @@ pub fn run(args: &AnswerArgs, json: bool, paths: bool) -> Result<(), CliError> {
     if prompt::can_ask(json) {
         return apply::in_terminal(&session, &plan.plan, json, paths);
     }
-    let asked = ask(&session, plan);
+    let asked = ask(&session, plan, paths);
     finish(None, asked, json, paths)
 }
 
@@ -94,12 +94,13 @@ pub fn asks(plan: &Plan) -> bool {
 }
 
 /// Opens the window for `plan`. Why none opened goes to stderr.
-pub fn ask(session: &Session, plan: Plan) -> Result<Asked, CliError> {
+pub fn ask(session: &Session, plan: Plan, paths: bool) -> Result<Asked, CliError> {
     let window = open_window(
         &session.state,
         &session.place,
         &session.program,
         &plan.plan,
+        paths,
         SystemTime::now(),
     )?;
     let window = match window {

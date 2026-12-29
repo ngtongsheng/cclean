@@ -95,6 +95,6 @@ fn without_person(
     };
     let asked = save_plan(&session.state, asks, selection.repoint_to, made)
         .map_err(CliError::from)
-        .and_then(|plan| answer::ask(session, plan));
+        .and_then(|plan| answer::ask(session, plan, paths));
     answer::finish(run.as_ref(), asked, json, paths)
 }

@@ -71,8 +71,8 @@ pub enum Command {
     List,
     /// List the installed apps that may be removed, or remove the named ones
     Apps(apps::AppsArgs),
-    /// List the Windows extras that can go off, and change nothing
-    Debloat,
+    /// List the Windows extras that can go off, or turn the named ones off
+    Debloat(debloat::DebloatArgs),
     /// List files at or above a size threshold without deleting anything
     Big(big::BigArgs),
 }
@@ -167,12 +167,12 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Plan(ref args) => plan::run(args, cli.json, cli.paths),
         Command::Apply(ref args) => apply::run(args, cli.json, cli.paths),
         Command::Answer(ref args) => answer::run(args, cli.json, cli.paths),
-        Command::Ask(ref args) => ask::run(args, cli.json),
+        Command::Ask(ref args) => ask::run(args, cli.json, cli.paths),
         Command::Elevated(ref args) => elevated::run(args),
         Command::History(ref args) => history::run(args, cli.json, cli.paths),
         Command::List => list::run(cli.json),
         Command::Apps(ref args) => apps::run(args, cli.json, cli.paths),
-        Command::Debloat => debloat::run(cli.json),
+        Command::Debloat(ref args) => debloat::run(args, cli.json, cli.paths),
         Command::Big(ref args) => big::run(args, cli.json),
     }
 }

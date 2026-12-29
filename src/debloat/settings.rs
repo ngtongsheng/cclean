@@ -1,5 +1,7 @@
 //! The Windows settings that can go off. Compiled in: no key, name or value comes from a file.
 
+use super::registry::OldValue;
+
 /// One setting that can go off, with all the registry values that switch it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Setting {
@@ -35,6 +37,12 @@ pub struct Value {
     /// The old values that the copy with admin rights may put back; `None` is a missing value.
     /// Empty for a user setting.
     pub restorable: &'static [Option<u32>],
+}
+
+impl Value {
+    pub(super) fn is_off(&self, now: &OldValue) -> bool {
+        matches!(now, OldValue::Number(now) if self.counts_as_off.contains(now))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,10 +1,13 @@
 //! The Windows extras that can go off.
 
+mod change;
 mod registry;
 mod settings;
 
 use std::io;
 
+pub(crate) use change::turn_off;
+pub use change::{SettingChange, changes};
 pub use registry::{OldValue, SettingsRegistry};
 pub use settings::{Hive, SETTINGS, Setting, Topic, Value};
 
@@ -21,6 +24,11 @@ pub struct FoundSetting {
     pub setting: &'static Setting,
     /// All its values are off.
     pub off: bool,
+}
+
+/// The setting with this id.
+pub fn setting(id: &str) -> Option<&'static Setting> {
+    SETTINGS.iter().find(|setting| setting.id == id)
 }
 
 /// Reads every setting and changes nothing. Without a registry there are none.
@@ -50,7 +58,7 @@ fn is_off(setting: &Setting, read: impl Fn(&Value) -> io::Result<OldValue>) -> i
     let mut off = true;
     // Every value is read, so one that cannot be read is not missed behind one that is on.
     for value in setting.values {
-        off &= matches!(read(value)?, OldValue::Number(now) if value.counts_as_off.contains(&now));
+        off &= value.is_off(&read(value)?);
     }
     Ok(off)
 }

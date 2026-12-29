@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let plan = save_plan(&state, items, None, made)?;
 
     // As on the PC of the owner, or no window would open.
-    match open_window(&state, &Place::Pc, &program, &plan.plan, made)? {
+    match open_window(&state, &Place::Pc, &program, &plan.plan, false, made)? {
         Window::Opened => println!("opened"),
         other => return Err(format!("{other:?}").into()),
     }
