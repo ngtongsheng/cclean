@@ -465,3 +465,22 @@ grep -Fq 'taskkill.exe /PID 20' "$h/stand-ins/started.txt" || fail "the program 
 printf '%s\n' '{"drives":[{"path":"C:\\","total_bytes":1000,"available_bytes":50}]}' >"$h/stand-ins/status.json"
 expect 0 status --json
 has '"id":"drive-space"' "status finds the full drive"
+
+# Explore: lists, a refusal, and a delete that the stand-in says yes to. The bin is a folder here.
+mkdir -p "$h/old-videos"
+file "$h/old-videos/party.mp4" 4096
+expect 0 explore --json
+has 'old-videos","kind":"folder","bytes":4096' "explore lists a folder with its size"
+expect 0 explore "$home/old-videos" --files --min-size 1K --json
+has '"total_matches":1' "explore --files lists the file in it"
+expect 2 explore delete "$home/vault" --json
+has 'cclean never touches' "a protected path is refused"
+there "the refused folder is kept" vault/keep.bin
+expect 2 big --json
+answer yes
+asked explore delete "$home/old-videos"
+has '"state":"done"' "the delete of explore is done"
+has '"recycled_bytes":4096' "the run says what went to the bin"
+gone "the folder is no longer there" old-videos
+there "it is in the Recycle Bin" RecycleBin/old-videos/party.mp4
+

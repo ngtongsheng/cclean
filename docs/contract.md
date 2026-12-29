@@ -4,7 +4,7 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 ## Words
 - A **target** is something cclean knows, with a stable id (`temp`, `cargo-target`, `ai-models`).
 - An **item** is one thing found for a target: a folder or a file.
-- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. Targets are in group `clean`, except `apps` (group `apps`), the [debloat items](#debloat) (group `debloat`), and the groups [`startup`](#startup), [`optimise`](#optimise) and [`memory`](#memory). Debloat items (all but four Store apps), `startup` and `startup-pc` have `undo` true. `windows-update-cache`, three debloat settings, `startup-pc`, `component-cleanup`, `system-files` and `trim` have `admin` true; see [Admin rights](#admin-rights).
+- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. Targets are in group `clean`, except `apps` (group `apps`), the [debloat items](#debloat) (group `debloat`), `explore` (group `explore`, see [explore delete](#explore-delete)), and the groups [`startup`](#startup), [`optimise`](#optimise) and [`memory`](#memory). Debloat items (all but four Store apps), `startup` and `startup-pc` have `undo` true. `windows-update-cache`, three debloat settings, `startup-pc`, `component-cleanup`, `system-files` and `trim` have `admin` true; see [Admin rights](#admin-rights).
 - An item that is not a file or folder of its own has a name as `path`: `Recycle Bin`.
 - An item has `target`, `path`, `bytes`, `approval` (`free` or `ask`) and `reason` (why it asks, else null).
 - Approval belongs to the item, not the target: one old and one fresh build folder differ.
@@ -36,6 +36,7 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 | `ai-models` | model files, see [AI models](#ai-models) | ask |
 | `leftovers` | folders and autostart entries that apps removed by cclean left behind, see [Leftovers](#leftovers) | ask |
 | `apps` | installed programs, named one by one, see [Installed apps](#installed-apps) | ask |
+| `explore` | files and folders that you name, moved to the Recycle Bin, see [explore delete](#explore-delete) | ask |
 
 `admin-test` is a hidden target that only `clean admin-test` and `plan clean admin-test` take. It is not in `list`, `check` or `run`, and exists to try the way to admin rights: its job opens `HKLM\SOFTWARE` for writing, writes nothing and closes it. It asks.
 
@@ -198,6 +199,7 @@ A setting is `done` only after a read that shows the new value. One whose value 
 - A Store app is installed again with winget from the Store, in its newest version and without its old data; winget accepts the agreements of the Store for you, and the question says so. An app that is there again is left alone.
 - An autostart entry is put back only when nothing with its name is there.
 - A startup entry is switched back only while it is still as cclean set it; else it is in `not_put_back`. Its undo items have `startup` with `from` and `to` swapped.
+- What `explore delete` moved is not put back: the files are in the Recycle Bin, where Windows restores them.
 - Deleted files, removed programs, and the apps that the Store no longer has (`cortana`, `maps`, `people`, `mixed-reality-portal`) do not come back.
 
 `not_put_back` names what stays, with a sentence, in the answer of `undo` and `plan undo` (absent when nothing stays). Here `undo` after `debloat advertising-id diagnostic-data phone-link`:
@@ -218,7 +220,7 @@ A setting is `done` only after a read that shows the new value. One whose value 
 {"plan":"p18","made_at_ms":1798524577970,"used_by":null,"items":[{"target":"advertising-id","path":"Advertising id for apps","bytes":0,"approval":"ask","reason":"It changes a setting of Windows back.","change":[{"key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo","name":"Enabled","from":0,"to":1}]}],"undo_of":"r13","not_put_back":[{"target":"maps","why":"The Store no longer has this app, so it cannot come back."}]}
 ```
 
-These are usage errors (exit 2), with the message saying why: the run does not exist, is still going on, only deleted files or removed programs, ran repairs of Windows, is itself an undo, or has nothing left to put back (also after a successful undo).
+These are usage errors (exit 2), with the message saying why: the run does not exist, is still going on, only deleted files or removed programs, ran repairs of Windows, moved files to the Recycle Bin, is itself an undo, or has nothing left to put back (also after a successful undo).
 
 ```json
 {"error":{"code":"usage","message":"run r9 has nothing left to put back"}}
@@ -371,6 +373,10 @@ With `CCLEAN_HOME` set and no test home, `disks`, `restart_pending`, `power_plan
 | `cclean answer <plan>` | Asks again about a plan that waits for a yes | [asked](#asked) |
 | `cclean history [run\|plan]` | All runs, one run, or what became of the question about a plan | [history](#history) |
 | `cclean explore [folder] [--files [--min-size <size>]] [--limit <n>]` | Lists what is in a folder by size, or its biggest files, changes nothing | [explore](#explore) |
+| `cclean explore delete <path>...` | Asks for a yes to move the named files and folders to the Recycle Bin | [asked](#asked) |
+| `cclean plan explore delete <path>...` | Saves what that would do, changes nothing | [plan](#plan) |
+
+A folder that is called `delete` is listed with `cclean explore .\delete`.
 
 `--json` works in every position and gives exactly one JSON document on stdout. `--paths` adds the paths to text output. `--version` and `--help` print text.
 
@@ -384,7 +390,7 @@ The app changes something only after its review, which shows what would happen. 
 A program that controls a terminal could start the app and press `y`. The limits of [What the window does not guarantee](#what-the-window-does-not-guarantee) apply: this guards against mistakes, not against a hostile program. Agents use the commands and never open or steer the app.
 
 ## Approval
-- A **free** item is a safe cache or old build output. An **ask** item is everything else. An admin item always needs a yes, also when a saved plan calls it free. Every debloat item, `startup off` and `on`, `memory close` and every undo asks; `run` and `clean` never take one.
+- A **free** item is a safe cache or old build output. An **ask** item is everything else. An admin item always needs a yes, also when a saved plan calls it free. Every debloat item, `startup off` and `on`, `memory close`, `explore delete` and every undo asks; `run` and `clean` never take one.
 - In a terminal (stdin and stderr are terminals, no `--json`) `run`, `clean`, `apply` and `answer` show what they would do and ask `[y/N]`. That yes covers free and ask items. Anything but yes changes nothing and records nothing, so a waiting question stays open.
 - With `--json` or without a terminal the caller is never asked and there is no flag that says yes. `run`, and `clean` without a target, take only free items: they never ask and never answer `asked`. `clean <target...>` applies the free items of those targets at once and puts their ask items in a plan of their own, which waits. `apply <plan>` of a plan with an ask item waits as a whole, because a plan works once. The answer is [asked](#asked), exit 3.
 
@@ -436,7 +442,7 @@ A **test home** is `CCLEAN_HOME` set and the folders of `USERPROFILE`, `LOCALAPP
 - No uninstaller, `msiexec`, `winget`, `schtasks` or PowerShell is started. `stand-ins\uninstall.txt`, lines of `<id>=done|restart|cancelled|stays` (default `stays`), says what an uninstaller would have done; `stand-ins\started.txt` gets the command. Scheduled tasks are `stand-ins\tasks.xml`; `stand-ins\tasks-denied.txt` names those that cannot be deleted.
 - Windows settings are values below `<test key>\HKCU\...` and `<test key>\HKLM\...`, where the test key is the one above, also for the copy that stands in for the elevated one. The real keys are never read or written.
 - Store apps are `stand-ins\store-apps.txt`, one package full name per line (`<name>_<version>_<arch>_<resource>_<publisher>`; with `=stays` at the end, Windows cannot remove it). `stand-ins\store-refused.txt`, one Store id per line, names those that winget cannot install. No PowerShell and no winget starts; `stand-ins\started.txt` gets the command.
-- Downloads is `Downloads` in the profile, the Recycle Bin is the folder `<CCLEAN_HOME>\RecycleBin` (what is directly in it was put in when last changed), the Windows folder of the update cache is `<CCLEAN_HOME>\Windows` and `%PROGRAMDATA%` is `<CCLEAN_HOME>\ProgramData`.
+- Downloads is `Downloads` in the profile, the Recycle Bin is the folder `<CCLEAN_HOME>\RecycleBin` (what is directly in it was put in when last changed; `stand-ins\recycle-limits.txt` holds the size in bytes from which it takes nothing, or `off`, and while `stand-ins\recycle-lost.txt` exists what is put in vanishes), the Windows folder of the update cache is `<CCLEAN_HOME>\Windows` and `%PROGRAMDATA%` is `<CCLEAN_HOME>\ProgramData`.
 
 When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin item, no update cache item, no installed app and no leftover, no debloat item and no undo of settings or Store apps, no window opens, no stand-in is read, nothing is elevated and admin items fail with a sentence.
 
@@ -451,10 +457,13 @@ When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin item, 
 - In a leftover each file that changed after the plan stays, and the folder with it. The folder goes when nothing is left in it.
 - In the update cache a file newer than the plan stays without a word. When the time of the plan is missing or in the future, nothing there is deleted and the item is `failed`.
 - Protected, in code: `vault`, `.ssh`, `Pictures`, `Documents` and `Desktop` in the user profile, the Windows folder, `Windows.old` and both Program Files folders. Links and junctions are never followed or deleted. Two targets reach further: the admin job of `windows-update-cache` deletes in that one folder of Windows, and emptying the Recycle Bin removes what is in it wherever it came from, links as links.
+- `explore delete` moves an item as a whole or not at all, and never deletes it for good instead. It is looked at again before the move: `skipped` when something in it changed after the plan, its size is not the planned one or a program runs from it; `failed` when it is refused now, a file is in use, or the bin does not take it. Gone and not found in the bin is `failed`.
 - `freed_bytes` counts only files that are gone after their delete.
 
 ## Limits of that guarantee
-- Deletion is permanent: nothing goes to the Recycle Bin, and a delete has no undo. Only [debloat](#debloat) changes, [startup](#startup) switches and removed autostart entries can be [undone](#undo).
+- Deletes of `run`, `clean` and `apply` are permanent, and none has an [undo](#undo). Only `explore delete` moves to the Recycle Bin, and Windows restores from there. [Undo](#undo) covers [debloat](#debloat) changes, [startup](#startup) switches and removed autostart entries.
+- Sizes are file lengths, not space on the drive: a file with several hard links counts once for each, and a file that is only online counts in full.
+- A file in a folder that a cloud service syncs is deleted from the cloud too.
 - A file of the uv cache or the pnpm store that is hard-linked into a `.venv` or `node_modules` frees no space when it goes from the cache, though `freed_bytes` counts it.
 - Only the default cache places are looked at: `UV_CACHE_DIR`, `PIP_CACHE_DIR`, `CARGO_HOME` and moved browser or editor profiles are not read.
 - A tool that starts after the check of running programs can meet a cache that is being deleted.
@@ -601,18 +610,60 @@ When free items ran in the same call, the document is that [run](#run) with `ask
 ```
 
 ### explore
-Defaults: the folder `%USERPROFILE%`, `--limit 50` (0 for no limit). Links are not followed, and a folder that cannot be read is counted in `skipped_dirs`. A missing folder, a file or a link as the folder is a usage error.
+Defaults: the folder `%USERPROFILE%`, `--limit 50` (0 for no limit). Links are not followed, and a folder that cannot be read is counted in `skipped_dirs`. A missing folder, a file or a link as the folder is a usage error. Sizes are file lengths, see [the limits](#limits-of-that-guarantee).
 
-Without `--files`, what is directly in the folder, the biggest first. `kind` is `folder`, `file` or `link`, and a link counts 0 bytes.
+Without `--files`, what is directly in the folder, the biggest first. `kind` is `folder`, `file` or `link`, and a link counts 0 bytes. `total_entries` counts all of them, also those cut by `--limit`.
+
+`why_not` says why [`explore delete`](#explore-delete) does not take it, as far as its path tells, else null. null is no promise: the delete also looks at what is in a folder, at AI models and at the Recycle Bin.
 
 ```json
-{"folder":"C:\\Users\\you","bytes":6000,"total_entries":2,"skipped_dirs":0,"entries":[{"path":"C:\\Users\\you\\projects","kind":"folder","bytes":4000},{"path":"C:\\Users\\you\\ai","kind":"folder","bytes":2000}]}
+{"folder":"C:\\Users\\you","bytes":18500,"total_entries":4,"skipped_dirs":0,"entries":[
+  {"path":"C:\\Users\\you\\old-videos","kind":"folder","bytes":12000,"why_not":null},
+  {"path":"C:\\Users\\you\\projects","kind":"folder","bytes":4000,"why_not":"It is C:\\Users\\you\\projects, where your code is. `cclean clean` takes the build folders in it."},
+  {"path":"C:\\Users\\you\\ai","kind":"folder","bytes":2000,"why_not":null},
+  {"path":"C:\\Users\\you\\notes.txt","kind":"file","bytes":500,"why_not":null}]}
 ```
 
-With `--files`, the biggest files at any depth, from `--min-size 100M` on. A size is bytes or an integer with `K`, `M` or `G`. `--min-size` without `--files` is a usage error.
+With `--files`, the biggest files at any depth, from `--min-size 100M` on. A size is bytes or an integer with `K`, `M` or `G`. `--min-size` without `--files` is a usage error. Here `--min-size 1K --limit 2`:
 
 ```json
-{"folder":"C:\\Users\\you","min_bytes":1024,"total_matches":2,"skipped_dirs":0,"files":[{"path":"C:\\Users\\you\\projects\\new\\target\\n.bin","bytes":4000},{"path":"C:\\Users\\you\\ai\\models\\drop.gguf","bytes":2000}]}
+{"folder":"C:\\Users\\you","min_bytes":1024,"total_matches":4,"skipped_dirs":0,"files":[
+  {"path":"C:\\Users\\you\\old-videos\\trip\\beach.mp4","bytes":9000,"why_not":null},
+  {"path":"C:\\Users\\you\\projects\\new\\target\\n.bin","bytes":4000,"why_not":"It lies in C:\\Users\\you\\projects, where your code is. `cclean clean` takes the build folders in it."}]}
+```
+
+### explore delete
+`cclean explore delete <path>...` moves the named files and folders to the Recycle Bin, always after a yes (see [Approval](#approval)); `cclean plan explore delete <path>...` only saves what that would do. A path is relative to the current folder or full, without wildcards. Of two paths where one lies in the other only the outer one stays. There is no admin prompt, and `run`, `check` and `clean` never take the target `explore`; naming it there is a usage error.
+
+The answer is [asked](#asked), exit 3:
+
+```json
+{"asked":{"plan":"p2","state":"waiting","items":[{"target":"explore","path":"C:\\Users\\you\\old-videos","bytes":12000,"approval":"ask","reason":"It goes to the Recycle Bin."}],"window":"none"}}
+```
+
+The run of it, from `history r1`. `recycled_bytes` is what went to the bin. It is never part of `freed_bytes`: the space is free only after `cclean clean recycle-bin`. `undo` of such a run is a usage error that says that Windows restores the files from the bin.
+
+```json
+{"run":"r1","plan":"p2","state":"done","started_at_ms":1798563272277,"ended_at_ms":1798563272297,"freed_bytes":0,"items":[{"target":"explore","path":"C:\\Users\\you\\old-videos","result":"done","freed_bytes":0,"recycled_bytes":12000,"error":null}]}
+```
+
+**Refused**, for the path itself, for anything in it and for a folder that holds it:
+- `vault`, `.ssh`, `Pictures`, `Documents` and `Desktop` in the user profile, the Windows folder, `Windows.old` and both Program Files folders;
+- cclean's own program, plans and runs; `WinGet\Packages` and `Package Cache`;
+- AI model files that `ai-models` lists, and folders of installed apps and of their uninstallers;
+- `projects` and `worktrees` in the user profile, and anything in or holding a `.git`;
+- `.exe` and `.dll` files below `%USERPROFILE%\ai`.
+
+**Refused as a whole**, while what is in them can go: the user profile, `AppData` with `Local`, `LocalLow` and `Roaming`, `%PROGRAMDATA%`, `Downloads`, `Music`, `Videos`, and the tool folders that [Leftovers](#leftovers) never take, such as `.claude` and `.cargo`.
+
+Refused too: a drive, the folders above the user profile, other profiles, `$Recycle.Bin`, `System Volume Information`, a link or what is reached through one, what a cloud service manages, a name with a colon or with a dot or space at its end, and a folder in which something cannot be read.
+
+**The Recycle Bin has to take it**, because Windows can delete for good what its bin cannot take: a fixed local drive whose bin is on, a size below the limit of that bin, and no path of 260 characters or more. Any doubt refuses. It is checked before the yes and again before the move. With a moved state folder everything is refused.
+
+A refused path is a usage error (exit 2) for the whole call, and the message names the path and the reason, with the command that fits when there is one:
+
+```json
+{"error":{"code":"usage","message":"\"C:\\Users\\you\\ai\\models\\drop.gguf\": It is an AI model. `cclean clean ai-models --item <path>` deletes a model."}}
 ```
 
 ## AI models

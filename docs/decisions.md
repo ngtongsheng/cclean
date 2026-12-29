@@ -7,6 +7,7 @@ Scanning uses a multithreaded directory walk with `jwalk`, not an NTFS master fi
 Why: works without admin rights, keeps the core OS-neutral and reuses one walk path for both commands.
 Rejected: NTFS MFT scan (needs admin, Windows-only, more code).
 Replaced by: 2026-12-29 · Scan reads sizes and times from the directory listing (for `check`; `big` keeps `jwalk`, and no scan elevates).
+Replaced by: 2026-12-29 · `explore` lists folders and files, and `big` is gone (all about `big`).
 
 ## 2026-12-28 · Fixed category set with stable ids
 `scan` measures ten categories with stable lowercase ids: `temp`, `crashdumps`, `dxcache`, `npm-cache`, `agent-browser` (kind `safe`); `huggingface`, `torch` (kind `ask`); `cargo-target`, `node-modules`, `pnpm-store` (kind `dev`). Paths resolve from `LOCALAPPDATA` and `USERPROFILE` through a `Roots` struct; `temp` skips its `claude` and `opencode` child dirs; dev categories find `target` and `node_modules` under `%USERPROFILE%\projects` and `%USERPROFILE%\worktrees`.
@@ -95,6 +96,7 @@ The commands are `check`, `list`, `run`, `clean [target...]`, `plan`, `apply`, `
 Why: one grammar for agents and people, and later actions fit it.
 Rejected: keeping the old names; a flag that makes each command delete.
 Replaced by: 2026-12-29 · A question is a plan that waits (only exit 3; the grammar stands, with `answer` added).
+Replaced by: 2026-12-29 · `explore` lists folders and files, and `big` is gone (`big`).
 
 ## 2026-12-29 · Without a person only free items are done
 With `--json` or without a terminal, `run`, `clean` and `apply` do free items at once, and do nothing at all when one item needs a yes. A plan can hold ask items. In a terminal one `[y/N]` covers both kinds. A yes window comes later. This guards against mistakes, not against a hostile program of the same user.
@@ -510,6 +512,7 @@ Clean, Apps, Debloat, Optimise, Startup, Memory, Status, History, with the free 
 Why: Every action is in the app.
 
 Rejected: A greyed out Explore.
+Replaced by: 2026-12-29 · The Explore screen (Explore is the second row).
 
 ## 2026-12-29 · The keys of the app
 Arrows, paging, Home, End, Space tick, Right open, Left or Esc back, Enter review, `?` why, `q` quit from the menu, Ctrl+C quit anywhere but during work. The last line names the keys that work now. No mouse.
@@ -578,3 +581,66 @@ Rejected: Agents steering the app.
 `ai-models`, its launchers and `explore --files` use the walk in `src/scan/walk.rs`; `rayon` is a direct dependency.
 Why: `jwalk` gave up on a folder when the shared pool stayed busy for more than 1 s, so `check` listed 26 of 41 models.
 Rejected: keeping `jwalk` with a longer busy timeout.
+
+## 2026-12-29 · `explore` lists folders and files, and `big` is gone
+`explore [folder]` lists what is directly in one folder (default the user profile), `--files` the biggest files at any depth from 100M on; both show 50 by default and change nothing. `explore delete <path>...` and its `plan` form move named things to the Recycle Bin. A folder called `delete` is listed as `.\delete`. `big` is removed, with no alias.
+
+Why: One command for what fills the disk; `--files` keeps what `big` did.
+
+Rejected: Several folders in one call; both lists in one document; `clean --item`; keeping `big` as an alias.
+
+## 2026-12-29 · One walk gives the size of every folder
+The walk of `src/scan/walk.rs` sizes all folders below the start once. Sizes are file lengths from the directory listing, links count 0 and are not followed, unreadable folders are counted. The app keeps the folder sizes and reads the files of a folder when it is opened.
+
+Why: It takes under a second where `jwalk` took over ten, and walking through folders in the app is then instant.
+
+Rejected: `jwalk`; size on disk; reading the MFT; a new walk for each folder; every file in memory.
+
+## 2026-12-29 · `explore delete` asks and goes to the Recycle Bin
+The target `explore` in its own group always asks, has effect `changes`, no undo and no admin; `run`, `check` and `clean` never take it.
+
+Why: A person chose the file, and Windows can restore it.
+
+Rejected: Free items; admin deletes; a permanent delete.
+
+## 2026-12-29 · What `explore delete` refuses
+Protected paths, cclean itself, installed apps, AI models, project and worktree folders, git repositories, programs below `ai`, links, whole user folders and other profiles. The list is in `docs/contract.md`. Each refusal names the command that fits.
+
+Why: A named path is one typing mistake away from something that must stay. Source files cannot be told from other files, so project folders are refused as a whole.
+
+Rejected: A list of source file types; asking twice.
+
+## 2026-12-29 · The bin must be proven to take it
+Before the yes and again before the move: fixed local drive, bin on, size below its limit, no path too long. Any doubt refuses, and there is no permanent delete instead.
+
+Why: Windows deletes for good what the bin cannot take.
+
+Rejected: Trusting the shell; a permanent delete with a warning.
+
+## 2026-12-29 · An item moves whole or not at all
+Changed after the plan, in use or with a running program: nothing of it moves. Afterwards cclean looks in the bin; gone but not there is `failed`.
+
+Why: A blocked or lost delete is never reported as success.
+
+Rejected: Moving a part of a folder.
+
+## 2026-12-29 · Recycled bytes are their own number
+`recycled_bytes` of the run item, never part of `freed_bytes`; the texts name `cclean clean recycle-bin`. `undo` of such a run puts nothing back and points at the bin.
+
+Why: `freed_bytes` promises free space, and Windows already restores from the bin.
+
+Rejected: Counting it as freed; restoring through cclean.
+
+## 2026-12-29 · The Explore screen
+Second row of the menu. Right opens a folder, Left or Esc goes up and from the start folder to the menu, `u` goes above the start folder, `f` switches to the biggest files, `r` reads again, Space, `?` and Enter as everywhere. Ticks stay while walking, and a ticked folder stands for all in it.
+
+Why: The keys of the other screens, shaped like Clean.
+
+Rejected: A map of coloured boxes; a Delete key.
+
+## 2026-12-29 · The Recycle Bin of a test home
+It is `<CCLEAN_HOME>\RecycleBin`, with its limit in a stand-in file. With a moved state folder deletes are refused.
+
+Why: No test and no agent puts anything in the real bin.
+
+Rejected: Trying it with a temporary file.

@@ -1,6 +1,6 @@
 ---
 name: cclean
-description: "Finds and clears the files that fill a Windows drive, such as caches, build output and big files, removes installed programs, and turns off Windows ads, tips, tracking, Copilot, Recall, web results in Start and built-in Store apps (debloat), with undo, lists and switches what starts with Windows, frees up RAM by closing programs, and runs a health check with repairs. Use when the user says the PC is slow or asks for a health check or about its state, what starts with Windows or to stop a program from starting, to free up RAM or memory, to repair Windows, and when the user asks what is taking disk space, which files or folders are big, which programs can go, to uninstall an app or remove a program, or to clean up my PC, clear temp files or free up space on Windows, and when the user says debloat, remove Copilot, turn off ads or tracking, or undo what cclean changed."
+description: "Finds and clears the files that fill a Windows drive, such as caches, build output and big files, removes installed programs, and turns off Windows ads, tips, tracking, Copilot, Recall, web results in Start and built-in Store apps (debloat), with undo, lists and switches what starts with Windows, frees up RAM by closing programs, and runs a health check with repairs. Use when the user says the PC is slow or asks for a health check or about its state, what starts with Windows or to stop a program from starting, to free up RAM or memory, to repair Windows, and when the user asks what is taking disk space, which files or folders are big, to delete a file or folder they name (it goes to the Recycle Bin), which programs can go, to uninstall an app or remove a program, or to clean up my PC, clear temp files or free up space on Windows, and when the user says debloat, remove Copilot, turn off ads or tracking, or undo what cclean changed."
 ---
 
 # cclean
@@ -37,7 +37,7 @@ Never use `taskkill`, `schtasks`, `sfc`, `DISM`, `defrag`, `wsl --shutdown` or t
 To clean one target, such as temp files: `cclean plan clean temp --json`, then `cclean apply <plan> --json`.
 
 ## Needs a yes
-An `ask` item (see "Targets") can only be approved by the owner, in a window that `cclean` opens. `apply`, `apps remove`, `clean <target...>`, `debloat <id...>`, `startup off|on`, `memory close`, `optimise` with a repair, `undo <run>` and `answer` then answer with `asked` and exit 3. This is not an error, and nothing of `asked.items` is done yet. `clean <target...>` still cleans the free items in the same call: report those from the top of the same document. `run`, and `clean` without a target, take only free items and never ask.
+An `ask` item (see "Targets") can only be approved by the owner, in a window that `cclean` opens. `apply`, `apps remove`, `explore delete`, `clean <target...>`, `debloat <id...>`, `startup off|on`, `memory close`, `optimise` with a repair, `undo <run>` and `answer` then answer with `asked` and exit 3. This is not an error, and nothing of `asked.items` is done yet. `clean <target...>` still cleans the free items in the same call: report those from the top of the same document. `run`, and `clean` without a target, take only free items and never ask.
 
 Then tell the user what waits (`asked.items`: path, size, `reason`) and end your turn or go on with other work. Do not wait in a loop, and do not run `answer` until they reply, also when no window opened. By `asked.window`:
 - `opened`: a window is open on their screen; they type `yes` or `no` there.
@@ -54,6 +54,13 @@ When the user says they answered, read `cclean history <plan> --json`:
 | `expired` | Older than 24 hours. Make a new plan if they still want it |
 
 Never give the yes yourself: do not type into the window or a pseudo terminal, set `CCLEAN_TICKET`, start `cclean ask` or `cclean elevated`, or write anything in a `stand-ins` folder. Never delete the files yourself instead.
+
+## What fills the disk
+"What fills my disk?", "which folders are big?": `cclean explore --json` (the user profile; changes nothing). `entries` are the biggest first, with `bytes` and `kind`. Go into the biggest folder with `cclean explore "<path>" --json`, a few levels at most. For single big files: `cclean explore [folder] --files --json`. Report the big ones with their sizes, then wait. `why_not` says why cclean does not delete an entry and often names the command that does it; null is no promise.
+
+Delete only paths that the user named: `cclean explore delete "<path>"... --json`. It always asks (exit 3, see "Needs a yes"): say that a window waits for `yes`. The files go to the Recycle Bin, where Windows restores them. After the yes, `recycled_bytes` is what moved, and no space is free yet. Then offer `cclean clean recycle-bin` (it asks too, and empties everything in the bin for good); never run it unasked.
+
+A refused path (exit 2) is not deleted: report the reason. Do not delete it with the shell or any other tool, and do not move or rename it to get around the reason.
 
 ## Installed apps
 Programs are not in `check`. "What can I remove?": `cclean apps --json`. `apps` lists `id`, `name`, `publisher`, `version`, `bytes` (null: unknown) and `folder`, the biggest first. `not_listed` is only a number per kind: `system` cannot be removed with cclean (drivers, runtimes, updates; Windows Settings), `entertainment` are games, game stores and media programs.
@@ -79,7 +86,7 @@ Ids, settings: `advertising-id`, `start-suggestions`, `suggested-apps`, `setting
 Never change the registry, run `Remove-AppxPackage` or winget yourself, also when cclean fails or refuses. Other apps are removed in Windows Settings or with `apps remove`; the rule under "Installed apps" about entertainment holds here too.
 
 ## Undo
-"Put it back": `cclean history --json` and take the run that did it (it has `changed_settings`, `removed_store_apps`, `removed_autostart` or `changed_startup`, and no `undo_of`; ask when more than one could be meant), then `cclean undo <run> --json`. It asks like debloat (exit 3). The answer does not mark admin items: when it has `diagnostic-data`, `recall`, `web-search` or `startup-pc` entries, say that a Windows admin prompt comes after the yes. Tell the user what `not_put_back` names: it stays. Store apps come back without their old data, and winget accepts the Store agreements for the user. Exit 2 says why nothing can be undone. Deleted files have no undo.
+"Put it back": `cclean history --json` and take the run that did it (it has `changed_settings`, `removed_store_apps`, `removed_autostart` or `changed_startup`, and no `undo_of`; ask when more than one could be meant), then `cclean undo <run> --json`. It asks like debloat (exit 3). The answer does not mark admin items: when it has `diagnostic-data`, `recall`, `web-search` or `startup-pc` entries, say that a Windows admin prompt comes after the yes. Tell the user what `not_put_back` names: it stays. Store apps come back without their old data, and winget accepts the Store agreements for the user. Exit 2 says why nothing can be undone. Deleted files have no undo; what `explore delete` moved is restored in the Recycle Bin of Windows.
 
 ## Never
 - Never set or change `CCLEAN_HOME`, `LOCALAPPDATA`, `APPDATA` or `USERPROFILE` to get around a question or a refusal. `CCLEAN_HOME` moves only cclean's own state, not the folders that get cleaned.
@@ -103,6 +110,7 @@ A file in use stays: `result` `skipped`, the run is `done`, exit 0. Say how many
 | Running programs by memory | `cclean memory --json` |
 | Windows extras that can go off | `cclean debloat --json` |
 | What an undo would do, without asking | `cclean plan undo <run> --json` |
+| What is in a folder, the biggest first (default: the user profile, 50 entries) | `cclean explore [folder] --json` |
 | Big files (default: the user profile, 100M, 50 files) | `cclean explore [folder] --files --min-size 500M --limit 20 --json` |
 
 `run` and `clean` delete free items at once, for good. Use them only when the user asked to clean without seeing a plan first.
