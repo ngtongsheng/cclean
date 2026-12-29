@@ -3,6 +3,7 @@ mod apps;
 mod build_proof;
 mod cache_folders;
 mod clean;
+mod debloat;
 mod installers;
 
 use std::path::PathBuf;
@@ -43,6 +44,7 @@ pub struct Target {
 pub enum Group {
     Clean,
     Apps,
+    Debloat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +100,10 @@ pub struct ModelUse {
 
 /// Every target, also the hidden ones, in the order it is listed.
 pub fn targets() -> impl Iterator<Item = &'static Target> {
-    clean::TARGETS.iter().chain([&apps::TARGET])
+    clean::TARGETS
+        .iter()
+        .chain([&apps::TARGET])
+        .chain(&debloat::TARGETS)
 }
 
 /// The targets that cclean tells about.
@@ -108,5 +113,6 @@ pub fn listed_targets() -> impl Iterator<Item = &'static Target> {
 
 /// Whether `id` names a target that needs admin rights.
 pub(crate) fn needs_admin(id: &str) -> bool {
-    targets().any(|target| target.id == id && target.admin)
+    // The settings have no job for the copy with admin rights yet.
+    targets().any(|target| target.id == id && target.admin && target.group != Group::Debloat)
 }

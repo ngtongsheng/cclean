@@ -5,14 +5,14 @@ use std::path::Path;
 use cclean::{
     AI_MODELS, APPS, Approval, Effect, Item, ItemResult, LEFTOVERS, LauncherUpdate, Listing,
     ModelCleanReport, OLD_INSTALLERS, Plan, PlannedApp, ProtectedPaths, Run, RunItem, RunState,
-    Target, is_autostart_entry, targets,
+    SettingsListing, Target, Topic, is_autostart_entry, targets,
 };
 
 use super::answer::WindowWord;
 use super::layout::{self, Block, Row};
 use super::output::human_bytes;
 use super::style::Paint;
-use super::wrap::one_line;
+use super::wrap::{one_line, wrapped};
 
 /// Which rows list what is in them.
 #[derive(Debug, Clone, Copy)]
@@ -146,6 +146,58 @@ pub fn apps(listing: &Listing, paths: bool, paint: Paint) -> String {
         "\nNot listed: {} entertainment, {} system parts and drivers.\n",
         listing.entertainment, listing.system
     ));
+    text
+}
+
+/// The settings that are on, by topic, then the ids of those that are off.
+pub fn settings(listing: &SettingsListing, paint: Paint) -> String {
+    let topics = [
+        (Topic::AdsAndTips, "Ads and tips"),
+        (Topic::Tracking, "Tracking"),
+        (Topic::AiAndSearch, "AI and search"),
+    ];
+    let mut blocks = Vec::new();
+    for (topic, heading) in topics {
+        let mut block = String::new();
+        for found in &listing.items {
+            let setting = found.setting;
+            if found.off || setting.topic != topic {
+                continue;
+            }
+            let admin = if setting.admin {
+                " (needs admin rights)"
+            } else {
+                ""
+            };
+            let lines = format!(
+                "  {}: {}{admin}\n      {}",
+                setting.id, setting.title, setting.why
+            );
+            block.push_str(&wrapped(&lines));
+        }
+        if !block.is_empty() {
+            blocks.push(format!("{}\n{block}", paint.heading(heading)));
+        }
+    }
+    let mut text = blocks.join("\n");
+    let off: Vec<&str> = listing
+        .items
+        .iter()
+        .filter(|found| found.off)
+        .map(|found| found.setting.id)
+        .collect();
+    if !off.is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&format!("Off already: {}.\n", off.join(", ")));
+    }
+    if listing.unreadable > 0 {
+        text.push_str(&format!(
+            "Settings that could not be read: {}.\n",
+            listing.unreadable
+        ));
+    }
     text
 }
 

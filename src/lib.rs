@@ -6,6 +6,7 @@ pub mod approve;
 pub mod apps;
 pub mod big;
 pub mod clean;
+pub mod debloat;
 pub mod disk;
 pub mod elevate;
 pub mod history;
@@ -30,6 +31,10 @@ pub use apps::{
 };
 pub use big::{BigFile, BigReport, ParseSizeError, find_big_files, parse_size};
 pub use clean::ProtectedPaths;
+pub use debloat::{
+    FoundSetting, Hive, OldValue, SETTINGS, Setting, SettingsListing, SettingsRegistry, Topic,
+    Value, list_settings,
+};
 pub use disk::{Disk, disk_of};
 pub use elevate::{CopyError, Order, carry_out};
 pub use history::{History, ItemResult, RemovedApp, Run, RunItem, RunState, history, read_run};

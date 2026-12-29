@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use cclean::{Approval, Effect, Item, Target, approval, source, targets};
+use cclean::{Approval, Effect, Group, Item, Target, approval, source, targets};
 use serde_json::json;
 use shared_roots::roots;
 
@@ -45,8 +45,9 @@ fn every_target_says_why() {
 #[test]
 fn every_folder_target_has_a_folder() {
     let roots = roots(PathBuf::from("local"), PathBuf::from("profile"));
-    // Models and apps are chosen one by one and are not found as a folder.
-    for target in targets().filter(|target| !["ai-models", "apps"].contains(&target.id)) {
+    // Models are chosen one by one and are not found as a folder; apps and settings are no files.
+    let cleaned = targets().filter(|target| target.group == Group::Clean);
+    for target in cleaned.filter(|target| target.id != "ai-models") {
         assert!(source(target, &roots).is_some(), "no folder: {}", target.id);
     }
 }

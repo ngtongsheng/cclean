@@ -221,6 +221,15 @@ pub fn target_ids(
                 .to_owned(),
         ));
     }
+    let is_setting = |name: &&String| {
+        targets().any(|target| target.group == Group::Debloat && target.id == name.as_str())
+    };
+    if let Some(name) = names.iter().find(is_setting) {
+        return Err(CliError::Usage(format!(
+            "\"{name}\" is a Windows setting, not something to check or clean: `cclean debloat` \
+             lists it"
+        )));
+    }
     let known: Vec<&str> = known.map(|target| target.id).collect();
     names
         .iter()

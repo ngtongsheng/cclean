@@ -6,6 +6,7 @@ mod ask;
 mod big;
 mod check;
 mod choose;
+mod debloat;
 mod elevated;
 mod history;
 mod layout;
@@ -70,6 +71,8 @@ pub enum Command {
     List,
     /// List the installed apps that may be removed, or remove the named ones
     Apps(apps::AppsArgs),
+    /// List the Windows extras that can go off, and change nothing
+    Debloat,
     /// List files at or above a size threshold without deleting anything
     Big(big::BigArgs),
 }
@@ -169,6 +172,7 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::History(ref args) => history::run(args, cli.json, cli.paths),
         Command::List => list::run(cli.json),
         Command::Apps(ref args) => apps::run(args, cli.json, cli.paths),
+        Command::Debloat => debloat::run(cli.json),
         Command::Big(ref args) => big::run(args, cli.json),
     }
 }

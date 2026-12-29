@@ -108,12 +108,17 @@ fn open_software_key(_made: Option<SystemTime>) -> Result<Cleared, String> {
 mod tests {
     use super::{Cleared, job};
     use crate::history::ItemResult;
-    use crate::target::targets;
+    use crate::target::{needs_admin, targets};
 
     #[test]
     fn every_admin_target_has_a_job_and_no_other_has() {
         for target in targets() {
-            assert_eq!(job(target.id).is_some(), target.admin, "{}", target.id);
+            assert_eq!(
+                job(target.id).is_some(),
+                needs_admin(target.id),
+                "{}",
+                target.id
+            );
         }
     }
 

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::approve::Place;
 use crate::approve::launch::system_root;
 use crate::apps::{AppRegistry, test_key};
+use crate::debloat::SettingsRegistry;
 use crate::models::{ProcessList, running_model_paths};
 use crate::recycle_bin::RecycleBin;
 use crate::state::StateFolder;
@@ -66,6 +67,16 @@ impl Roots {
             processes: running_model_paths,
             apps: AppRegistry::None,
         })
+    }
+
+    /// The settings are in the same place as the installed apps: the real keys, the test key,
+    /// or none.
+    pub fn settings(&self) -> SettingsRegistry {
+        match &self.apps {
+            AppRegistry::None => SettingsRegistry::None,
+            AppRegistry::Pc => SettingsRegistry::Pc,
+            AppRegistry::TestKey(key) => SettingsRegistry::TestKey(key.clone()),
+        }
     }
 
     /// Fills in the folders that depend on where cclean runs. Only on the real PC is Windows
