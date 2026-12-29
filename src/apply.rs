@@ -260,8 +260,7 @@ pub fn check_usable(
         let asks: Vec<Item> = plan
             .items
             .iter()
-            // The plan file can be edited, and admin rights are never free.
-            .filter(|item| item.approval != Approval::Free || needs_admin(&item.target))
+            .filter(|item| needs_yes(item))
             .cloned()
             .collect();
         if !asks.is_empty() {
@@ -272,6 +271,12 @@ pub fn check_usable(
         }
     }
     Ok(made)
+}
+
+/// Whether a person has to say yes before this item is done. The plan file can be edited, and
+/// admin rights are never free.
+pub fn needs_yes(item: &Item) -> bool {
+    item.approval != Approval::Free || needs_admin(&item.target)
 }
 
 /// The state folder, also in the spelling it has when it is reached through an item:

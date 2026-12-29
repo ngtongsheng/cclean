@@ -60,7 +60,7 @@ A question is a plan that waits for a yes. It has no number of its own: `answer 
 A yes is for the exact items that were shown. A plan that changed after that is refused.
 
 ### The yes window
-`cclean` opens a console window of its own that lists what waits. A person types the whole word `yes` or `no` and Enter (any case; spaces around it are ignored). What is typed in the first second is dropped. After `yes` the window does the work itself, shows the result and closes; the caller does not wait for it. Closing the window is no answer. One window is open on the PC at a time: another question gets `busy` and waits until `answer <plan>` opens it.
+`cclean` opens a console window of its own that lists what waits. A person types the whole word `yes` or `no` and Enter (any case; spaces around it are ignored). What is typed in the first second is dropped. After `yes` the window does the work itself, shows the result and closes; the caller does not wait for it. Closing the window is no answer. One window is open on the PC at a time: another question gets `busy` and waits until `answer <plan>` opens it. `cclean` waits up to 30 seconds for the window to come up. After that the answer is `none` and stays true: the plan stays `waiting`, and a window that comes later cannot ask and names `cclean answer <plan>`.
 
 `window` in [asked](#asked) says what happened:
 - `opened`: the window is on the screen.

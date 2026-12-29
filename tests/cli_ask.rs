@@ -10,8 +10,8 @@ use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
 use cclean::{
-    Place, QuestionState, Roots, StateFolder, TICKET_VARIABLE, Window, hold_window, make_ticket,
-    open_window, question_state, waiting_plans,
+    ApplyError, Place, QuestionState, Roots, StateFolder, TICKET_VARIABLE, Window, decline,
+    hold_window, make_ticket, open_window, question_state, waiting_plans,
 };
 use common::{Home, expect, json, text};
 
@@ -191,6 +191,55 @@ fn input_that_is_no_window_answers_only_in_a_test_home() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(text(&output), "");
     assert!(has_model(&home));
+}
+
+/// As when a window was too late and its ticket no longer fits.
+#[test]
+fn a_window_that_cannot_ask_names_answer() {
+    let home = Home::filled();
+    let plan = plan_torch(&home);
+
+    let output = ask(&home, &plan, "00112233445566778899aabbccddeeff", "yes\n");
+
+    assert_eq!(output.status.code(), Some(2));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains(&format!("`cclean answer {plan}`")),
+        "{error}"
+    );
+}
+
+/// Asks while another question is being opened or is on the screen. Nothing is started.
+fn open_while_busy(home: &Home, plan: &str) -> Result<Window, ApplyError> {
+    let program = Path::new(env!("CARGO_BIN_EXE_cclean"));
+    let now = SystemTime::now();
+    open_window(&state(home), &Place::MovedState, program, plan, now)
+}
+
+#[test]
+fn a_busy_answer_keeps_the_ticket_of_the_window_that_is_starting() {
+    let home = Home::filled();
+    let plan = plan_torch(&home);
+    let ticket = make_ticket(&state(&home), &plan, SystemTime::now()).unwrap();
+    let opening = fs::File::create(home.state().join("opening.lock")).unwrap();
+    opening.lock().unwrap();
+
+    assert_eq!(open_while_busy(&home, &plan).unwrap(), Window::Busy);
+
+    expect(&ask(&home, &plan, ticket.plain(), "yes\n"), 0);
+    assert!(!has_model(&home));
+}
+
+#[test]
+fn a_busy_answer_refuses_a_declined_plan() {
+    let home = Home::filled();
+    let plan = plan_torch(&home);
+    decline(&state(&home), &plan).unwrap();
+    let _window = hold_window(&state(&home)).unwrap().unwrap();
+
+    let refused = open_while_busy(&home, &plan);
+
+    assert!(matches!(refused, Err(ApplyError::Declined { .. })));
 }
 
 #[test]

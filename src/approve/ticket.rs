@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::apply::{ApplyError, Consent, check_usable};
-use crate::plan::{Plan, plan_hash, read_plan};
+use crate::plan::{Plan, PlanHash, plan_hash, read_plan};
 use crate::state::{StateError, StateFolder, TICKETS, io_error};
 
 /// It goes only to the process of the window.
@@ -54,9 +54,7 @@ pub fn make_ticket(
     plan_id: &str,
     now: SystemTime,
 ) -> Result<Ticket, ApplyError> {
-    let plan = read_plan(state, plan_id)?;
-    let hash = plan_hash(&plan)?;
-    check_usable(&plan, Consent::Person(hash), now)?;
+    let (_, hash) = askable(state, plan_id, now)?;
     let secret =
         random_hex().map_err(|err| io_error(&state.file(&TICKETS, plan_id))(err.into()))?;
     let ticket = Ticket(secret);
@@ -67,6 +65,56 @@ pub fn make_ticket(
     let _lock = state.lock_tickets()?;
     state.write(&TICKETS, plan_id, &record)?;
     Ok(ticket)
+}
+
+/// Marks the plan as asked about, without a ticket. A record that fits the plan stays.
+pub(super) fn mark_asked(
+    state: &StateFolder,
+    plan_id: &str,
+    now: SystemTime,
+) -> Result<(), ApplyError> {
+    let (plan, hash) = askable(state, plan_id, now)?;
+    let _lock = state.lock_tickets()?;
+    if !was_asked(state, &plan)? {
+        let record = TicketRecord {
+            plan_hash: hash.to_string(),
+            ticket_hash: None,
+        };
+        state.write(&TICKETS, plan_id, &record)?;
+    }
+    Ok(())
+}
+
+/// Makes the ticket useless. `false` when it was used before that.
+pub(super) fn revoke_ticket(
+    state: &StateFolder,
+    plan_id: &str,
+    ticket: &Ticket,
+) -> Result<bool, StateError> {
+    let _lock = state.lock_tickets()?;
+    let Some(mut record) = read_record(state, plan_id)? else {
+        return Ok(true);
+    };
+    if record.ticket_hash.is_none() {
+        return Ok(false);
+    }
+    if record.ticket_hash == Some(ticket.hash()) {
+        record.ticket_hash = None;
+        state.write(&TICKETS, plan_id, &record)?;
+    }
+    Ok(true)
+}
+
+/// The plan and its hash, when a person can still be asked about it.
+fn askable(
+    state: &StateFolder,
+    plan_id: &str,
+    now: SystemTime,
+) -> Result<(Plan, PlanHash), ApplyError> {
+    let plan = read_plan(state, plan_id)?;
+    let hash = plan_hash(&plan)?;
+    check_usable(&plan, Consent::Person(hash), now)?;
+    Ok((plan, hash))
 }
 
 /// Uses the ticket up and returns the plan that it was made for. `None` when it does not fit,

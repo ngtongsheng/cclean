@@ -7,11 +7,10 @@ mod window;
 
 use std::time::SystemTime;
 
-use crate::apply::ApplyError;
+use crate::apply::{ApplyError, needs_yes};
 use crate::history::running_run;
 use crate::plan::{Plan, mark_declined, read_plan};
 use crate::state::{PLANS, StateError, StateFolder};
-use crate::target::Approval;
 
 pub use test_home::Place;
 pub(crate) use ticket::random_hex;
@@ -102,7 +101,7 @@ fn state_of(
     if !plan.is_valid_at(now) {
         return Ok(Some(QuestionState::Expired));
     }
-    let asks = plan.items.iter().any(|i| i.approval != Approval::Free);
+    let asks = plan.items.iter().any(needs_yes);
     let waits = asks && ticket::was_asked(state, plan)?;
     Ok(waits.then_some(QuestionState::Waiting))
 }

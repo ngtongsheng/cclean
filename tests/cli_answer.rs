@@ -174,3 +174,50 @@ fn a_moved_state_folder_takes_no_answer_from_a_file() {
     assert_eq!(history(&home, "p1")["state"], "waiting");
     assert!(model(&home));
 }
+
+#[test]
+fn an_admin_item_that_the_plan_file_calls_free_still_asks() {
+    let home = Home::filled();
+    json(&home.run(&["plan", "clean", "admin-test", "--json"]), 0);
+    let path = home.state().join("plans/p1.json");
+    let mut plan: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    plan["items"][0]["approval"] = "free".into();
+    plan["items"][0].as_object_mut().unwrap().remove("reason");
+    fs::write(&path, plan.to_string()).unwrap();
+
+    let doc = asked(&home.run(&["apply", "p1", "--json"]), 3);
+
+    assert_eq!(doc["asked"]["plan"], "p1");
+    assert_eq!(history(&home, "p1")["state"], "waiting");
+    asked(&home.run(&["answer", "p1", "--json"]), 3);
+}
+
+#[test]
+fn work_that_fails_after_a_yes_is_not_blamed_on_the_answer_file() {
+    let home = Home::filled();
+    // Without `stand-ins/admin-test.txt` the admin job fails.
+    answers(&home, "yes\n");
+
+    let output = home.run(&["clean", "admin-test", "--json"]);
+
+    assert_eq!(output.status.code(), Some(3));
+    let said = stderr(&output);
+    let wanted = "stand-ins/answer.txt and ended with an error";
+    assert!(said.contains(wanted), "{said}");
+    assert_eq!(history(&home, "p1")["state"], "yes");
+}
+
+#[test]
+fn an_answer_file_that_cannot_be_read_is_named_as_such() {
+    let home = Home::filled();
+    fs::create_dir_all(home.dir.path().join("stand-ins/answer.txt")).unwrap();
+
+    let output = home.run(&["clean", "torch", "--json"]);
+
+    assert_eq!(output.status.code(), Some(3));
+    let said = stderr(&output);
+    assert!(
+        said.contains("stand-ins/answer.txt could not be used"),
+        "{said}"
+    );
+}

@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 use std::time::SystemTime;
 
-use cclean::{Approval, Item, Plan, Run, Window, open_window, read_plan};
+use cclean::{Item, Plan, Run, Window, needs_yes, open_window, read_plan};
 use clap::Args;
 use serde::Serialize;
 
@@ -90,9 +90,7 @@ pub fn finish(
 }
 
 pub fn asks(plan: &Plan) -> bool {
-    plan.items
-        .iter()
-        .any(|item| item.approval != Approval::Free)
+    plan.items.iter().any(needs_yes)
 }
 
 /// Opens the window for `plan`. Why none opened goes to stderr.

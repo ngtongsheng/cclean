@@ -13,7 +13,7 @@ pub mod scan;
 pub mod state;
 pub mod target;
 
-pub use apply::{ApplyError, Consent, Workplace, apply, check_usable};
+pub use apply::{ApplyError, Consent, Workplace, apply, check_usable, needs_yes};
 pub use apply_models::preview_models;
 pub use approve::{
     Place, QuestionState, TICKET_VARIABLE, Ticket, Window, WindowLock, decline, hold_window,

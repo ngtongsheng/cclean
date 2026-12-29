@@ -80,7 +80,7 @@ pub fn run(args: &AskArgs, json: bool) -> Result<(), CliError> {
 
 fn no_right_to_ask(plan: &str) -> CliError {
     CliError::Usage(format!(
-        "only the window that cclean opens can ask about plan {plan}"
+        "only the window that cclean opens can ask about plan {plan}; run `cclean answer {plan}`"
     ))
 }
 
