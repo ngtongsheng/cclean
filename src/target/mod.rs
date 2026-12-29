@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 pub use approval::{Approval, approval};
 pub use build_proof::BuildFolder;
-pub(crate) use clean::{ADMIN_TEST, DeleteOrder, tool_cache};
+pub(crate) use clean::{ADMIN_TEST, DeleteOrder, UPDATE_CACHE, tool_cache, update_cache_folder};
 pub use clean::{AI_MODELS, OLD_INSTALLERS};
 pub use clean::{Source, source};
 pub(crate) use installers::{is_old_installer, old_installers};

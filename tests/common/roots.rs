@@ -12,6 +12,7 @@ pub fn roots(local_appdata: PathBuf, user_profile: PathBuf) -> Roots {
         downloads: user_profile.join("Downloads"),
         user_profile,
         recycle_bin: RecycleBin::None,
+        windows: None,
         processes: cclean::running_model_paths,
     }
 }

@@ -3,18 +3,55 @@
 
 use std::fs;
 
-use super::JobReport;
+use super::{JobReport, update_cache};
 use crate::approve::Place;
 use crate::history::ItemResult;
-use crate::target::ADMIN_TEST;
+use crate::target::{ADMIN_TEST, UPDATE_CACHE};
 
-/// Returns the bytes it freed, or a sentence that says why it failed.
-type Job = fn() -> Result<u64, String>;
+/// An error is a sentence that says why nothing was done.
+type Job = fn() -> Result<Cleared, String>;
+
+/// What a job did.
+#[derive(Debug, Default)]
+pub(super) struct Cleared {
+    pub freed_bytes: u64,
+    pub deleted_something: bool,
+    /// How many files are still there because they are in use.
+    pub in_use: usize,
+    /// What went wrong other than files in use.
+    pub failure: Option<String>,
+}
+
+impl Cleared {
+    fn result(&self) -> ItemResult {
+        if self.failure.is_some() {
+            ItemResult::Failed
+        } else if self.in_use > 0 && !self.deleted_something {
+            ItemResult::Skipped
+        } else {
+            ItemResult::Done
+        }
+    }
+
+    fn error(&self) -> Option<String> {
+        let in_use = match self.in_use {
+            0 => None,
+            1 => Some("1 file is in use and stayed.".to_owned()),
+            count => Some(format!("{count} files are in use and stayed.")),
+        };
+        match (&self.failure, in_use) {
+            (Some(failure), Some(in_use)) => Some(format!("{failure} {in_use}")),
+            (Some(failure), None) => Some(failure.clone()),
+            (None, in_use) => in_use,
+        }
+    }
+}
 
 /// Every target with `admin` needs one here.
 fn job(id: &str) -> Option<Job> {
     match id {
         ADMIN_TEST => Some(open_software_key),
+        UPDATE_CACHE => Some(update_cache::clear),
         _ => None,
     }
 }
@@ -25,7 +62,7 @@ pub(super) fn run(id: &str, place: &Place) -> JobReport {
         Place::TestHome(home) => {
             let stand_in = home.join("stand-ins").join(format!("{id}.txt"));
             match fs::read_to_string(&stand_in) {
-                Ok(text) if text.trim() == "done" => Ok(0),
+                Ok(text) if text.trim() == "done" => Ok(Cleared::default()),
                 Ok(text) => Err(text.trim().to_owned()),
                 Err(err) => Err(format!("{}: {err}", stand_in.display())),
             }
@@ -33,7 +70,7 @@ pub(super) fn run(id: &str, place: &Place) -> JobReport {
         Place::MovedState => Err("CCLEAN_HOME is set, so nothing runs here.".to_owned()),
     };
     let (result, freed_bytes, error) = match done {
-        Ok(freed_bytes) => (ItemResult::Done, freed_bytes, None),
+        Ok(cleared) => (cleared.result(), cleared.freed_bytes, cleared.error()),
         Err(why) => (ItemResult::Failed, 0, Some(why)),
     };
     JobReport {
@@ -46,24 +83,25 @@ pub(super) fn run(id: &str, place: &Place) -> JobReport {
 
 /// Only an admin can open this key for writing. Nothing is written.
 #[cfg(windows)]
-fn open_software_key() -> Result<u64, String> {
+fn open_software_key() -> Result<Cleared, String> {
     use winreg::RegKey;
     use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_WRITE};
 
     RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey_with_flags("SOFTWARE", KEY_WRITE)
-        .map(|_| 0)
+        .map(|_| Cleared::default())
         .map_err(|err| format!(r"Windows did not open HKLM\SOFTWARE for writing: {err}"))
 }
 
 #[cfg(not(windows))]
-fn open_software_key() -> Result<u64, String> {
+fn open_software_key() -> Result<Cleared, String> {
     Err("This works only on Windows.".to_owned())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::job;
+    use super::{Cleared, job};
+    use crate::history::ItemResult;
     use crate::target::targets;
 
     #[test]
@@ -73,13 +111,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn files_in_use_are_named_and_only_another_failure_fails() {
+        let outcome = |deleted_something, in_use, failure: Option<&str>| {
+            let cleared = Cleared {
+                freed_bytes: 0,
+                deleted_something,
+                in_use,
+                failure: failure.map(str::to_owned),
+            };
+            (cleared.result(), cleared.error().unwrap_or_default())
+        };
+
+        assert_eq!(outcome(false, 0, None), (ItemResult::Done, String::new()));
+        let (result, error) = outcome(true, 2, None);
+        assert_eq!(result, ItemResult::Done);
+        assert!(error.contains("2 files"), "{error}");
+        let (result, error) = outcome(false, 1, None);
+        assert_eq!(result, ItemResult::Skipped);
+        assert!(error.contains("1 file "), "{error}");
+        let (result, error) = outcome(true, 3, Some("Broken."));
+        assert_eq!(result, ItemResult::Failed);
+        assert!(error.contains("Broken.") && error.contains("3 files"));
+    }
+
     #[cfg(windows)]
     #[test]
     fn without_admin_rights_the_admin_test_is_refused() {
         use super::run;
         use crate::approve::Place;
         use crate::approve::launch::system_root;
-        use crate::history::ItemResult;
         use crate::target::ADMIN_TEST;
 
         let whoami = system_root().unwrap().join(r"System32\whoami.exe");

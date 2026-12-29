@@ -138,6 +138,7 @@ fn apply_with(home: &Home, items: Vec<Item>, place: &Place, program: &Path) -> R
 fn roots(home: &Home) -> Roots {
     Roots {
         processes: || Ok(Vec::new()),
+        windows: Some(home.dir.path().join("Windows")),
         ..roots_at(home.local_appdata.clone(), home.user_profile.clone())
     }
 }
@@ -171,6 +172,62 @@ fn after_a_yes_the_admin_item_is_done_by_the_copy() {
             "freed_bytes": 0, "error": null
         }])
     );
+}
+
+/// 30 bytes of downloaded updates. Returns the file.
+fn update_file(home: &Home) -> PathBuf {
+    let folder = home
+        .dir
+        .path()
+        .join("Windows/SoftwareDistribution/Download/a");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("update.cab");
+    fs::write(&file, [b'x'; 30]).unwrap();
+    file
+}
+
+#[test]
+fn one_yes_and_one_copy_do_all_admin_items() {
+    let home = Home::new();
+    let file = update_file(&home);
+    stand_in(&home, "answer.txt", "yes\n");
+    stand_in(&home, "windows-update-cache.txt", "done\n");
+    stand_in(&home, "admin-test.txt", "done\n");
+
+    let waits = asked(
+        &home.run(&["clean", "windows-update-cache", "admin-test", "--json"]),
+        3,
+    );
+    let item = &waits["asked"]["items"][0];
+    assert_eq!(item["target"], "windows-update-cache");
+    assert_eq!(item["bytes"], 30);
+    assert_eq!(item["approval"], "ask");
+
+    let run = json(&home.run(&["history", "r1", "--json"]), 0);
+    assert_eq!(run["state"], "done");
+    let items = run["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for (item, target) in items.iter().zip(["windows-update-cache", "admin-test"]) {
+        assert_eq!(item["target"], target);
+        assert_eq!(item["result"], "done");
+    }
+    assert!(file.exists(), "a test home deletes nothing here");
+}
+
+#[test]
+fn without_admin_rights_the_update_cache_stays_and_fails() {
+    let home = Home::new();
+    let file = update_file(&home);
+    let program = home.dir.path().join("gone.exe");
+
+    let items = find(&home, &["windows-update-cache"]);
+    let run = apply_with(&home, items, &test_home(&home), &program);
+
+    assert_eq!(run.state, RunState::Failed);
+    assert_eq!(run.items[0].result, ItemResult::Failed);
+    let error = run.items[0].error.as_deref().unwrap();
+    assert!(error.contains("no admin rights"), "{error}");
+    assert!(file.exists());
 }
 
 #[test]

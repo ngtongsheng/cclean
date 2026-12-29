@@ -89,6 +89,48 @@ fn a_moved_state_folder_has_no_recycle_bin() {
     assert!(doc["targets"][0]["items"].as_array().unwrap().is_empty());
 }
 
+/// The Windows folder of a test home is `Windows` in it.
+fn downloaded_update(home: &std::path::Path) -> std::path::PathBuf {
+    let file = home.join("Windows/SoftwareDistribution/Download/a.cab");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, [b'x'; 30]).unwrap();
+    file
+}
+
+#[test]
+fn the_update_cache_needs_admin_rights_and_run_never_takes_it() {
+    let home = Home::filled();
+    let file = downloaded_update(home.dir.path());
+
+    let check = json(&home.run(&["check", "windows-update-cache", "--json"]), 0);
+    let target = &check["targets"][0];
+    assert_eq!(target["admin"], true);
+    assert_eq!(target["items"][0]["approval"], "ask");
+    assert_eq!(target["items"][0]["bytes"], 30);
+
+    let run = json(&home.run(&["run", "--json"]), 0);
+    assert_eq!(run["freed_bytes"], 100);
+    let items = run["items"].as_array().unwrap();
+    assert!(items.iter().all(|i| i["target"] != "windows-update-cache"));
+    assert!(file.exists());
+}
+
+#[test]
+fn a_moved_state_folder_has_no_update_cache() {
+    let home = Home::new();
+    let moved = home.dir.path().join("moved");
+    downloaded_update(&moved);
+
+    let output = home
+        .command(&["check", "windows-update-cache", "--json"])
+        .env("CCLEAN_HOME", &moved)
+        .output()
+        .unwrap();
+
+    let doc = json(&output, 0);
+    assert!(doc["targets"][0]["items"].as_array().unwrap().is_empty());
+}
+
 #[test]
 fn piped_input_is_never_a_yes() {
     let home = Home::filled();

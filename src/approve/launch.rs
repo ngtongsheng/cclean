@@ -124,6 +124,11 @@ pub(crate) fn system_root() -> std::io::Result<std::path::PathBuf> {
         .map(Into::into)
 }
 
+#[cfg(not(windows))]
+pub(crate) fn system_root() -> std::io::Result<std::path::PathBuf> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// The program runs without any window.
 #[cfg(windows)]
 pub(crate) fn hide_console(command: &mut std::process::Command) {

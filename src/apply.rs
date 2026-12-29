@@ -211,7 +211,10 @@ pub fn apply(
     // nothing here goes through the code that deletes planned paths.
     if !admin.is_empty() {
         let entries = run_admin_items(place, program, plan_hash(&plan)?, &admin);
-        deleted_something |= entries.iter().any(|e| e.result == ItemResult::Done);
+        // A job can fail after it deleted a part.
+        deleted_something |= entries
+            .iter()
+            .any(|e| e.result == ItemResult::Done || e.freed_bytes > 0);
         run.freed_bytes += entries.iter().map(|e| e.freed_bytes).sum::<u64>();
         run.items.extend(entries);
         save_run(state, &run)?;

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::build_proof::BuildFolder;
 use super::cache_folders::{browser_caches, cargo_registry, editor_caches};
@@ -15,9 +15,12 @@ pub const OLD_INSTALLERS: &str = "old-installers";
 /// Proves that admin items work. See `docs/debt.md`.
 pub(crate) const ADMIN_TEST: &str = "admin-test";
 
+/// The files that Windows Update downloaded. Only the copy with admin rights deletes them.
+pub(crate) const UPDATE_CACHE: &str = "windows-update-cache";
+
 const TEMP_SKIP_CHILD_DIRS: &[&str] = &["claude", "opencode"];
 
-pub(super) const TARGETS: [Target; 22] = [
+pub(super) const TARGETS: [Target; 23] = [
     Target {
         id: "temp",
         group: Group::Clean,
@@ -228,6 +231,17 @@ pub(super) const TARGETS: [Target; 22] = [
         rule: ApprovalRule::Ask(BIN_EMPTIED),
     },
     Target {
+        id: UPDATE_CACHE,
+        group: Group::Clean,
+        title: "Windows Update cache",
+        why: "Windows keeps the update files that it downloaded here, also after the updates are installed.",
+        effect: Effect::CannotUndo,
+        undo: false,
+        admin: true,
+        hidden: false,
+        rule: ApprovalRule::Ask(UPDATES_AGAIN),
+    },
+    Target {
         id: "pnpm-store",
         group: Group::Clean,
         title: "pnpm store",
@@ -269,6 +283,8 @@ const INSTALLER_GONE: &str =
 
 const BIN_EMPTIED: &str =
     "You may still want something in it back, and nothing in it can be brought back afterwards.";
+
+const UPDATES_AGAIN: &str = "It needs admin rights, and Windows downloads the files again for an update that is not installed yet.";
 
 const INSTALL_AGAIN: &str = "The project does not run without it until you install the project again, which brings it back.";
 
@@ -334,6 +350,11 @@ pub(crate) fn tool_cache(target: &Target) -> Option<ToolCache> {
     }
 }
 
+/// Where Windows Update keeps its downloads, below the Windows folder.
+pub(crate) fn update_cache_folder(windows: &Path) -> PathBuf {
+    windows.join("SoftwareDistribution").join("Download")
+}
+
 fn dev_search_roots(roots: &Roots) -> Vec<PathBuf> {
     vec![
         roots.user_profile.join("projects"),
@@ -394,6 +415,15 @@ pub fn source(target: &Target, roots: &Roots) -> Option<Source> {
         }),
         "recycle-bin" => Some(Source::RecycleBin {
             bin: roots.recycle_bin.clone(),
+        }),
+        // Without a Windows folder there is no item.
+        UPDATE_CACHE => Some(Source::Folders {
+            paths: roots
+                .windows
+                .iter()
+                .map(|path| update_cache_folder(path))
+                .collect(),
+            unreadable_dirs: 0,
         }),
         "cargo-target" => Some(Source::Nested {
             roots: dev_search_roots(roots),

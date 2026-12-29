@@ -3,6 +3,7 @@
 
 mod copy;
 mod jobs;
+mod update_cache;
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};

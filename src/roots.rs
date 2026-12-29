@@ -3,6 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::approve::Place;
+use crate::approve::launch::system_root;
 use crate::models::{ProcessList, running_model_paths};
 use crate::recycle_bin::RecycleBin;
 
@@ -15,6 +16,8 @@ pub struct Roots {
     pub downloads: PathBuf,
     /// None until `locate_folders` knows where cclean runs.
     pub recycle_bin: RecycleBin,
+    /// The Windows folder. None until `locate_folders` knows where cclean runs.
+    pub windows: Option<PathBuf>,
     /// Which models running programs use.
     pub processes: ProcessList,
 }
@@ -48,6 +51,7 @@ impl Roots {
             downloads: user_profile.join("Downloads"),
             user_profile,
             recycle_bin: RecycleBin::None,
+            windows: None,
             processes: running_model_paths,
         })
     }
@@ -58,14 +62,19 @@ impl Roots {
         match place {
             Place::Pc => {
                 self.recycle_bin = RecycleBin::Pc;
+                self.windows = system_root().ok();
                 if let Some(downloads) = moved_downloads(&self.user_profile) {
                     self.downloads = downloads;
                 }
             }
             Place::TestHome(home) => {
                 self.recycle_bin = RecycleBin::Folder(home.join("RecycleBin"));
+                self.windows = Some(home.join("Windows"));
             }
-            Place::MovedState => self.recycle_bin = RecycleBin::None,
+            Place::MovedState => {
+                self.recycle_bin = RecycleBin::None;
+                self.windows = None;
+            }
         }
     }
 }

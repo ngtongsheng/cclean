@@ -162,7 +162,7 @@ pub(crate) fn delete_target(
 }
 
 /// The folders whose names start with `store` go last, and only when the rest is gone.
-fn delete_root_children(
+pub(crate) fn delete_root_children(
     root: &Path,
     skip_child_dirs: &[&str],
     store: Option<&str>,
