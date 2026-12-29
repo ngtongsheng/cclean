@@ -47,26 +47,6 @@ fn a_named_free_target_is_cleaned_alone() {
 }
 
 #[test]
-fn an_ask_item_stops_the_whole_action_with_exit_three() {
-    let home = Home::filled();
-    let temp = home.local_appdata.join("Temp/a.tmp");
-    let model = home.user_profile.join(".cache/torch/model.pt");
-
-    let doc = json(&home.run(&["clean", "temp", "torch", "--json"]), 3);
-    assert_eq!(doc["error"]["code"], "needs-yes");
-    let message = doc["error"]["message"].as_str().unwrap();
-    assert!(message.contains("cclean clean temp torch"), "{message}");
-
-    let output = home.run(&["clean", "torch"]);
-    assert_eq!(output.status.code(), Some(3));
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).starts_with("error: "));
-
-    assert!(temp.exists() && model.exists());
-    assert!(!home.state().join("plans").exists());
-}
-
-#[test]
 fn piped_input_is_never_a_yes() {
     let home = Home::filled();
 

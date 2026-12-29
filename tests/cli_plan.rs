@@ -5,7 +5,7 @@ mod common;
 
 use std::fs;
 
-use common::{Home, expect, json, text};
+use common::{Home, asked, expect, json, text};
 use serde_json::Value;
 
 #[test]
@@ -58,10 +58,8 @@ fn a_plan_may_hold_ask_items_but_apply_needs_a_person() {
     let plan = json(&home.run(&["plan", "clean", "torch", "--json"]), 0);
     assert_eq!(plan["items"][0]["approval"], "ask");
 
-    let doc = json(&home.run(&["apply", "p1", "--json"]), 3);
-    assert_eq!(doc["error"]["code"], "needs-yes");
-    let message = doc["error"]["message"].as_str().unwrap();
-    assert!(message.contains("cclean apply p1"), "{message}");
+    let doc = asked(&home.run(&["apply", "p1", "--json"]), 3);
+    assert_eq!(doc["asked"]["plan"], "p1");
     let output = home.run_with_input(&["apply", "p1"], "y\n");
     assert_eq!(output.status.code(), Some(3));
     assert!(model.exists());

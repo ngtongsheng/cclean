@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::{Home, expect, json, text};
+use common::{Home, asked, expect, json, text};
 use serde_json::{Value, json as value};
 
 const LAUNCHER: &[u8] = b"@echo off\r\nllama-server.exe --model Name.basalt\r\n";
@@ -170,14 +170,14 @@ fn a_saved_plan_keeps_the_choice_and_needs_a_person() {
     assert_eq!(doc["items"][0]["path"], item);
 
     let id = doc["plan"].as_str().unwrap();
-    let refused = json(&home.run(&["apply", id, "--json"]), 3);
-    assert_eq!(refused["error"]["code"], "needs-yes");
+    let waits = asked(&home.run(&["apply", id, "--json"]), 3);
+    assert_eq!(waits["asked"]["plan"], id);
     assert!(name.exists() && one.exists() && two.exists());
     assert_eq!(fs::read(&launcher).unwrap(), LAUNCHER);
 }
 
 #[test]
-fn clean_without_a_terminal_deletes_nothing_and_names_the_command() {
+fn clean_without_a_terminal_deletes_nothing_and_asks() {
     let home = Home::new();
     let name = model(&home, "ai/qwen/Name.basalt", 100);
     let kept = model(&home, "ai/bonsai/Kept.gguf", 200);
@@ -192,15 +192,13 @@ fn clean_without_a_terminal_deletes_nothing_and_names_the_command() {
         &to,
         "--json",
     ];
-    let doc = json(&home.run(&args), 3);
+    let doc = asked(&home.run(&args), 3);
 
-    assert_eq!(doc["error"]["code"], "needs-yes");
-    let message = doc["error"]["message"].as_str().unwrap();
-    assert!(message.contains(&format!("--item \"{item}\"")), "{message}");
-    assert!(
-        message.contains(&format!("--repoint-to \"{to}\"")),
-        "{message}"
-    );
+    let plan = doc["asked"]["plan"].as_str().unwrap();
+    assert_eq!(doc["asked"]["items"][0]["path"], item);
+    let saved = fs::read(home.state().join(format!("plans/{plan}.json"))).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(saved["repoint_to"], to);
     assert!(name.exists() && kept.exists());
 }
 

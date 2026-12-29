@@ -1,4 +1,5 @@
 mod action;
+mod answer;
 mod apply;
 mod ask;
 mod big;
@@ -53,10 +54,12 @@ pub enum Command {
     Plan(plan::PlanArgs),
     /// Do what a saved plan says
     Apply(apply::ApplyArgs),
+    /// Ask again about a plan that waits for a yes
+    Answer(answer::AnswerArgs),
     /// What the yes window runs; it needs the ticket that only cclean gives it
     #[command(hide = true)]
     Ask(ask::AskArgs),
-    /// Show what earlier runs did
+    /// Show what earlier runs did and what waits for a yes
     History(history::HistoryArgs),
     /// List the targets without looking for files
     List,
@@ -68,8 +71,8 @@ pub enum Command {
 pub enum CliError {
     Usage(String),
     Failed(String),
-    /// Something that needs a person's yes was asked for without one.
-    NeedsYes(String),
+    /// A plan waits for the owner's yes. The report was already printed on stdout; exit 3.
+    Asked,
     /// The report was already printed on stdout; exit 1 without error output.
     ReportedFailure,
 }
@@ -79,7 +82,7 @@ impl CliError {
         match self {
             Self::Usage(_) => 2,
             Self::Failed(_) | Self::ReportedFailure => 1,
-            Self::NeedsYes(_) => 3,
+            Self::Asked => 3,
         }
     }
 
@@ -87,14 +90,14 @@ impl CliError {
         match self {
             Self::Usage(_) => "usage",
             Self::Failed(_) | Self::ReportedFailure => "failed",
-            Self::NeedsYes(_) => "needs-yes",
+            Self::Asked => "asked",
         }
     }
 
     fn message(&self) -> &str {
         match self {
-            Self::Usage(message) | Self::Failed(message) | Self::NeedsYes(message) => message,
-            Self::ReportedFailure => "",
+            Self::Usage(message) | Self::Failed(message) => message,
+            Self::Asked | Self::ReportedFailure => "",
         }
     }
 }
@@ -118,9 +121,10 @@ impl From<ApplyError> for CliError {
             | ApplyError::Declined { .. }
             | ApplyError::NotAsShown { .. } => Self::Usage(err.to_string()),
             ApplyError::Busy { .. } => Self::Failed(err.to_string()),
-            ApplyError::NeedsYes { ref plan, .. } => Self::NeedsYes(format!(
-                "{err}; run `cclean apply {plan}` in a terminal without --json"
-            )),
+            // Only a plan that changed since it was read gets here.
+            ApplyError::NeedsYes { ref plan, .. } => {
+                Self::Failed(format!("{err}; run `cclean answer {plan}`"))
+            }
         }
     }
 }
@@ -152,6 +156,7 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Clean(ref args) => action::run(args, cli.json, cli.paths),
         Command::Plan(ref args) => plan::run(args, cli.json, cli.paths),
         Command::Apply(ref args) => apply::run(args, cli.json, cli.paths),
+        Command::Answer(ref args) => answer::run(args, cli.json, cli.paths),
         Command::Ask(ref args) => ask::run(args, cli.json),
         Command::History(ref args) => history::run(args, cli.json, cli.paths),
         Command::List => list::run(cli.json),
@@ -174,7 +179,7 @@ pub fn handle_parse_error(err: clap::Error, json_requested: bool) -> ExitCode {
 }
 
 pub fn print_error(err: &CliError, json: bool) -> ExitCode {
-    if matches!(err, CliError::ReportedFailure) {
+    if matches!(err, CliError::Asked | CliError::ReportedFailure) {
         return ExitCode::from(err.exit_code());
     }
     if json {

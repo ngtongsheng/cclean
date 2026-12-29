@@ -114,6 +114,14 @@ pub fn expect(output: &Output, code: i32) {
     assert!(stderr.is_empty(), "stderr: {stderr}");
 }
 
+/// As `json`, for a call that asks: stderr says why no window opened.
+pub fn asked(output: &Output, code: i32) -> Value {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(code), "stderr: {stderr}");
+    assert!(stderr.starts_with("no window: "), "stderr: {stderr}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 /// The one JSON document of a call that ended with this code.
 pub fn json(output: &Output, code: i32) -> Value {
     expect(output, code);

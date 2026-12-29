@@ -5,9 +5,10 @@ use cclean::{Approval, Consent, Item, plan_hash, preview_models, save_plan};
 use clap::Args;
 
 use super::CliError;
+use super::selection::Selection;
 use super::session::Session;
 use super::style::Paint;
-use super::{apply, output, prompt, report, selection};
+use super::{answer, apply, output, prompt, report, selection};
 
 #[derive(Debug, Default, Args)]
 pub struct CleanArgs {
@@ -30,52 +31,59 @@ pub fn run(args: &CleanArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let made = SystemTime::now();
     let selection = selection::items(args, &session, made, json)?;
 
-    let said_yes = prompt::can_ask(json);
-    if said_yes {
-        if selection.items.is_empty() {
-            return output::line("Nothing to clean.");
-        }
-        let preview = preview_models(
-            &session.roots,
-            &session.protected,
-            &selection.items,
-            selection.repoint_to.as_deref(),
-        )
-        .map_err(|err| CliError::Usage(err.to_string()))?;
-        let text = report::preview(&selection.items, preview.as_ref(), paths, Paint::stderr());
-        if !prompt::confirm(&text)? {
-            return output::line("Nothing was changed.");
-        }
-    } else {
-        refuse_asks(args, &selection.items)?;
+    if !prompt::can_ask(json) {
+        return without_person(&session, selection, made, json, paths);
+    }
+    if selection.items.is_empty() {
+        return output::line("Nothing to clean.");
+    }
+    let preview = preview_models(
+        &session.roots,
+        &session.protected,
+        &selection.items,
+        selection.repoint_to.as_deref(),
+    )
+    .map_err(|err| CliError::Usage(err.to_string()))?;
+    let text = report::preview(&selection.items, preview.as_ref(), paths, Paint::stderr());
+    if !prompt::confirm(&text)? {
+        return output::line("Nothing was changed.");
     }
     let plan = save_plan(&session.state, selection.items, selection.repoint_to, made)?;
     // The plan holds the items that were shown, whatever is in its file by now.
-    let consent = if said_yes {
-        Consent::Person(plan_hash(&plan)?)
-    } else {
-        Consent::FreeOnly
-    };
+    let consent = Consent::Person(plan_hash(&plan)?);
     apply::execute(&session, &plan.plan, consent, json, paths)
 }
 
-/// Without a person nothing at all is done when one item needs a yes.
-fn refuse_asks(args: &CleanArgs, items: &[Item]) -> Result<(), CliError> {
-    let asks = items
-        .iter()
-        .filter(|item| item.approval != Approval::Free)
-        .count();
-    if asks == 0 {
-        return Ok(());
+/// Free items are done at once. Those that need a yes go into a plan of their own, which waits.
+fn without_person(
+    session: &Session,
+    selection: Selection,
+    made: SystemTime,
+    json: bool,
+    paths: bool,
+) -> Result<(), CliError> {
+    let (free, asks): (Vec<Item>, Vec<Item>) = selection
+        .items
+        .into_iter()
+        .partition(|item| item.approval == Approval::Free);
+    if asks.is_empty() {
+        let plan = save_plan(&session.state, free, selection.repoint_to, made)?;
+        return apply::execute(session, &plan.plan, Consent::FreeOnly, json, paths);
     }
-    let mut command = format!("cclean clean {}", args.targets.join(" "));
-    for path in &args.item {
-        command.push_str(&format!(" --item \"{}\"", path.display()));
-    }
-    if let Some(path) = &args.repoint_to {
-        command.push_str(&format!(" --repoint-to \"{}\"", path.display()));
-    }
-    Err(CliError::NeedsYes(format!(
-        "{asks} of these items need a person to say yes; run `{command}` in a terminal without --json"
-    )))
+    // Every model needs a yes, so what to point launchers at goes with the plan that waits.
+    let run = if free.is_empty() {
+        None
+    } else {
+        let plan = save_plan(&session.state, free, None, made)?;
+        Some(apply::with_progress(
+            session,
+            &plan.plan,
+            Consent::FreeOnly,
+            json,
+        )?)
+    };
+    let asked = save_plan(&session.state, asks, selection.repoint_to, made)
+        .map_err(CliError::from)
+        .and_then(|plan| answer::ask(session, plan));
+    answer::finish(run.as_ref(), asked, json, paths)
 }

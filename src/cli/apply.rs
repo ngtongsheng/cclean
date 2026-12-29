@@ -11,7 +11,7 @@ use super::output::{self, human_bytes};
 use super::progress::ProgressLine;
 use super::session::Session;
 use super::style::Paint;
-use super::{prompt, report};
+use super::{answer, prompt, report};
 
 #[derive(Debug, Args)]
 pub struct ApplyArgs {
@@ -21,16 +21,26 @@ pub struct ApplyArgs {
 
 pub fn run(args: &ApplyArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let session = Session::from_env()?;
-    let consent = if prompt::can_ask(json) {
-        let (text, shown) = question(&session, &args.plan, paths)?;
-        if !prompt::confirm(&text)? {
-            return output::line("Nothing was changed.");
-        }
-        Consent::Person(shown)
-    } else {
-        Consent::FreeOnly
-    };
-    execute(&session, &args.plan, consent, json, paths)
+    if prompt::can_ask(json) {
+        return in_terminal(&session, &args.plan, json, paths);
+    }
+    let plan = read_plan(&session.state, &args.plan)?;
+    if !answer::asks(&plan) {
+        return execute(&session, &plan.plan, Consent::FreeOnly, json, paths);
+    }
+    // A used, old or declined plan is refused before any window opens.
+    look_at(&session, &plan)?;
+    let asked = answer::ask(&session, plan);
+    answer::finish(None, asked, json, paths)
+}
+
+/// Shows the plan, asks y/N and applies it after a yes.
+pub fn in_terminal(session: &Session, plan: &str, json: bool, paths: bool) -> Result<(), CliError> {
+    let (text, shown) = question(session, plan, paths)?;
+    if !prompt::confirm(&text)? {
+        return output::line("Nothing was changed.");
+    }
+    execute(session, plan, Consent::Person(shown), json, paths)
 }
 
 /// What a person is asked to say yes to, and the hash that their yes is for.

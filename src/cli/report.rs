@@ -7,6 +7,7 @@ use cclean::{
     ProtectedPaths, Run, RunItem, RunState, Target, targets,
 };
 
+use super::answer::WindowWord;
 use super::layout::{self, Block, Row};
 use super::output::human_bytes;
 use super::style::Paint;
@@ -109,6 +110,31 @@ fn path_line(bytes: u64, path: &Path) -> String {
     format!("{:>9}  {}", human_bytes(bytes), path.display())
 }
 
+/// That a plan waits, and who answers it.
+pub fn asked(plan: &str, items: &[Item], window: WindowWord) -> String {
+    let how = match window {
+        WindowWord::Opened => "The owner answers in the window that opened.".to_owned(),
+        WindowWord::Busy => format!(
+            "Another question is on the screen. After it, `cclean answer {plan}` opens the window \
+             in which the owner answers."
+        ),
+        WindowWord::None => format!(
+            "No window opened. `cclean answer {plan}` opens the window in which the owner answers."
+        ),
+    };
+    format!("Plan {plan} waits for a yes: {}. {how}", amount(items))
+}
+
+/// How many items and how big, each file once.
+pub fn amount(items: &[Item]) -> String {
+    let bytes = counted(items).iter().map(|item| item.bytes).sum();
+    let count = match items.len() {
+        1 => "1 item".to_owned(),
+        count => format!("{count} items"),
+    };
+    format!("{count}, {}", human_bytes(bytes))
+}
+
 /// What would be done, and for models what happens to the scripts that name them.
 pub fn preview(
     chosen: &[Item],
@@ -190,12 +216,7 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>) -> String {
             "After your yes Windows asks for admin rights: {admin}.\n"
         ));
     }
-    let bytes = counted(&plan.items).iter().map(|item| item.bytes).sum();
-    let count = match plan.items.len() {
-        1 => "1 item".to_owned(),
-        count => format!("{count} items"),
-    };
-    text.push_str(&format!("Total: {count}, {}.\n", human_bytes(bytes)));
+    text.push_str(&format!("Total: {}.\n", amount(&plan.items)));
     text
 }
 
