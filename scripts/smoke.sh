@@ -393,3 +393,65 @@ grep -Fq Microsoft.YourPhone_ "$h/stand-ins/store-apps.txt" || fail "the Store a
 echo "pass  undo installs the Store app again"
 expect 2 undo r9 --json
 has 'nothing left to put back' "a second undo has nothing to do"
+
+# Startup, optimise, memory and status. The entries are a value below the test key and a task in a
+# stand-in file, the processes a list: nothing of the PC is switched, repaired or closed.
+asked() { # <arguments>: a call that waits for a yes, which the stand-in gives; the run is in $out
+  local plan run
+  expect 3 "$@" --json
+  plan="$(printf '%s' "$out" | grep -o '"plan":"p[0-9]*"' | tail -n 1 | cut -d'"' -f4)"
+  expect 0 history "$plan" --json
+  run="$(printf '%s' "$out" | grep -o '"run":"r[0-9]*"' | cut -d'"' -f4)"
+  [ -n "$run" ] || fail "cclean $*: the yes gave no run: $out"
+  expect 0 history "$run" --json
+}
+
+value Run Mine 'C:\Apps\mine.exe'
+cat >"$h/stand-ins/tasks.xml" <<'TASKS'
+<Tasks>
+
+<!-- \Smoke Task -->
+<?xml version="1.0" encoding="UTF-16"?>
+<Task>
+  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>someone</UserId></Principal></Principals>
+  <Settings><Enabled>true</Enabled></Settings>
+  <Actions Context="Author"><Exec><Command>C:\Apps\task.exe</Command></Exec></Actions>
+</Task>
+
+</Tasks>
+TASKS
+expect 0 startup --json
+has '"id":"user/Mine","name":"Mine","source":"user","program":"C:\\Apps\\mine.exe","state":"on"' "startup lists the user entry"
+has '"source":"task","program":"C:\\Apps\\task.exe","state":"on","admin":true' "startup lists the task"
+before="$out"
+
+asked startup off Mine '\Smoke Task'
+has '"state":"done"' "a yes switches the entry and the task off"
+run_off="$(printf '%s' "$out" | grep -o '"run":"r[0-9]*"' | cut -d'"' -f4)"
+expect 0 startup --json
+has '"program":"C:\\Apps\\mine.exe","state":"off"' "the user entry is off"
+has '"program":"C:\\Apps\\task.exe","state":"off"' "the task is off"
+asked undo "$run_off"
+has '"state":"done"' "the undo of startup is done"
+expect 0 startup --json
+[ "$out" = "$before" ] || fail "undo did not put startup back: $out"
+echo "pass  undo puts startup back as it was"
+
+mkdir -p "$h/AppData/Local/Microsoft/Windows/Explorer"
+file "$h/AppData/Local/Microsoft/Windows/Explorer/thumbcache_256.db" 512
+expect 0 optimise --json
+has '"target":"flush-dns","path":"flush-dns","result":"done"' "bare optimise flushes the DNS cache"
+gone "bare optimise deletes the thumbnail cache" AppData/Local/Microsoft/Windows/Explorer/thumbcache_256.db
+echo done >"$h/stand-ins/trim.txt"
+asked optimise trim
+has '"target":"trim","path":"\\\\?\\C:\\","result":"done"' "a yes runs one repair through its stand-in"
+
+printf '%s\n' '10|0|cclean|1000' '20|0|C:\Apps\chrome.exe|800000000' >"$h/stand-ins/processes.txt"
+asked memory close chrome
+has '"freed_memory_bytes":800000000' "a yes closes one program"
+grep -Fq 'taskkill.exe /PID 20' "$h/stand-ins/started.txt" || fail "the program was not asked to close"
+
+printf '%s\n' '{"drives":[{"path":"C:\\","total_bytes":1000,"available_bytes":50}]}' >"$h/stand-ins/status.json"
+expect 0 status --json
+has '"id":"drive-space"' "status finds the full drive"

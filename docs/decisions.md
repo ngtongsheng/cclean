@@ -376,3 +376,108 @@ Why: the run saved them for this.
 Settings live below the test key, Store apps are a stand-in file. With a moved state folder there are no debloat items and no undo.
 
 Why: tests never touch real settings.
+
+## 2026-12-29 · Where startup entries come from
+`Run` of the user and of the PC (64 and 32 bit), both Startup folders, scheduled tasks with a logon trigger and startup tasks of Store apps. Tasks below `\Microsoft\` and PC entries whose program lies in the Windows folder are only counted.
+
+Why: Defender, drivers and tasks of Windows stay out; the count keeps the list honest.
+
+Rejected: Listing all of them.
+
+## 2026-12-29 · Off and on use the switches of Windows
+The `StartupApproved` value, `State` of a Store app, `schtasks /Change`. Nothing is deleted. A state set by policy is shown and not changed.
+
+Why: Task Manager and Settings show the same state.
+
+Rejected: Deleting `Run` values.
+
+## 2026-12-29 · Two startup targets
+`startup` for entries of the user, written by the normal cclean; `startup-pc` with admin rights for entries of the PC and all tasks.
+
+Why: A user may write `StartupApproved` in `HKCU`, not in `HKLM`, and can only read tasks, also their own.
+
+Rejected: One target; trying without rights first.
+
+## 2026-12-29 · The elevated copy finds startup entries itself
+It gets `startup-pc` and the plan hash, lists the entries and picks those whose digest (source, name, command) is in the agreed plan. From the plan it takes only digest and on or off.
+
+Why: The worst a wrong plan can do is flip the switch of an entry an admin made.
+
+Rejected: Handing over the task name; leaving tasks out.
+
+## 2026-12-29 · Startup entries are named whole
+The whole name in any case or the id. Two with one name is a usage error with the ids. An entry already as wanted gives no change.
+
+Why: The same as `apps`.
+
+Rejected: Parts of names.
+
+## 2026-12-29 · Undo of startup flips the switch back
+Only while it still is what cclean set. The run saves target, id, digest, old and new state before the change.
+
+Why: Only the state matters, so no old bytes are needed.
+
+Rejected: Restoring raw bytes.
+
+## 2026-12-29 · What `optimise` takes
+`flush-dns` and `icon-cache` are free; `trim`, `component-cleanup` and `system-files` need admin rights and a yes. Without an id it does the free two. `run`, `clean` and `check` take none.
+
+Why: No target means the free items; safe caches are free, admin asks.
+
+Rejected: Bare `optimise` as a list.
+
+## 2026-12-29 · The icon cache is deleted while Explorer runs
+Only `iconcache_*.db`, `thumbcache_*.db` and `IconCache.db`, whatever their age. Explorer is not restarted.
+
+Why: All of them can be opened for delete while Explorer runs.
+
+Rejected: Ending Explorer.
+
+## 2026-12-29 · The three repairs
+`defrag <drive of Windows> /L`, DISM `/StartComponentCleanup` without `/ResetBase`, `sfc /scannow`. The last two refuse while Windows waits for a restart. cclean waits 60 minutes and never ends them.
+
+Why: `/ResetBase` would block removing installed updates.
+
+Rejected: All drives; `/ResetBase`; `/RestoreHealth`.
+
+## 2026-12-29 · The power plan is only shown
+`status` shows it; no command changes it.
+
+Why: Showing was asked for, changing was not.
+
+Rejected: A target for it.
+
+## 2026-12-29 · Memory is grouped by program file
+The size is the sum of the working sets. Never closable: programs of the Windows folder or with unknown path, the AI model server, cclean's own parents and a fixed list of terminals and coding agents.
+
+Why: The yes window has other parents than the caller, so the caller is judged when the plan is made and the fixed list again at apply.
+
+Rejected: Judging by parents only.
+
+## 2026-12-29 · A close is asked, never forced
+`taskkill` without `/F`, then up to 30 s. A program that still runs is `failed`. WSL is one row, closed with `wsl --shutdown`, and the question says that Docker and all Linux programs stop.
+
+Why: Never force; exit codes of `taskkill` prove nothing.
+
+Rejected: Ending processes.
+
+## 2026-12-29 · Freed memory is its own number
+`freed_memory_bytes` of the run item, never part of `freed_bytes`.
+
+Why: `freed_bytes` promises disk space.
+
+Rejected: One number for both.
+
+## 2026-12-29 · What `status` reports
+It changes nothing, exits 0 also with findings and gives null for a part it could not read. Findings: a drive under 10 % free, a disk that is not healthy, a restart pending, 1 GiB or more free to clean, under 10 % memory free, more than 10 startup entries on. Those a command helps with name it.
+
+Why: The limits are defaults.
+
+Rejected: Exit 1 with findings.
+
+## 2026-12-29 · Test homes for startup, repairs, memory and status
+Keys of the PC lie below the test key; tasks, processes, disks, restart and started programs are stand-in files. With a moved state folder nothing of this is listed or changed, and `status` leaves startup out.
+
+Why: Tests never touch the real PC.
+
+Rejected: Real processes in tests.

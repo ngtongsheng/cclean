@@ -4,7 +4,7 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 ## Words
 - A **target** is something cclean knows, with a stable id (`temp`, `cargo-target`, `ai-models`).
 - An **item** is one thing found for a target: a folder or a file.
-- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. Targets are in group `clean`, except `apps` (group `apps`) and the [debloat items](#debloat) (group `debloat`). Only debloat items can have `undo` true. `windows-update-cache` and three debloat settings have `admin` true; see [Admin rights](#admin-rights).
+- A target has `id`, `group`, `title`, `why`, `effect` (`reads`, `changes`, `cannot_undo`), `undo` and `admin`. Targets are in group `clean`, except `apps` (group `apps`), the [debloat items](#debloat) (group `debloat`), and the groups [`startup`](#startup), [`optimise`](#optimise) and [`memory`](#memory). Debloat items (all but four Store apps), `startup` and `startup-pc` have `undo` true. `windows-update-cache`, three debloat settings, `startup-pc`, `component-cleanup`, `system-files` and `trim` have `admin` true; see [Admin rights](#admin-rights).
 - An item that is not a file or folder of its own has a name as `path`: `Recycle Bin`.
 - An item has `target`, `path`, `bytes`, `approval` (`free` or `ask`) and `reason` (why it asks, else null).
 - Approval belongs to the item, not the target: one old and one fresh build folder differ.
@@ -120,7 +120,7 @@ The job empties the folder and keeps it. It stops no service: files in use stay,
 ## Debloat
 `cclean debloat` lists a fixed set of Windows extras, compiled into cclean: 16 settings and 19 built-in Store apps. `cclean debloat <id>...` turns the named settings off and removes the named apps, always after a yes (see [Approval](#approval)); `cclean plan debloat <id>...` only saves what that would do. It takes ids only. An id that is not on the list is a usage error. `check`, `clean` and `run` take none of them; naming one is a usage error that points at `debloat`. `list` names them with `group` `debloat`.
 
-Not on the list: the Store, Defender, Windows Update, codecs, drivers, runtimes, App Installer, Terminal, Notepad, Photos, Camera, language packs, Edge, everything entertainment, and apps that hold your own work only on this PC (Sticky Notes, Mail and Calendar, Sound Recorder). Windows Settings removes other apps. cclean turns off no Windows service or scheduled task, and restarts neither Explorer nor the PC.
+Not on the list: the Store, Defender, Windows Update, codecs, drivers, runtimes, App Installer, Terminal, Notepad, Photos, Camera, language packs, Edge, everything entertainment, and apps that hold your own work only on this PC (Sticky Notes, Mail and Calendar, Sound Recorder). Windows Settings removes other apps. `debloat` turns off no Windows service or scheduled task (sign-in tasks are switched by [`startup`](#startup)), and cclean restarts neither Explorer nor the PC.
 
 | Id | What goes | Admin | Undo |
 |---|---|---|---|
@@ -192,11 +192,12 @@ A run that changed settings has `changed_settings`, and one that removed Store a
 A setting is `done` only after a read that shows the new value. One whose value is no longer as the plan says is `skipped`. An admin setting with an old value that cclean does not know, and so could not put back, is `failed` and left alone. A Store app is removed for this user only.
 
 ## Undo
-`cclean undo <run>` puts back what a run changed, always after a yes: settings, Store apps that the Store still offers, and autostart entries that `leftovers` removed. `cclean plan undo <run>` only saves the plan. An undo is a plan with `undo_of` (part of what the yes covers) and gives a run of its own with `undo_of`. It is kept as long as the run is: the newest 200 runs.
+`cclean undo <run>` puts back what a run changed, always after a yes: settings, Store apps that the Store still offers, autostart entries that `leftovers` removed, and startup entries that `startup` switched. `cclean plan undo <run>` only saves the plan. An undo is a plan with `undo_of` (part of what the yes covers) and gives a run of its own with `undo_of`. It is kept as long as the run is: the newest 200 runs.
 
 - A setting value is put back only while it still is what cclean wrote. When a value changes between the plan and the yes, the whole setting is `skipped`.
 - A Store app is installed again with winget from the Store, in its newest version and without its old data; winget accepts the agreements of the Store for you, and the question says so. An app that is there again is left alone.
 - An autostart entry is put back only when nothing with its name is there.
+- A startup entry is switched back only while it is still as cclean set it; else it is in `not_put_back`. Its undo items have `startup` with `from` and `to` swapped.
 - Deleted files, removed programs, and the apps that the Store no longer has (`cortana`, `maps`, `people`, `mixed-reality-portal`) do not come back.
 
 `not_put_back` names what stays, with a sentence, in the answer of `undo` and `plan undo` (absent when nothing stays). Here `undo` after `debloat advertising-id diagnostic-data phone-link`:
@@ -235,6 +236,116 @@ These are usage errors (exit 2), with the message saying why: the run does not e
 - On Windows Pro the required diagnostic data is always sent; `diagnostic-data` only stops the optional part.
 - Some changes show only after you sign in again.
 
+## Startup
+`cclean startup` lists what starts by itself when you sign in. `cclean startup off <name>...` and `startup on <name>...` switch entries, always after a yes; `plan startup off|on` only saves what that would do. A switch deletes no entry, file or task: it sets the same off mark that Windows sets itself, or disables the task.
+
+| Id | What it switches | Approval | Admin | Undo |
+|---|---|---|---|---|
+| `startup` | entries of this user: the `Run` key, the Startup folder and Store apps | ask | no | yes |
+| `startup-pc` | entries of the whole PC and every scheduled task with a sign-in trigger | ask | yes | yes |
+
+`check`, `clean` and `run` take neither; naming one is a usage error that points at `startup`.
+
+An entry has `id`, `name`, `source`, `program` (null when the command does not name one clearly), `state` (`on` or `off`), `admin` and `changeable` (false when a policy decides it). The id is `<source>/<key>`: `user/Mine`, `folder/a.cmd`, `store/Some.App_abc123/StartIt`, `pc/...`, `pc32/...`, `pc-folder/b.cmd`, `task/\Tool`. `source` is `user`, `folder`, `store`, `pc`, `pc32`, `pc-folder` or `task`. A Store entry is named by its package and has no `program`. Entries that are on come first, then by name.
+
+`<name>` is the whole name in any case, or the id; there are no partial names. A name that no entry has, that several have (the message lists their ids), or that a policy decides is a usage error. `--paths` shows ids in text output.
+
+**Not listed:** tasks under `\Microsoft\`, and entries of the whole PC whose program lies in the Windows folder. `not_listed` is only their number. `unreadable` counts what could not be read.
+
+Here `startup --json`:
+
+```json
+{"entries":[{"id":"task/\\Tool Updater","name":"\\Tool Updater","source":"task","program":"C:\\Apps\\Tool\\tool.exe","state":"on","admin":true,"changeable":true},{"id":"user/Discord","name":"Discord","source":"user","program":"C:\\Apps\\Discord\\Discord.exe","state":"on","admin":false,"changeable":true},{"id":"store/Spotify.Music_abc123/Spotify","name":"Spotify.Music","source":"store","program":null,"state":"on","admin":false,"changeable":true}],"not_listed":0,"unreadable":0}
+```
+
+An item has the name as `path`, `bytes` 0 and `startup`: the `id`, a `digest` of what the entry starts, and the state `from` and `to`. Here `startup off Discord` answers [asked](#asked), exit 3:
+
+```json
+{"asked":{"plan":"p1","state":"waiting","items":[{"target":"startup","path":"Discord","bytes":0,"approval":"ask","reason":"It changes what starts when you sign in.","startup":{"id":"user/Discord","digest":"1186560502e7e2da2bc37bd437c1de18a107f43e7abb515d003d994cf3d0bfaf","from":"on","to":"off"}}],"window":"none"}}
+```
+
+A run has `changed_startup`, saved for [undo](#undo), one object per entry:
+
+```json
+{"run":"r1","plan":"p3","state":"done","started_at_ms":1798553068329,"ended_at_ms":1798553068412,"freed_bytes":0,"items":[{"target":"startup","path":"Discord","result":"done","freed_bytes":0,"error":null},{"target":"startup-pc","path":"Updater","result":"done","freed_bytes":0,"error":null}],"changed_startup":[{"target":"startup","id":"user/Discord","name":"Discord","digest":"1186560502e7e2da2bc37bd437c1de18a107f43e7abb515d003d994cf3d0bfaf","from":"on","to":"off"},{"target":"startup-pc","id":"pc/Updater","name":"Updater","digest":"2d4f78188902a0a0ff0fe2d27e1e439b21d8b8456aa14c81c4f0f8046c815629","from":"on","to":"off"}]}
+```
+
+The entry is read again right before the switch. It is `skipped` when it is gone or cannot be read, starts something else than in the plan, is decided by a policy now, or is in the asked state already. It is `done` only after a read that shows the new state. When an entry is in the asked state already, there is no item for it: with nothing left, `--json` gives a run without items, and text says `Off already: Discord. Nothing was changed.`
+
+## Optimise
+`cclean optimise` does the two free items. `cclean optimise <id>...` does the named ones; `plan optimise [id...]` only saves them. An unknown id is a usage error. `check`, `clean` and `run` take none of them. `list` names them with `group` `optimise`.
+
+| Id | What it does | Approval | Admin | Undo |
+|---|---|---|---|---|
+| `flush-dns` | `ipconfig /flushdns` | free | no | no |
+| `icon-cache` | deletes the icon and thumbnail cache files of the user | free | no | no |
+| `component-cleanup` | `DISM /Online /Cleanup-Image /StartComponentCleanup /NoRestart`; `effect` is `cannot_undo` | ask | yes | no |
+| `system-files` | `sfc /scannow` | ask | yes | no |
+| `trim` | `defrag <drive of Windows> /L` | ask | yes | no |
+
+Free items run at once, also with `--json`; admin items wait for a yes. Here `optimise --json`, then `optimise component-cleanup system-files trim` (the paths of the admin items name the folder or drive):
+
+```json
+{"run":"r3","plan":"p5","state":"done","started_at_ms":1798553069262,"ended_at_ms":1798553069283,"freed_bytes":6144,"items":[{"target":"flush-dns","path":"flush-dns","result":"done","freed_bytes":0,"error":null},{"target":"icon-cache","path":"C:/Users/you/AppData/Local\\Microsoft\\Windows\\Explorer","result":"done","freed_bytes":6144,"error":null}]}
+```
+```json
+{"asked":{"plan":"p7","state":"waiting","items":[{"target":"component-cleanup","path":"\\\\?\\C:\\Windows\\WinSxS","bytes":0,"approval":"ask","reason":"It needs admin rights."},{"target":"system-files","path":"\\\\?\\C:\\Windows","bytes":0,"approval":"ask","reason":"It needs admin rights."},{"target":"trim","path":"\\\\?\\C:\\","bytes":0,"approval":"ask","reason":"It needs admin rights."}],"window":"none"}}
+```
+
+**The icon cache** is `IconCache.db` in `%LOCALAPPDATA%` and `iconcache_*.db` and `thumbcache_*.db` in `Microsoft\Windows\Explorer` there, whatever their age; links are not followed. Explorer is not restarted, so files it holds stay: each is an extra run item with `result` `skipped`, and when nothing could be deleted the item is `skipped`.
+
+**How a repair is judged.** Only by the exit code: 0 is `done`, and so is 3010 of DISM, with the `error` `Windows wants a restart to finish it.` Else the item is `failed` and the `error` names the tool, the code and its last line. cclean waits up to 60 minutes and never ends a repair tool; after that the item is `failed` and the tool goes on. `component-cleanup` and `system-files` fail without starting while Windows waits for a restart.
+
+## Memory
+`cclean memory` lists the running programs by the memory they use, the biggest first (text shows 15), and changes nothing. `cclean memory close <app>...` asks the named ones to close, after a yes; `plan memory close` only saves it. The one target is `memory`: ask, no admin, no undo. `check`, `clean` and `run` do not take it.
+
+```json
+{"total_bytes":34063257600,"available_bytes":9858457600,"apps":[{"id":"C:\\Apps\\ai\\basalt.exe","name":"basalt","processes":1,"bytes":2000000000,"can_close":false,"why_not":"ai_model"},{"id":"WSL","name":"WSL","processes":1,"bytes":1500000000,"can_close":true,"why_not":null},{"id":"C:\\Apps\\Chrome\\chrome.exe","name":"chrome","processes":2,"bytes":1200000000,"can_close":true,"why_not":null}],"windows_bytes":105000000}
+```
+
+`id` is the full path of the program, or `WSL`; `name` is the file name without `.exe`. **Not listed:** programs in the Windows folder or with an unknown file; their memory is `windows_bytes`.
+
+`<app>` is the id or the whole name. Never closed, with `can_close` false: programs that run an AI model, such as `basalt`, `llama-server` and `ollama` (`why_not` `ai_model`), and cclean, what started it, and terminals, shells and agents (`caller`). Naming one is a usage error, as is an unknown name or one that several programs have:
+
+```json
+{"error":{"code":"usage","message":"\"basalt\" runs an AI model, so cclean does not close it"}}
+```
+
+**How a close is judged.** Right before its turn the program is looked up again (`skipped` when it does not run any more). cclean asks its processes to close (`taskkill` without `/F`), or runs `wsl --shutdown`, which stops Docker and all Linux programs, and waits 30 seconds (60 for WSL). It is `done` when it is gone, with `freed_memory_bytes`; this is never part of `freed_bytes`. Else it is `failed`: it may ask you something or have gone to the tray. Nothing is ever forced.
+
+```json
+{"run":"r6","plan":"p10","state":"partial","started_at_ms":1798553070162,"ended_at_ms":1798553070183,"freed_bytes":0,"items":[{"target":"memory","path":"C:\\Apps\\Chrome\\chrome.exe","result":"done","freed_bytes":0,"freed_memory_bytes":1200000000,"error":null},{"target":"memory","path":"C:\\Apps\\Teams\\teams.exe","result":"failed","freed_bytes":0,"error":"It still runs. It may ask you something, or it went to the tray."}]}
+```
+
+The item of a close has the path of the program as `path` and its memory as `bytes`.
+
+## Status
+`cclean status` reads the state of the PC and changes nothing. It exits 0 also when a part could not be read: that part is null, and stderr has `not read: ...`.
+
+```json
+{"drives":[{"path":"C:\\","total_bytes":1000000000000,"available_bytes":50000000000}],"disks":[{"name":"Example NVMe","kind":"ssd","health":"healthy"}],"memory":{"total_bytes":34000000000,"available_bytes":3000000000},"startup":{"on":5,"off":0},"restart_pending":false,"power_plan":"Balanced","free_to_clean_bytes":0,"findings":[{"id":"drive-space","text":"Under 10 % free on C:","command":"cclean check"},{"id":"memory","text":"Under 10 % of the memory is free","command":"cclean memory"}]}
+```
+
+`kind` is `ssd`, `hdd` or `unknown`; `health` is `healthy`, `warning`, `unhealthy` or `unknown`. `free_to_clean_bytes` is what `run` would clean. `findings` are in this order, each with `id`, `text` and `command` (null when no command helps):
+
+| Id | When | Command |
+|---|---|---|
+| `disk-health` | a disk is not `healthy`, `unknown` too | none |
+| `drive-space` | under 10 % free on a drive | `cclean check` |
+| `restart-pending` | Windows waits for a restart | none |
+| `memory` | under 10 % of the memory free | `cclean memory` |
+| `free-to-clean` | 1 GiB or more is free to clean | `cclean run` |
+| `startup` | more than 10 entries are on | `cclean startup` |
+
+With `CCLEAN_HOME` set and no test home, `disks`, `restart_pending`, `power_plan` and `startup` are null.
+
+### Limits of startup, memory and repairs
+- Programs share memory, so the sizes of working sets add up to more than is in use.
+- A program can go to the tray instead of closing.
+- An update of an app can turn its startup entry on again.
+- SFC has no documented exit codes; cclean takes 0 as done.
+- The gain of `component-cleanup` is the change of the free space of the whole drive, so other programs that write at the same time change it.
+
 ## Commands
 | Command | Does | JSON document |
 |---|---|---|
@@ -243,6 +354,12 @@ These are usage errors (exit 2), with the message saying why: the run does not e
 | `cclean debloat` | Lists the Windows extras that can go off, changes nothing | [debloat](#debloat-list) |
 | `cclean debloat <id>...`, `cclean plan debloat <id>...` | Asks for a yes to turn them off; `plan` only saves it | [asked](#asked), [plan](#plan) |
 | `cclean undo <run>`, `cclean plan undo <run>` | Asks for a yes to put back what a run changed; `plan` only saves it | [asked](#asked), [plan](#plan) |
+| `cclean status` | Reads the state of the PC, changes nothing | [status](#status) |
+| `cclean startup` | Lists what starts at sign-in, changes nothing | [startup](#startup) |
+| `cclean startup off\|on <name>...`, `cclean plan startup off\|on <name>...` | Asks for a yes to switch entries; `plan` only saves it | [asked](#asked), [plan](#plan) |
+| `cclean optimise [id...]`, `cclean plan optimise [id...]` | Does the free items or the named ones; admin ones wait | [run](#run), [asked](#asked), [plan](#plan) |
+| `cclean memory` | Lists running programs by memory, changes nothing | [memory](#memory) |
+| `cclean memory close <app>...`, `cclean plan memory close <app>...` | Asks for a yes to close the named programs | [asked](#asked), [plan](#plan) |
 | `cclean apps` | Names the installed programs that can be removed | [apps](#apps) |
 | `cclean apps remove <app>...` | Asks for a yes to remove the named programs | [asked](#asked) |
 | `cclean plan apps remove <app>...` | Saves what that would do, changes nothing | [plan](#plan) |
@@ -257,7 +374,7 @@ These are usage errors (exit 2), with the message saying why: the run does not e
 `--json` works in every position and gives exactly one JSON document on stdout. `--paths` adds the paths to text output. `--version` and `--help` print text.
 
 ## Approval
-- A **free** item is a safe cache or old build output. An **ask** item is everything else. An admin item always needs a yes, also when a saved plan calls it free. Every debloat item and every undo asks; `run` and `clean` never take one.
+- A **free** item is a safe cache or old build output. An **ask** item is everything else. An admin item always needs a yes, also when a saved plan calls it free. Every debloat item, `startup off` and `on`, `memory close` and every undo asks; `run` and `clean` never take one.
 - In a terminal (stdin and stderr are terminals, no `--json`) `run`, `clean`, `apply` and `answer` show what they would do and ask `[y/N]`. That yes covers free and ask items. Anything but yes changes nothing and records nothing, so a waiting question stays open.
 - With `--json` or without a terminal the caller is never asked and there is no flag that says yes. `run`, and `clean` without a target, take only free items: they never ask and never answer `asked`. `clean <target...>` applies the free items of those targets at once and puts their ask items in a plan of their own, which waits. `apply <plan>` of a plan with an ask item waits as a whole, because a plan works once. The answer is [asked](#asked), exit 3.
 
@@ -289,7 +406,7 @@ The window is what runs the hidden command `ask <plan>` with a one-time ticket t
 ## Admin rights
 `cclean` runs as a normal user. After the yes, all admin items of a plan run after the other items in one short-lived elevated copy of cclean, behind one Windows prompt.
 
-The elevated copy (the hidden command `elevated`) accepts only the hash of a plan, a port, a one-time number and ids of admin targets that are compiled into cclean. It takes no path, command or registry key from an argument or a file. It goes on only when a run of that plan is going on and all the ids it got are among the admin targets of the plan (cclean leaves out a setting that changed since the plan). The values it writes for a [debloat](#debloat) setting are compiled in too; in an [undo](#undo) it takes the old value from the agreed plan, writes it only over the value that cclean wrote, and only when it is on the compiled list of old values. It writes to no folder of the user and reports over `127.0.0.1`.
+The elevated copy (the hidden command `elevated`) accepts only the hash of a plan, a port, a one-time number and ids of admin targets that are compiled into cclean. It takes no path, command or registry key from an argument or a file. It goes on only when a run of that plan is going on and all the ids it got are among the admin targets of the plan (cclean leaves out a setting that changed since the plan). The values it writes for a [debloat](#debloat) setting are compiled in too; in an [undo](#undo) it takes the old value from the agreed plan, writes it only over the value that cclean wrote, and only when it is on the compiled list of old values. For `startup-pc` it takes the id, the digest and the states of each entry from the agreed plan, finds the entry again in Windows, and switches it only while the digest still fits. It writes to no folder of the user and reports over `127.0.0.1`.
 
 A declined prompt makes the admin items `failed`, with a sentence that says so. Limit: when another account gives its password at the prompt, the copy sees the folders of that account, finds no plan and does nothing; the items are `failed`. The approval above applies here too: a hostile program of the same user can replace the `cclean` program before the prompt.
 
@@ -299,7 +416,11 @@ A declined prompt makes the admin items `failed`, with a sentence that says so. 
 A **test home** is `CCLEAN_HOME` set and the folders of `USERPROFILE`, `LOCALAPPDATA` and `APPDATA` all existing inside it (real paths are compared), with no real Windows profile inside it. There:
 - No window opens and nothing is elevated.
 - `<CCLEAN_HOME>\stand-ins\answer.txt`, when it exists, is what a person types in the window. The call still answers `waiting` and exit 3; read `history <plan>` for the outcome. Without the file the question waits.
-- `<CCLEAN_HOME>\stand-ins\<id>.txt` (`admin-test.txt`, `windows-update-cache.txt`) holding `done` makes that admin job succeed without doing anything; else the item fails. An admin debloat setting needs no file: the stand-in copy writes it in the test key, and a file with other text makes it fail.
+- `<CCLEAN_HOME>\stand-ins\<id>.txt` (`admin-test.txt`, `windows-update-cache.txt`, `trim.txt`, `component-cleanup.txt`, `system-files.txt`) holding `done` makes that admin job succeed without doing anything; else the item fails. An admin debloat setting needs no file: the stand-in copy writes it in the test key, and a file with other text makes it fail.
+- `startup` reads keys below the test key (`Run` for the user, `HKLM\...` for the PC, `HKCU\...` for Store apps), Startup folders below `APPDATA` and `ProgramData`, and `stand-ins\tasks.xml`. `tasks-denied.txt` also names tasks that cannot be switched. The admin switch needs no stand-in file.
+- `flush-dns` writes its command to `stand-ins\started.txt`; `stand-ins\flush-dns.txt` with another text than `done` makes it fail.
+- `stand-ins\processes.txt` is the list of processes for `memory`, lines of `<id>|<parent id>|<path or name>|<bytes>` with `|stays` for one that does not close; `vmmemWSL` is WSL, and the line with the file name `cclean` is cclean itself. Without the file no process runs. `taskkill` and `wsl` commands go to `stand-ins\started.txt`.
+- `stand-ins\status.json` gives `status` its `drives`, `disks`, `memory`, `restart_pending` and `power_plan`; a missing `drives` or `memory` is read from the PC.
 - `<CCLEAN_HOME>\stand-ins\running.txt`, one program path or name per line, is the list of running programs for `uv-cache`, `cargo-registry` and `leftovers`. Without the file nothing runs. `running-models.txt`, one full path per line, is the programs that have an AI model loaded.
 - Installed programs are read from `HKCU\Software\cclean-test\<hash of the test home>`, subkeys `user`, `pc`, `pc32` and `Run` (the autostart values), never from the real keys. The hash is the first 32 hex digits of SHA-256 over the canonical path of `CCLEAN_HOME` in lower case (`\\?\c:\...`). Whoever fills the key removes it.
 - No uninstaller, `msiexec`, `winget`, `schtasks` or PowerShell is started. `stand-ins\uninstall.txt`, lines of `<id>=done|restart|cancelled|stays` (default `stays`), says what an uninstaller would have done; `stand-ins\started.txt` gets the command. Scheduled tasks are `stand-ins\tasks.xml`; `stand-ins\tasks-denied.txt` names those that cannot be deleted.
@@ -323,7 +444,7 @@ When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin item, 
 - `freed_bytes` counts only files that are gone after their delete.
 
 ## Limits of that guarantee
-- Deletion is permanent: nothing goes to the Recycle Bin, and a delete has no undo. Only [debloat](#debloat) changes and removed autostart entries can be [undone](#undo).
+- Deletion is permanent: nothing goes to the Recycle Bin, and a delete has no undo. Only [debloat](#debloat) changes, [startup](#startup) switches and removed autostart entries can be [undone](#undo).
 - A file of the uv cache or the pnpm store that is hard-linked into a `.venv` or `node_modules` frees no space when it goes from the cache, though `freed_bytes` counts it.
 - Only the default cache places are looked at: `UV_CACHE_DIR`, `PIP_CACHE_DIR`, `CARGO_HOME` and moved browser or editor profiles are not read.
 - A tool that starts after the check of running programs can meet a cache that is being deleted.
@@ -361,7 +482,7 @@ Error documents:
 
 ### list
 ```json
-{"targets":[{"id":"temp","group":"clean","title":"Temp files","why":"Programs put files here while they work and often forget to delete them.","effect":"changes","undo":false,"admin":false}]}
+{"targets":[{"id":"temp","group":"clean","title":"Temp files","why":"Programs put files here while they work and often forget to delete them.","effect":"changes","undo":false,"admin":false},{"id":"startup-pc","group":"startup","title":"Startup entries of the PC","why":"Programs and tasks of the whole PC that start by themselves at sign-in. Turning one off deletes nothing.","effect":"changes","undo":true,"admin":true},{"id":"trim","group":"optimise","title":"SSD trim","why":"Tells the drive of Windows which space is free. Windows also does this by itself at times.","effect":"changes","undo":false,"admin":true},{"id":"memory","group":"memory","title":"Running programs","why":"Programs that run now and use memory. They are asked to close and can be started again.","effect":"changes","undo":false,"admin":false}]}
 ```
 
 ### apps
@@ -437,7 +558,7 @@ The answer of `apply`, `run` and `clean`. `state` is `done`, `partial` (somethin
   {"target":"temp","path":"C:\\Users\\you\\AppData\\Local\\Temp\\held.bin","result":"skipped","freed_bytes":0,"error":"The process cannot access the file because it is being used by another process. (os error 32)"}]}
 ```
 
-A run that repointed launchers also has `launcher_updates`, a list of `{"launcher","backup","from","to"}` paths. A run that removed apps also has `apps`, and one that removed autostart entries `removed_autostart`, see [apps](#apps).
+A run that repointed launchers also has `launcher_updates`, a list of `{"launcher","backup","from","to"}` paths. A run that removed apps also has `apps`, and one that removed autostart entries `removed_autostart`, see [apps](#apps). Runs of [startup](#startup) have `changed_startup`, and items of [memory](#memory) `freed_memory_bytes` when the program closed.
 
 ### asked
 The answer when something waits. `items` are full item documents, so a caller can say what waits and why. `plan` is the plan that waits, `window` one of `opened`, `busy`, `none`.
