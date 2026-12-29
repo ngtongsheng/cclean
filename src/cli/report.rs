@@ -5,8 +5,8 @@ use std::path::Path;
 use cclean::{
     AI_MODELS, APPS, Approval, Effect, FoundStoreApp, Item, ItemResult, LEFTOVERS, LauncherUpdate,
     Listing, ModelCleanReport, NotPutBack, OLD_INSTALLERS, OldValue, Plan, PlannedApp,
-    ProtectedPaths, Run, RunItem, RunState, Setting, SettingChange, SettingsListing, StoreApp,
-    Target, Topic, is_autostart_entry, setting, store_app, targets,
+    ProtectedPaths, Run, RunItem, RunState, Setting, SettingChange, SettingsListing, StartupList,
+    StartupState, StoreApp, Target, Topic, is_autostart_entry, setting, store_app, targets,
 };
 
 use super::answer::WindowWord;
@@ -147,6 +147,44 @@ pub fn apps(listing: &Listing, paths: bool, paint: Paint) -> String {
         "\nNot listed: {} entertainment, {} system parts and drivers.\n",
         listing.entertainment, listing.system
     ));
+    text
+}
+
+/// One line for each entry that starts at sign-in, and how many parts of Windows were left out.
+pub fn startup(list: &StartupList, paths: bool, paint: Paint) -> String {
+    let mut text = String::new();
+    if list.entries.is_empty() {
+        text.push_str("Nothing to list starts at sign-in.\n");
+    } else {
+        text.push_str(&format!("{}\n", paint.heading("Starts at sign-in")));
+        for entry in &list.entries {
+            let state = match entry.state {
+                StartupState::On => "on",
+                StartupState::Off => "off",
+            };
+            let policy = if entry.changeable {
+                ""
+            } else {
+                " (set by policy)"
+            };
+            text.push_str(&format!("  {state:<5}{}{policy}\n", one_line(&entry.name)));
+            if paths {
+                let program = entry.program.as_ref().map_or_else(
+                    || "program unknown".to_owned(),
+                    |program| program.display().to_string(),
+                );
+                let (id, program) = (one_line(&entry.id), one_line(&program));
+                text.push_str(&format!("       {id}\n       {program}\n"));
+            }
+        }
+    }
+    text.push_str(&format!(
+        "\nNot listed: {} parts of Windows.\n",
+        list.not_listed
+    ));
+    if list.unreadable > 0 {
+        text.push_str(&format!("Could not be read: {}.\n", list.unreadable));
+    }
     text
 }
 

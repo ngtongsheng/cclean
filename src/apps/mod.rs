@@ -9,8 +9,13 @@ mod listing;
 mod registry;
 mod uninstall;
 
+#[cfg(windows)]
+pub(crate) use autostart::run_values_at;
 pub use autostart::{AutostartCopy, RunValueType, is_autostart_entry};
-pub(crate) use autostart::{read_autostart, remove_autostart};
+pub(crate) use autostart::{
+    AutostartEntry, STARTUP, Sources, read_autostart, remove_autostart, script_program,
+    shortcut_program, sources, task_entries, task_list, unread_tasks,
+};
 pub(crate) use autostart_restore::{Spot, look_at_autostart, restore_autostart};
 pub use command::{UninstallCommand, uninstall_command};
 pub(crate) use folder::{own_folder, uninstaller_folder};

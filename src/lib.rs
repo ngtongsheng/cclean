@@ -16,6 +16,7 @@ pub mod plan;
 mod recycle_bin;
 pub mod roots;
 pub mod scan;
+pub mod startup;
 pub mod state;
 pub mod target;
 pub mod undo;
@@ -52,6 +53,7 @@ pub use plan::{Plan, PlanHash, plan_hash, read_plan, save_plan, save_undo_plan};
 pub use recycle_bin::RecycleBin;
 pub use roots::{MissingEnvVar, Roots};
 pub use scan::{Findings, Progress, find_items};
+pub use startup::{StartupEntry, StartupList, StartupSource, StartupState, list_startup};
 pub use state::{StateError, StateFolder};
 pub use target::{
     AI_MODELS, APPS, Approval, ApprovalRule, Effect, Group, Item, LEFTOVERS, ModelUse,

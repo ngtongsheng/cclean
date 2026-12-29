@@ -2,6 +2,7 @@
 //! the scheduled tasks. Each entry comes with the one program that it starts, or none when that
 //! is not clear, and with a copy of all that is needed to put it back.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::ops::Range;
@@ -17,7 +18,7 @@ use crate::roots::Roots;
 use crate::scan::is_link;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-pub(super) const STARTUP: &str = r"Microsoft\Windows\Start Menu\Programs\Startup";
+pub(crate) const STARTUP: &str = r"Microsoft\Windows\Start Menu\Programs\Startup";
 /// The scheduled tasks of a test home.
 pub(super) const TASKS_STAND_IN: &str = "stand-ins/tasks.xml";
 /// The names of the tasks of a test home that cannot be deleted, one per line.
@@ -96,12 +97,12 @@ pub(crate) struct Autostart {
 }
 
 /// Where the three sources of this call are.
-pub(super) enum Sources<'a> {
+pub(crate) enum Sources<'a> {
     Pc { windows: &'a Path },
     TestHome { key: &'a str, home: &'a Path },
 }
 
-pub(super) fn sources(roots: &Roots) -> Option<Sources<'_>> {
+pub(crate) fn sources(roots: &Roots) -> Option<Sources<'_>> {
     match &roots.apps {
         AppRegistry::None => None,
         AppRegistry::Pc => Some(Sources::Pc {
@@ -116,7 +117,7 @@ pub(super) fn sources(roots: &Roots) -> Option<Sources<'_>> {
 }
 
 impl Sources<'_> {
-    pub(super) fn run_key(&self) -> String {
+    pub(crate) fn run_key(&self) -> String {
         match self {
             Self::Pc { .. } => RUN_KEY.to_owned(),
             Self::TestHome { key, .. } => format!(r"{key}\Run"),
@@ -165,10 +166,20 @@ pub(crate) fn remove_autostart(roots: &Roots, entry: &AutostartCopy) -> Result<(
 
 #[cfg(windows)]
 fn run_values(path: &str) -> std::io::Result<Vec<AutostartEntry>> {
-    use winreg::RegKey;
-    use winreg::enums::{HKEY_CURRENT_USER, RegType};
+    run_values_at(winreg::enums::HKEY_CURRENT_USER, path)
+}
 
-    let key = match RegKey::predef(HKEY_CURRENT_USER).open_subkey(path) {
+/// The `Run` values below `path` of one hive, as 64-bit programs see it.
+#[cfg(windows)]
+pub(crate) fn run_values_at(
+    hive: winreg::HKEY,
+    path: &str,
+) -> std::io::Result<Vec<AutostartEntry>> {
+    use winreg::RegKey;
+    use winreg::enums::{KEY_READ, KEY_WOW64_64KEY, RegType};
+
+    let flags = KEY_READ | KEY_WOW64_64KEY;
+    let key = match RegKey::predef(hive).open_subkey_with_flags(path, flags) {
         Ok(key) => key,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(err) => return Err(err),
@@ -274,7 +285,12 @@ fn startup_files(folder: &Path) -> std::io::Result<Vec<AutostartEntry>> {
 }
 
 pub(super) fn tasks(sources: &Sources<'_>) -> std::io::Result<Vec<AutostartEntry>> {
-    let text = match sources {
+    Ok(task_entries(&task_list(sources)?))
+}
+
+/// The tasks of all folders as `schtasks` writes them.
+pub(crate) fn task_list(sources: &Sources<'_>) -> std::io::Result<String> {
+    Ok(match sources {
         Sources::Pc { windows } => {
             // It writes in the code page of the console; what that garbles is left out.
             let output = schtasks(windows, &["/Query", "/XML"])?;
@@ -285,8 +301,7 @@ pub(super) fn tasks(sources: &Sources<'_>) -> std::io::Result<Vec<AutostartEntry
             Err(err) if err.kind() == ErrorKind::NotFound => String::new(),
             Err(err) => return Err(err),
         },
-    };
-    Ok(task_entries(&text))
+    })
 }
 
 fn delete_task(sources: &Sources<'_>, name: &str) -> Result<(), String> {
@@ -353,9 +368,35 @@ fn task_blocks(text: &str) -> impl Iterator<Item = TaskBlock<'_>> {
     })
 }
 
-fn task_entries(text: &str) -> Vec<AutostartEntry> {
+fn is_garbled(task: &TaskBlock<'_>) -> bool {
+    task.name.contains('\u{FFFD}') || task.xml.contains('\u{FFFD}')
+}
+
+/// The name and the part of the list of each task that `task_entries` leaves out.
+pub(crate) fn unread_tasks(text: &str) -> Vec<(&str, &str)> {
+    let read: HashSet<usize> = task_blocks(text)
+        .filter(|task| !is_garbled(task))
+        .map(|task| task.whole.start)
+        .collect();
+    let starts: Vec<usize> = text
+        .match_indices("<!-- \\")
+        .map(|(start, _)| start)
+        .collect();
+    let ends = starts.iter().skip(1).copied().chain([text.len()]);
+    starts
+        .iter()
+        .zip(ends)
+        .filter(|(start, _)| !read.contains(start))
+        .map(|(&start, end)| {
+            let part = &text[start + "<!-- ".len()..end];
+            part.split_once(" -->").unwrap_or((part, ""))
+        })
+        .collect()
+}
+
+pub(crate) fn task_entries(text: &str) -> Vec<AutostartEntry> {
     task_blocks(text)
-        .filter(|task| !task.name.contains('\u{FFFD}') && !task.xml.contains('\u{FFFD}'))
+        .filter(|task| !is_garbled(task))
         .map(|task| AutostartEntry {
             copy: AutostartCopy::Task {
                 name: task.name.to_owned(),
@@ -437,7 +478,7 @@ fn command_program(text: &str) -> Option<PathBuf> {
 }
 
 /// A script that does one thing: starting a program.
-fn script_program(text: &str) -> Option<PathBuf> {
+pub(crate) fn script_program(text: &str) -> Option<PathBuf> {
     let mut lines = text
         .lines()
         .map(|line| line.trim().trim_start_matches('@').trim())
@@ -458,7 +499,7 @@ fn script_program(text: &str) -> Option<PathBuf> {
 
 /// A shortcut is a binary file, so the program is the only one whose path stands in its bytes,
 /// one byte or two for each letter.
-fn shortcut_program(bytes: &[u8]) -> Option<PathBuf> {
+pub(crate) fn shortcut_program(bytes: &[u8]) -> Option<PathBuf> {
     let narrow: String = bytes
         .iter()
         .map(|&byte| match byte {
