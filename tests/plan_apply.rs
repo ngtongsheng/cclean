@@ -502,6 +502,7 @@ fn only_the_newest_plans_are_kept() {
         unlisted: false,
         approval: Approval::Free,
         model: None,
+        autostart: None,
         app: None,
     };
     for _ in 0..52 {

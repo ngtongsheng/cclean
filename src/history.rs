@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::apps::AutostartCopy;
 use crate::models::LauncherUpdate;
 use crate::state::{RUNS, StateError, StateFolder};
 
@@ -26,6 +27,9 @@ pub struct Run {
     /// the PC, and the registry no longer has an app that is gone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub apps: Vec<RemovedApp>,
+    /// The autostart entries as they were, each saved before it was removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_autostart: Vec<AutostartCopy>,
 }
 
 /// What is known about an app before its uninstaller starts.

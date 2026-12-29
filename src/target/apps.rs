@@ -50,6 +50,7 @@ pub fn app_item(entry: &AppEntry, roots: &Roots) -> Result<Item, String> {
             reason: WHY_IT_ASKS.to_owned(),
         },
         model: None,
+        autostart: None,
         app: Some(PlannedApp {
             id: entry.id.clone(),
             publisher: entry.publisher.clone(),

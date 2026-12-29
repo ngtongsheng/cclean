@@ -90,6 +90,8 @@ struct Found {
     /// Why this one item asks, when the target alone does not say it.
     reason: Option<String>,
     unlisted: bool,
+    /// See `Item::autostart`.
+    autostart: Option<String>,
 }
 
 impl Found {
@@ -101,6 +103,7 @@ impl Found {
             model: None,
             reason: None,
             unlisted: false,
+            autostart: None,
         }
     }
 }
@@ -168,6 +171,7 @@ fn item(found: &Found, now: SystemTime) -> Item {
         model,
         reason,
         unlisted,
+        autostart,
     } = found;
     // A folder that could not be read may hold a newer file.
     let newest = size.newest.filter(|_| size.unreadable_dirs == 0);
@@ -185,6 +189,7 @@ fn item(found: &Found, now: SystemTime) -> Item {
         },
         model: model.clone(),
         app: None,
+        autostart: autostart.clone(),
     }
 }
 
@@ -426,6 +431,18 @@ fn left_folders(target: &'static Target, roots: &Roots) -> SearchResult {
             ..found
         }));
     }
+    for entry in leftovers.entries {
+        result.found.push(Found {
+            reason: Some(format!(
+                "{} was removed, and this still starts a program of it that is gone. A copy of \
+                 the entry is kept in the run.",
+                entry.left_by
+            )),
+            unlisted: entry.is_entertainment,
+            autostart: Some(entry.copy.digest()),
+            ..Found::without_model(target, entry.copy.label().into(), FolderSize::default())
+        });
+    }
     result
 }
 
@@ -450,6 +467,7 @@ fn models(target: &'static Target, roots: &Roots) -> SearchResult {
             }),
             reason: None,
             unlisted: false,
+            autostart: None,
         })
         .collect();
     SearchResult {

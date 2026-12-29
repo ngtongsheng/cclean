@@ -154,6 +154,7 @@ fn json_has_the_agreed_fields() {
         unlisted: false,
         approval: Approval::Free,
         model: None,
+        autostart: None,
         app: None,
     };
     let ask = Item {

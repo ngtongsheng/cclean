@@ -27,7 +27,7 @@ impl fmt::Display for UninstallCommand {
 }
 
 /// These run what their arguments say, so their path tells nothing about what would happen.
-const RUNS_OTHER_THINGS: &[&str] = &[
+pub(super) const RUNS_OTHER_THINGS: &[&str] = &[
     "bash.exe",
     "cmd.exe",
     "conhost.exe",
@@ -157,7 +157,7 @@ fn check_form(program: &str) -> Result<(), String> {
 }
 
 /// A drive and a folder, as in `C:\\x`.
-fn is_full_path(path: &str) -> bool {
+pub(super) fn is_full_path(path: &str) -> bool {
     matches!(path.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
 }
 

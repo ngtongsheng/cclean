@@ -4,7 +4,7 @@ use std::time::SystemTime;
 
 use cclean::{
     AI_MODELS, APPS, Approval, Group, Item, LEFTOVERS, ModelFile, ModelsReport, OLD_INSTALLERS,
-    Target, delete_models, find_items, listed_targets, targets,
+    Target, delete_models, find_items, is_autostart_entry, listed_targets, targets,
 };
 
 use super::CliError;
@@ -79,12 +79,12 @@ pub fn items(
     if !named.is_empty() {
         let is_narrowed = |item: &Item| [OLD_INSTALLERS, LEFTOVERS].contains(&item.target.as_str());
         items.retain(|item| {
-            !is_narrowed(item) || named.iter().any(|path| same_file(path, &item.path))
+            !is_narrowed(item) || named.iter().any(|path| names_item(path, &item.path))
         });
         named.retain(|path| {
             !items
                 .iter()
-                .any(|item| is_narrowed(item) && same_file(path, &item.path))
+                .any(|item| is_narrowed(item) && names_item(path, &item.path))
         });
         if !with_models && let Some(path) = named.first() {
             return Err(not_listed(path, with_installers, with_leftovers));
@@ -139,7 +139,8 @@ pub fn items(
 
 fn leftovers_need_items() -> CliError {
     CliError::Usage(
-        "leftovers needs --item <path> for each folder; `cclean check leftovers` lists them"
+        "leftovers needs --item <path> for each folder or autostart entry; `cclean check \
+         leftovers` lists them"
             .to_owned(),
     )
 }
@@ -153,7 +154,8 @@ fn not_listed(path: &Path, with_installers: bool, with_leftovers: bool) -> CliEr
         ),
         (
             with_leftovers,
-            "not a folder that a removed app left behind; `cclean check leftovers` lists them",
+            "not a folder or autostart entry that a removed app left behind; `cclean check \
+             leftovers` lists them",
         ),
     ];
     let why: Vec<&str> = known
@@ -161,6 +163,15 @@ fn not_listed(path: &Path, with_installers: bool, with_leftovers: bool) -> CliEr
         .filter_map(|(named, why)| named.then_some(why))
         .collect();
     CliError::Usage(format!("{} is {}", path.display(), why.join(", and ")))
+}
+
+/// An autostart entry is taken by its name as it is shown, a file by any of its spellings.
+fn names_item(named: &Path, found: &Path) -> bool {
+    if is_autostart_entry(found) {
+        named.as_os_str() == found.as_os_str()
+    } else {
+        same_file(named, found)
+    }
 }
 
 /// Whether both name the same file that is there, however they are spelled.

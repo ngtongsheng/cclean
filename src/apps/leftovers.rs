@@ -1,10 +1,11 @@
-//! The folders that apps removed by cclean left behind: which names prove that a folder was of
-//! such an app, and what speaks against it.
+//! What apps removed by cclean left behind: which names prove that a folder was of such an app,
+//! and what speaks against it, and which autostart entries start a program of it that is gone.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use super::autostart::{AutostartCopy, read_autostart};
 use super::command::{is_guid, uninstall_command};
 use super::folder::holds_shared;
 use super::registry::{AppEntry, AppRegistry};
@@ -87,9 +88,18 @@ pub(crate) struct Leftover {
     pub is_entertainment: bool,
 }
 
+/// An autostart entry that starts a program of a removed app which is gone.
+pub(crate) struct LeftEntry {
+    pub copy: AutostartCopy,
+    /// The name of the removed app.
+    pub left_by: String,
+    pub is_entertainment: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Leftovers {
     pub found: Vec<Leftover>,
+    pub entries: Vec<LeftEntry>,
     /// How many places could not be looked into.
     pub unreadable: u64,
 }
@@ -98,8 +108,8 @@ pub(crate) struct Leftovers {
 /// now. When either cannot be read nothing is proven, so nothing is found.
 pub(crate) fn leftovers(roots: &Roots) -> Leftovers {
     let unknown = Leftovers {
-        found: Vec::new(),
         unreadable: 1,
+        ..Leftovers::default()
     };
     let Some(state) = &roots.state else {
         return Leftovers::default();
@@ -119,6 +129,12 @@ pub(crate) fn leftovers(roots: &Roots) -> Leftovers {
         return unknown;
     };
     removed.retain(|app| installed.iter().all(|entry| entry.id != app.id));
+    if removed.is_empty() {
+        return Leftovers::default();
+    }
+    let protected = ProtectedPaths::from_env(roots);
+    let mut leftovers = Leftovers::default();
+    add_entries(&mut leftovers, &removed, &installed, roots, &protected);
 
     let removed: Vec<(RemovedApp, Vec<String>)> = removed
         .into_iter()
@@ -136,9 +152,7 @@ pub(crate) fn leftovers(roots: &Roots) -> Leftovers {
             names(name, app.key(), app.folder.as_deref())
         })
         .collect();
-    let protected = ProtectedPaths::from_env(roots);
 
-    let mut leftovers = Leftovers::default();
     for place in places(roots) {
         let Ok(folders) = place.folders() else {
             leftovers.unreadable += 1;
@@ -173,6 +187,58 @@ pub(crate) fn leftovers(roots: &Roots) -> Leftovers {
         }
     }
     leftovers
+}
+
+/// The autostart entries whose program lay in a folder of a removed app and is gone.
+fn add_entries(
+    leftovers: &mut Leftovers,
+    removed: &[RemovedApp],
+    installed: &[AppEntry],
+    roots: &Roots,
+    protected: &ProtectedPaths,
+) {
+    let windows = roots.windows.as_deref().map(lies_in);
+    let folders: Vec<(&RemovedApp, &PathBuf)> = removed
+        .iter()
+        .flat_map(|app| {
+            [&app.folder, &app.uninstaller_folder]
+                .into_iter()
+                .flatten()
+                .map(move |folder| (app, folder))
+        })
+        // Only a folder that was of this app alone says whose a program in it was.
+        .filter(|(_, folder)| {
+            folder.is_absolute()
+                && folder.parent().is_some()
+                && !windows.as_ref().is_some_and(|inside| inside(folder))
+                && !holds_shared(folder, roots, protected)
+                && !is_claimed(folder, installed, roots)
+        })
+        .collect();
+    if folders.is_empty() {
+        return;
+    }
+    let autostart = read_autostart(roots);
+    leftovers.unreadable += autostart.unreadable;
+    for entry in autostart.entries {
+        let Some(program) = entry.program else {
+            continue;
+        };
+        let apps: Vec<&RemovedApp> = folders
+            .iter()
+            .filter(|(_, folder)| lies_in(folder)(&program))
+            .map(|(app, _)| *app)
+            .collect();
+        let is_gone =
+            fs::symlink_metadata(&program).is_err_and(|err| err.kind() == ErrorKind::NotFound);
+        if let Some(app) = apps.first().filter(|_| is_gone) {
+            leftovers.entries.push(LeftEntry {
+                copy: entry.copy,
+                left_by: app.name.clone(),
+                is_entertainment: apps.iter().any(|app| app.entertainment),
+            });
+        }
+    }
 }
 
 /// A folder in which apps make a folder of their own.

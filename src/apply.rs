@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::apply_apps::apply_apps;
+use crate::apply_autostart::apply_autostart;
 use crate::apply_models::apply_models;
 use crate::approve::Place;
+use crate::apps::is_autostart_entry;
 use crate::clean::{
     Deletion, Left, LeftReason, ProtectedPaths, delete_target, inspect_unused, lies_in,
     program_using, running_programs,
@@ -160,6 +162,7 @@ pub fn apply(
         items: Vec::new(),
         launcher_updates: Vec::new(),
         apps: Vec::new(),
+        removed_autostart: Vec::new(),
     })?;
     mark_used(state, &mut plan, &run.run)?;
     on_saved(&run);
@@ -175,6 +178,9 @@ pub fn apply(
     let (models, folders): (Vec<Item>, Vec<Item>) = others
         .into_iter()
         .partition(|item| item.target == AI_MODELS);
+    let (autostart, folders): (Vec<Item>, Vec<Item>) = folders
+        .into_iter()
+        .partition(|item| item.target == LEFTOVERS && is_autostart_entry(&item.path));
     if !models.is_empty() {
         // The whole plan, so that no launcher is pointed into a folder that goes next.
         let outcome = apply_models(
@@ -210,6 +216,14 @@ pub fn apply(
         run.items.extend(outcome.entries);
         save_run(state, &run)?;
         on_saved(&run);
+    }
+
+    if !autostart.is_empty() {
+        deleted_something |= apply_autostart(roots, &autostart, &mut run, |run| {
+            save_run(state, run)?;
+            on_saved(run);
+            Ok(())
+        })?;
     }
 
     if !apps.is_empty() {

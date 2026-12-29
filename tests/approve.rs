@@ -168,6 +168,7 @@ fn full_plan() -> Plan {
                 active: Some(false),
                 launchers: vec![PathBuf::from("start.bat")],
             }),
+            autostart: None,
             app: Some(PlannedApp {
                 id: "user/Tool".to_owned(),
                 publisher: Some("Publisher".to_owned()),

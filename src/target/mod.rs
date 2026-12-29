@@ -82,6 +82,9 @@ pub struct Item {
     /// Only for the items of `apps`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<PlannedApp>,
+    /// Only for autostart entries: stands for the entry as it was found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autostart: Option<String>,
 }
 
 /// Who uses a model file.

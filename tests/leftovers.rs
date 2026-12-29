@@ -19,11 +19,13 @@ use std::time::SystemTime;
 
 use cclean::{
     Consent, ItemResult, LEFTOVERS, Place, ProtectedPaths, Roots, StateFolder, Workplace, apply,
-    find_items, plan_hash, read_plan,
+    find_items, plan_hash, read_plan, test_key,
 };
 use common::{Home, asked, json, text};
 use serde_json::{Value, json as value};
 use test_apps::TestApps;
+use winreg::enums::{HKEY_CURRENT_USER, RegType};
+use winreg::{RegKey, RegValue};
 
 const GUID: &str = "{374DE290-123F-4565-9164-39C4925E467B}";
 
@@ -95,11 +97,16 @@ fn stand_in(home: &Home, name: &str, lines: &str) {
 
 /// Applies the plan, which a person answers with yes. Returns the first item of its run.
 fn apply_with_yes(home: &Home, plan: &str) -> Value {
+    run_with_yes(home, plan)["items"][0].clone()
+}
+
+/// Applies the plan, which a person answers with yes. Returns its run.
+fn run_with_yes(home: &Home, plan: &str) -> Value {
     stand_in(home, "answer.txt", "yes\n");
     asked(&home.run(&["apply", plan, "--json"]), 3);
     let question = json(&home.run(&["history", plan, "--json"]), 0);
     let run = question["run"].as_str().unwrap();
-    json(&home.run(&["history", run, "--json"]), 0)["items"][0].clone()
+    json(&home.run(&["history", run, "--json"]), 0)
 }
 
 fn usage_error(home: &Home, args: &[&str]) -> String {
@@ -466,4 +473,230 @@ fn a_model_in_a_leftover_counts_once() {
 
     assert_eq!(doc["targets"].as_array().unwrap().len(), 2);
     assert_eq!(doc["total_bytes"], 2000, "{doc}");
+}
+
+/// The folder of an app that is removed. It is not there, so its programs are gone.
+fn gone(home: &Home, name: &str) -> PathBuf {
+    home.dir.path().join("AppData").join(format!("Gone {name}"))
+}
+
+/// Writes the run that removed an app with this install folder.
+fn removed_from(home: &Home, name: &str, folder: &Path, entertainment: bool) {
+    let mut removed_app = app(name, name);
+    removed_app["folder"] = value!(folder.to_str().unwrap());
+    removed_app["entertainment"] = value!(entertainment);
+    removed(home, &[removed_app]);
+}
+
+/// The `Run` key of the test home. It goes with the `TestApps` of the home.
+fn run_key(home: &Home) -> RegKey {
+    let real = fs::canonicalize(home.dir.path()).unwrap();
+    let path = format!(r"{}\Run", test_key(&real));
+    RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey(path)
+        .unwrap()
+        .0
+}
+
+fn run_value(home: &Home, name: &str, command: &str) {
+    run_key(home).set_value(name, &command).unwrap();
+}
+
+fn startup(home: &Home, name: &str, bytes: &[u8]) -> PathBuf {
+    let folder = home
+        .dir
+        .path()
+        .join(r"AppData\Microsoft\Windows\Start Menu\Programs\Startup");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(name);
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// The bytes of a shortcut as far as cclean reads them: the path between other bytes.
+fn shortcut(program: &Path) -> Vec<u8> {
+    let mut bytes = vec![0x4c, 0, 0, 0, 1, 0x14, 2, 0];
+    let program = program.to_str().unwrap().encode_utf16();
+    bytes.extend(program.flat_map(u16::to_le_bytes));
+    bytes.extend([0, 0, 9, 9]);
+    bytes
+}
+
+fn task(program: &Path) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task>\n  <Actions>\n    <Exec>\n      \
+         <Command>\"{}\"</Command>\n    </Exec>\n  </Actions>\n</Task>",
+        program.display()
+    )
+}
+
+fn tasks(home: &Home, tasks: &[(&str, &str)]) {
+    let list: String = tasks
+        .iter()
+        .map(|(name, xml)| format!("<!-- {name} -->\n{xml}\n\n"))
+        .collect();
+    stand_in(home, "tasks.xml", &format!("<Tasks>\n\n{list}</Tasks>\n"));
+}
+
+/// The names under which `check` lists leftovers, sorted.
+fn listed(home: &Home) -> Vec<String> {
+    let doc = check(home);
+    let items = doc["targets"][0]["items"].as_array().unwrap();
+    let mut paths: Vec<String> = items
+        .iter()
+        .map(|item| item["path"].as_str().unwrap().to_owned())
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn plan_entries(home: &Home, names: &[&str]) -> String {
+    let mut args = vec!["plan", "clean", "leftovers", "--json"];
+    for name in names {
+        args.extend(["--item", name]);
+    }
+    let plan = json(&home.run(&args), 0);
+    plan["plan"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn an_entry_of_each_kind_goes_and_its_copy_is_in_the_run() {
+    let home = Home::new();
+    let _apps = TestApps::new(&home);
+    let folder = gone(&home, "Tool");
+    removed_from(&home, "Tool", &folder, false);
+    let program = folder.join("tool.exe");
+    let wrapped = format!(
+        r#""C:\Windows\System32\conhost.exe" --headless "{}" sweep"#,
+        program.display()
+    );
+    run_value(&home, "Tool", &wrapped);
+    let command = r"%APPDATA%\Gone Tool\tool.exe --hidden";
+    let expanding = RegValue {
+        bytes: command
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<u8>>()
+            .into(),
+        vtype: RegType::REG_EXPAND_SZ,
+    };
+    run_key(&home)
+        .set_raw_value("ToolUpdate", &expanding)
+        .unwrap();
+    let wrapped_data = run_key(&home).get_raw_value("Tool").unwrap().bytes;
+    let link_bytes = shortcut(&program);
+    let link = startup(&home, "Tool.lnk", &link_bytes);
+    let script_bytes = format!("@echo off\r\nstart \"\" \"{}\"\r\n", program.display());
+    let script = startup(&home, "tool.cmd", script_bytes.as_bytes());
+    let xml = task(&program);
+    let other = task(Path::new(r"C:\Apps\other.exe"));
+    tasks(&home, &[(r"\Tool Update", &xml), (r"\Other", &other)]);
+
+    let names = [
+        "Run: Tool",
+        "Run: ToolUpdate",
+        "Startup: Tool.lnk",
+        "Startup: tool.cmd",
+        r"Task: \Tool Update",
+    ];
+    assert_eq!(listed(&home), names);
+    let doc = check(&home);
+    assert_eq!(doc["targets"][0]["items"][0]["bytes"], 0);
+    let shown = home.run(&["check", "leftovers"]);
+    assert!(text(&shown).contains("5 autostart entries"), "{shown:?}");
+
+    let run = run_with_yes(&home, &plan_entries(&home, &names));
+
+    for item in run["items"].as_array().unwrap() {
+        assert_eq!(item["result"], "done", "{item}");
+    }
+    assert_eq!(run["items"].as_array().unwrap().len(), 5);
+    let copies = run["removed_autostart"].as_array().unwrap();
+    let copy = |name: &str| copies.iter().find(|copy| copy["name"] == name).unwrap();
+    assert_eq!(copy("Tool")["value_type"], "REG_SZ");
+    assert_eq!(copy("Tool")["data"], value!(wrapped_data.to_vec()));
+    assert_eq!(copy("ToolUpdate")["value_type"], "REG_EXPAND_SZ");
+    assert_eq!(copy("ToolUpdate")["data"], value!(expanding.bytes.to_vec()));
+    assert_eq!(copy("Tool.lnk")["bytes"], value!(link_bytes));
+    assert_eq!(copy("tool.cmd")["bytes"], value!(script_bytes.as_bytes()));
+    assert_eq!(copy(r"\Tool Update")["xml"], value!(xml));
+
+    assert!(run_key(&home).enum_values().next().is_none());
+    assert!(!link.exists() && !script.exists());
+    let left = fs::read_to_string(home.dir.path().join("stand-ins/tasks.xml")).unwrap();
+    assert!(!left.contains("Tool Update") && left.contains(&other));
+    assert!(listed(&home).is_empty());
+}
+
+#[test]
+fn an_entry_stays_when_its_program_is_there_or_of_another_app_or_it_changed() {
+    let home = Home::new();
+    let _apps = TestApps::new(&home);
+    let folder = gone(&home, "Tool");
+    removed_from(&home, "Tool", &folder, false);
+    let there = file(&folder.join("there.exe"));
+    run_value(&home, "There", &format!("\"{}\"", there.display()));
+    run_value(&home, "Other", r"C:\Apps\Gone Tool\tool.exe");
+    let gone_program = folder.join("tool.exe").display().to_string();
+    run_value(&home, "Tool", &format!("\"{gone_program}\""));
+    // The folder is listed too, since it holds the program that is still there.
+    let entries: Vec<String> = listed(&home)
+        .into_iter()
+        .filter(|name| name.starts_with("Run: "))
+        .collect();
+    assert_eq!(entries, ["Run: Tool"]);
+    let message = usage_error(
+        &home,
+        &["plan", "clean", "leftovers", "--item", "Run: There"],
+    );
+    assert!(message.contains("check leftovers"), "{message}");
+
+    let plan = plan_entries(&home, &["Run: Tool"]);
+    run_value(&home, "Tool", &format!("\"{gone_program}\" --changed"));
+    let run = run_with_yes(&home, &plan);
+
+    assert_eq!(run["items"][0]["result"], "skipped", "{run}");
+    assert!(run["removed_autostart"].is_null(), "{run}");
+    assert_eq!(run_key(&home).enum_values().count(), 3);
+}
+
+#[test]
+fn a_task_that_cannot_be_deleted_is_failed() {
+    let home = Home::new();
+    let _apps = TestApps::new(&home);
+    let folder = gone(&home, "Tool");
+    removed_from(&home, "Tool", &folder, false);
+    let xml = task(&folder.join("tool.exe"));
+    tasks(&home, &[(r"\Tool", &xml)]);
+    stand_in(&home, "tasks-denied.txt", "\\Tool\n");
+
+    let run = run_with_yes(&home, &plan_entries(&home, &[r"Task: \Tool"]));
+
+    let item = &run["items"][0];
+    assert_eq!(item["result"], "failed", "{run}");
+    let error = item["error"].as_str().unwrap();
+    assert!(error.contains("admin rights"), "{error}");
+    assert_eq!(run["removed_autostart"][0]["xml"], value!(xml));
+    assert_eq!(listed(&home), [r"Task: \Tool"]);
+}
+
+#[test]
+fn an_entry_of_an_entertainment_app_is_taken_only_by_its_name() {
+    let home = Home::new();
+    let _apps = TestApps::new(&home);
+    let folder = gone(&home, "Game");
+    removed_from(&home, "Game", &folder, true);
+    run_value(
+        &home,
+        "Game",
+        &folder.join("game.exe").display().to_string(),
+    );
+    assert!(listed(&home).is_empty());
+
+    let run = run_with_yes(&home, &plan_entries(&home, &["Run: Game"]));
+
+    assert_eq!(run["items"][0]["result"], "done", "{run}");
+    let old = json(&home.run(&["history", "r1", "--json"]), 0);
+    assert_eq!(old["run"], "r1", "a run without copies is still read");
 }

@@ -1,5 +1,6 @@
 pub mod apply;
 mod apply_apps;
+mod apply_autostart;
 mod apply_models;
 pub mod approve;
 pub mod apps;
@@ -23,8 +24,9 @@ pub use approve::{
     make_ticket, open_window, question_state, take_ticket, waiting_plans,
 };
 pub use apps::{
-    AppEntry, AppRegistry, Listing, Offer, Patience, RegistryError, Removal, StillInstalled,
-    UninstallCommand, list_apps, offer, test_key, uninstall, uninstall_command,
+    AppEntry, AppRegistry, AutostartCopy, Listing, Offer, Patience, RegistryError, Removal,
+    RunValueType, StillInstalled, UninstallCommand, is_autostart_entry, list_apps, offer, test_key,
+    uninstall, uninstall_command,
 };
 pub use big::{BigFile, BigReport, ParseSizeError, find_big_files, parse_size};
 pub use clean::ProtectedPaths;

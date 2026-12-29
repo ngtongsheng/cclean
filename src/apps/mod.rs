@@ -1,5 +1,6 @@
 //! The installed programs.
 
+mod autostart;
 mod command;
 mod folder;
 mod leftovers;
@@ -7,6 +8,8 @@ mod listing;
 mod registry;
 mod uninstall;
 
+pub use autostart::{AutostartCopy, RunValueType, is_autostart_entry};
+pub(crate) use autostart::{read_autostart, remove_autostart};
 pub use command::{UninstallCommand, uninstall_command};
 pub(crate) use folder::{own_folder, uninstaller_folder};
 pub(crate) use leftovers::leftovers;

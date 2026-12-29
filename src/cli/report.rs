@@ -5,7 +5,7 @@ use std::path::Path;
 use cclean::{
     AI_MODELS, APPS, Approval, Effect, Item, ItemResult, LEFTOVERS, LauncherUpdate, Listing,
     ModelCleanReport, OLD_INSTALLERS, Plan, PlannedApp, ProtectedPaths, Run, RunItem, RunState,
-    Target, targets,
+    Target, is_autostart_entry, targets,
 };
 
 use super::answer::WindowWord;
@@ -64,7 +64,9 @@ fn rows<'a>(items: impl Iterator<Item = &'a Item> + Clone, show: Show) -> Vec<Ro
             let mut found: Vec<&Item> = items
                 .clone()
                 .filter(|item| {
-                    item.target == target.id && planned_app(item).is_none() && item.bytes > 0
+                    item.target == target.id
+                        && planned_app(item).is_none()
+                        && (item.bytes > 0 || is_entry(item))
                 })
                 .collect();
             if found.is_empty() {
@@ -73,10 +75,13 @@ fn rows<'a>(items: impl Iterator<Item = &'a Item> + Clone, show: Show) -> Vec<Ro
             found.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
             let is_files = [AI_MODELS, OLD_INSTALLERS].contains(&target.id);
             let is_picked = is_files || target.id == LEFTOVERS;
+            let entries = found.iter().filter(|item| is_entry(item)).count();
             let note = match found.len() {
                 1 => String::new(),
                 count if is_files => format!("{count} files"),
-                count => format!("{count} folders"),
+                count if entries == 0 => format!("{count} folders"),
+                count if entries == count => format!("{count} autostart entries"),
+                count => format!("{count} folders and autostart entries"),
             };
             let details = if show.paths || (show.picks && is_picked) {
                 found.iter().flat_map(|item| details(item)).collect()
@@ -93,6 +98,10 @@ fn rows<'a>(items: impl Iterator<Item = &'a Item> + Clone, show: Show) -> Vec<Ro
         .collect();
     rows.sort_by_key(|row| std::cmp::Reverse(row.bytes));
     rows
+}
+
+fn is_entry(item: &Item) -> bool {
+    item.target == LEFTOVERS && is_autostart_entry(&item.path)
 }
 
 fn details(item: &Item) -> Vec<String> {
@@ -340,6 +349,13 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
             let restart = item.error.as_deref().unwrap_or_default();
             let line = format!("Removed: {}. {restart}", item.path.display());
             text.push_str(&format!("{}\n", one_line(line.trim_end())));
+        }
+        if item.target == LEFTOVERS
+            && item.result == ItemResult::Done
+            && is_autostart_entry(&item.path)
+        {
+            let line = format!("Removed: {}", item.path.display());
+            text.push_str(&format!("{}\n", one_line(&line)));
         }
         if item.result == ItemResult::Failed {
             let line = format!(
