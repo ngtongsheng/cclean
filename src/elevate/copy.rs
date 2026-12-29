@@ -116,7 +116,7 @@ pub fn carry_out(order: &Order, place: &Place, state: &StateFolder) -> Result<()
     Ok(())
 }
 
-/// A person said yes to exactly these targets, and the run after that yes goes on now. Returns
+/// A person said yes to a plan with all these targets, and the run after that yes goes on now. Returns
 /// when their plan was made, from the plan that has the given hash.
 fn check_agreed(order: &Order, state: &StateFolder) -> Result<Option<SystemTime>, CopyError> {
     let refused = |why: &str| Err(CopyError::Refused(why.to_owned()));
@@ -139,7 +139,8 @@ fn check_agreed(order: &Order, state: &StateFolder) -> Result<Option<SystemTime>
         .map(|item| item.target.as_str())
         .filter(|id| needs_admin(id))
         .collect();
-    if planned != order.ids.iter().map(String::as_str).collect() {
+    // It can be fewer than planned: the normal cclean leaves out what changed since the plan.
+    if !order.ids.iter().all(|id| planned.contains(id.as_str())) {
         return refused("the plan has other targets that need admin rights");
     }
     Ok(plan.made_at())

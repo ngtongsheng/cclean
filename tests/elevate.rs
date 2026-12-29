@@ -1,5 +1,5 @@
 //! Admin items and the copy of cclean that does them. In a test home the copy is a normal child
-//! and its jobs answer from a file, so no test asks Windows for admin rights.
+//! and its jobs answer from a file or work on the test key, so no test asks Windows for admin rights.
 
 #[allow(dead_code)]
 mod common;
@@ -23,6 +23,11 @@ use shared_roots::roots as roots_at;
 
 #[path = "common/roots.rs"]
 mod shared_roots;
+
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "common/apps.rs"]
+mod test_apps;
 
 const CCLEAN: &str = env!("CARGO_BIN_EXE_cclean");
 const NUMBER: &str = "00112233445566778899aabbccddeeff";
@@ -481,4 +486,172 @@ fn only_clean_and_plan_know_the_admin_test() {
         "{said}"
     );
     assert!(!said.contains("Nothing that takes space"), "{said}");
+}
+
+/// The copy turns settings off for real, on the test key.
+#[cfg(windows)]
+mod settings {
+    use cclean::{Hive, SETTINGS, Value as SettingValue, test_key};
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    use super::test_apps::TestApps;
+    use super::*;
+
+    const ALL: [&str; 3] = ["diagnostic-data", "recall", "web-search"];
+
+    fn value(id: &str) -> &'static SettingValue {
+        let setting = SETTINGS.iter().find(|setting| setting.id == id).unwrap();
+        assert!(setting.admin);
+        &setting.values[0]
+    }
+
+    fn test_path(home: &Home, path: &str) -> String {
+        let test = test_key(&fs::canonicalize(home.dir.path()).unwrap());
+        format!(r"{test}\{path}")
+    }
+
+    fn key_of(home: &Home, value: &SettingValue) -> String {
+        let hive = match value.hive {
+            Hive::User => "HKCU",
+            Hive::Machine => "HKLM",
+        };
+        test_path(home, &format!(r"{hive}\{}", value.key))
+    }
+
+    fn set<T: winreg::types::ToRegValue>(home: &Home, id: &str, data: &T) {
+        let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(key_of(home, value(id)))
+            .unwrap();
+        key.set_value(value(id).name, data).unwrap();
+    }
+
+    fn get<T: winreg::types::FromRegValue>(home: &Home, id: &str) -> Option<T> {
+        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(key_of(home, value(id)));
+        key.and_then(|key| key.get_value(value(id).name)).ok()
+    }
+
+    fn numbers(home: &Home) -> [Option<u32>; 3] {
+        ALL.map(|id| get(home, id))
+    }
+
+    fn plan_settings(home: &Home, ids: &[&str]) -> String {
+        let args = [&["plan", "debloat", "--json"], ids].concat();
+        let plan = json(&home.run(&args), 0);
+        plan["plan"].as_str().unwrap().to_owned()
+    }
+
+    fn hash_of(home: &Home, plan: &str) -> String {
+        let state = StateFolder::new(home.dir.path());
+        plan_hash(&read_plan(&state, plan).unwrap())
+            .unwrap()
+            .to_string()
+    }
+
+    /// One copy that gets its go. Returns what it said, a line for each target.
+    fn run_copy(home: &Home, hash: &str, ids: &[&str]) -> Vec<Value> {
+        let (listener, port) = listen();
+        let mut copy = start_copy(home, &[&[hash, port.as_str(), NUMBER], ids].concat());
+        let mut stream = accept(&listener, &mut copy);
+        read_number(&mut stream);
+        stream.write_all(b"go\n").unwrap();
+        let mut said = String::new();
+        stream.read_to_string(&mut said).unwrap();
+        expect(&copy.wait_with_output().unwrap(), 0);
+        said.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn one_copy_turns_all_three_off() {
+        let home = Home::new();
+        let _key = TestApps::new(&home);
+        let plan = plan_settings(&home, &ALL);
+        let _run = start_run(&home, &plan);
+
+        let said = run_copy(&home, &hash_of(&home, &plan), &ALL);
+
+        assert_eq!(said.len(), 3);
+        for (report, id) in said.iter().zip(ALL) {
+            assert_eq!(report["target"], id);
+            assert_eq!(report["result"], "done", "{report}");
+        }
+        assert_eq!(numbers(&home), [Some(1); 3]);
+    }
+
+    #[test]
+    fn a_part_of_the_plan_is_enough_but_nothing_else_is_taken() {
+        let home = Home::new();
+        let _key = TestApps::new(&home);
+        let plan = plan_settings(&home, &["diagnostic-data", "recall"]);
+        let hash = hash_of(&home, &plan);
+        let _run = start_run(&home, &plan);
+        let (listener, port) = listen();
+        let call = |ids: &[&str]| {
+            let arguments = [&[hash.as_str(), port.as_str(), NUMBER], ids].concat();
+            start_copy(&home, &arguments).wait_with_output().unwrap()
+        };
+
+        refused(&call(&["web-search"]), 1, "other targets");
+        refused(&call(&["recall", "web-search"]), 1, "other targets");
+        refused(&call(&["recall", "advertising-id"]), 2, "only targets");
+        assert!(nobody_came(&listener));
+        assert_eq!(numbers(&home), [None; 3]);
+
+        let said = run_copy(&home, &hash, &["recall"]);
+        assert_eq!(said.len(), 1);
+        assert_eq!(numbers(&home), [None, Some(1), None]);
+    }
+
+    #[test]
+    fn an_edited_plan_leads_the_copy_to_no_other_key_or_value() {
+        let home = Home::new();
+        let _key = TestApps::new(&home);
+        let plan = plan_settings(&home, &["recall"]);
+        let path = home.state().join("plans").join(format!("{plan}.json"));
+        edit_json(&path, |plan| {
+            plan["items"][0]["path"] = json!(r"HKLM\SOFTWARE\Elsewhere");
+            plan["items"][0]["change"] = json!([
+                {"key": r"HKLM\SOFTWARE\Elsewhere", "name": "Other", "from": null, "to": 7}
+            ]);
+        });
+        let _run = start_run(&home, &plan);
+
+        let said = run_copy(&home, &hash_of(&home, &plan), &["recall"]);
+
+        assert_eq!(said[0]["result"], "done");
+        assert_eq!(numbers(&home), [None, Some(1), None]);
+        let elsewhere = test_path(&home, r"HKLM\SOFTWARE\Elsewhere");
+        assert!(
+            RegKey::predef(HKEY_CURRENT_USER)
+                .open_subkey(elsewhere)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_copy_itself_looks_at_the_value_before_it_writes() {
+        let home = Home::new();
+        let _key = TestApps::new(&home);
+        let plan = plan_settings(&home, &ALL);
+        let _run = start_run(&home, &plan);
+        set(&home, "diagnostic-data", &7_u32);
+        set(&home, "recall", &"0");
+        let hash = hash_of(&home, &plan);
+
+        for report in run_copy(&home, &hash, &["diagnostic-data", "recall"]) {
+            assert_eq!(report["result"], "failed", "{report}");
+            let error = report["error"].as_str().unwrap();
+            assert!(error.contains("could not put back"), "{error}");
+        }
+        assert_eq!(get::<u32>(&home, "diagnostic-data"), Some(7));
+        assert_eq!(get::<String>(&home, "recall").as_deref(), Some("0"));
+
+        // Off already, and stricter than what cclean writes.
+        set(&home, "diagnostic-data", &0_u32);
+        let said = run_copy(&home, &hash, &["diagnostic-data"]);
+        assert_eq!(said[0]["result"], "done", "{said:?}");
+        assert_eq!(get::<u32>(&home, "diagnostic-data"), Some(0));
+    }
 }

@@ -75,11 +75,6 @@ pub fn selection(ids: &[String], session: &Session) -> Result<Selection, CliErro
         let Some(item) = item else {
             continue;
         };
-        if setting.admin {
-            return Err(CliError::Usage(format!(
-                "\"{id}\" needs admin rights, and cclean cannot turn such a setting off yet"
-            )));
-        }
         if !items.contains(&item) {
             items.push(item);
         }

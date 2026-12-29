@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use crate::apply_apps::apply_apps;
 use crate::apply_autostart::apply_autostart;
-use crate::apply_debloat::apply_debloat;
+use crate::apply_debloat::{apply_debloat, changed_by_copy, prepare_admin_items};
 use crate::apply_models::apply_models;
 use crate::approve::Place;
 use crate::apps::is_autostart_entry;
@@ -171,15 +171,15 @@ pub fn apply(
     on_saved(&run);
 
     let mut deleted_something = false;
-    // First, so that a setting never gets to the code that scans and deletes.
-    let (settings, others): (Vec<Item>, Vec<Item>) = plan
+    // These two first, so that a setting never gets to the code that scans and deletes.
+    let (admin, others): (Vec<Item>, Vec<Item>) = plan
         .items
         .iter()
         .cloned()
-        .partition(|item| setting(&item.target).is_some());
-    let (admin, others): (Vec<Item>, Vec<Item>) = others
-        .into_iter()
         .partition(|item| needs_admin(&item.target));
+    let (settings, others): (Vec<Item>, Vec<Item>) = others
+        .into_iter()
+        .partition(|item| setting(&item.target).is_some());
     let (apps, others): (Vec<Item>, Vec<Item>) =
         others.into_iter().partition(|item| item.target == APPS);
     let (models, folders): (Vec<Item>, Vec<Item>) = others
@@ -251,12 +251,19 @@ pub fn apply(
 
     // Last and in one call, so that Windows asks once. What they do is compiled into cclean, so
     // nothing here goes through the code that deletes planned paths.
+    let settings = roots.settings();
+    let admin = prepare_admin_items(&settings, admin, &mut run, |run| {
+        save_run(state, run)?;
+        on_saved(run);
+        Ok(())
+    })?;
     if !admin.is_empty() {
         let entries = run_admin_items(place, program, plan_hash(&plan)?, &admin);
-        // A job can fail after it deleted a part.
+        // A job can fail after it deleted or changed a part.
         deleted_something |= entries
             .iter()
-            .any(|e| e.result == ItemResult::Done || e.freed_bytes > 0);
+            .any(|e| e.result == ItemResult::Done || e.freed_bytes > 0)
+            || changed_by_copy(&settings, &admin);
         run.freed_bytes += entries.iter().map(|e| e.freed_bytes).sum::<u64>();
         run.items.extend(entries);
         save_run(state, &run)?;

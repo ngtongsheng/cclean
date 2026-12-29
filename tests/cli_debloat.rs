@@ -16,8 +16,8 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use cclean::{
-    Consent, Hive, OldValue, Place, ProtectedPaths, SETTINGS, StateFolder, TICKET_VARIABLE, Value,
-    Workplace, apply, make_ticket, plan_hash, read_plan, test_key,
+    Consent, Hive, OldValue, Place, ProtectedPaths, RunState, SETTINGS, StateFolder,
+    TICKET_VARIABLE, Value, Workplace, apply, make_ticket, plan_hash, read_plan, test_key,
 };
 use common::{Home, asked, expect, json, text};
 use serde_json::{Value as Json, json as value};
@@ -508,7 +508,7 @@ fn a_setting_that_is_off_gives_no_item() {
 }
 
 #[test]
-fn an_unknown_or_an_admin_setting_is_a_usage_error() {
+fn an_unknown_setting_is_a_usage_error() {
     let home = Home::new();
     let _key = TestApps::new(&home);
 
@@ -519,12 +519,10 @@ fn an_unknown_or_an_admin_setting_is_a_usage_error() {
         let message = usage_error(&home, args);
         assert!(message.contains("\"advertising-id\""), "{message}");
     }
-    let message = usage_error(&home, &["debloat", "advertising-id", "recall"]);
-    assert!(message.contains("admin rights"), "{message}");
 }
 
 #[test]
-fn a_plan_file_with_an_admin_setting_changes_nothing() {
+fn a_user_setting_renamed_to_an_admin_one_in_the_plan_file_changes_nothing() {
     let home = Home::new();
     let _key = TestApps::new(&home);
     let plan = plan(&home, &["advertising-id"]);
@@ -534,9 +532,175 @@ fn a_plan_file_with_an_admin_setting_changes_nothing() {
 
     let run = yes(&home, &plan);
 
+    assert_eq!(run["items"][0]["target"], "recall");
+    assert_eq!(run["items"][0]["result"], "skipped", "{run}");
+    assert_eq!(run["changed_settings"], Json::Null);
+    assert_eq!(numbers(&home, "recall"), [None]);
+    assert_eq!(numbers(&home, "advertising-id"), [None]);
+}
+
+#[test]
+fn user_and_admin_settings_go_off_after_one_yes() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    set(&home, &values("diagnostic-data")[0], &3_u32);
+    set(&home, &values("web-search")[0], &0_u32);
+
+    let ids = ["recall", "advertising-id", "web-search", "diagnostic-data"];
+    let run = yes(&home, &plan(&home, &ids));
+
+    assert_eq!(run["state"], "done", "{run}");
+    // The admin settings go last.
+    let done = ["advertising-id", "recall", "web-search", "diagnostic-data"];
+    let items = run["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    for (item, id) in items.iter().zip(done) {
+        assert_eq!(item["target"], id);
+        assert_eq!(item["result"], "done", "{run}");
+        assert_eq!(item["error"], Json::Null);
+    }
+    let old: Vec<(&Json, &Json)> = run["changed_settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|saved| (&saved["target"], &saved["values"][0]["from"]))
+        .collect();
+    let (null, zero, three) = (Json::Null, value!(0), value!(3));
+    let names = done.map(Json::from);
+    assert_eq!(
+        old,
+        [
+            (&names[0], &null),
+            (&names[1], &null),
+            (&names[2], &zero),
+            (&names[3], &three)
+        ]
+    );
+    for (id, off) in [
+        ("advertising-id", 0),
+        ("recall", 1),
+        ("web-search", 1),
+        ("diagnostic-data", 1),
+    ] {
+        assert_eq!(numbers(&home, id), [Some(off)], "{id}");
+    }
+}
+
+#[test]
+fn stricter_diagnostic_data_is_no_item() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    set(&home, &values("diagnostic-data")[0], &0_u32);
+
+    let args = ["plan", "debloat", "diagnostic-data", "recall", "--json"];
+    let plan = json(&home.run(&args), 0);
+    let items = plan["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["target"], "recall");
+
+    let run = yes(&home, plan["plan"].as_str().unwrap());
+    assert_eq!(run["state"], "done", "{run}");
+    assert_eq!(numbers(&home, "diagnostic-data"), [Some(0)]);
+}
+
+#[test]
+fn an_admin_value_that_could_not_be_put_back_fails_and_stays() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let recall = &values("recall")[0];
+    set(&home, &values("diagnostic-data")[0], &7_u32);
+    set(&home, recall, &"0");
+
+    let run = yes(&home, &plan(&home, &["diagnostic-data", "recall"]));
+
     assert_eq!(run["state"], "failed", "{run}");
-    let error = run["items"][0]["error"].as_str().unwrap();
-    assert!(error.contains("admin rights"), "{error}");
+    for item in run["items"].as_array().unwrap() {
+        assert_eq!(item["result"], "failed", "{run}");
+        let error = item["error"].as_str().unwrap();
+        assert!(error.contains("could not put back"), "{error}");
+    }
+    assert_eq!(run["changed_settings"], Json::Null);
+    assert_eq!(numbers(&home, "diagnostic-data"), [Some(7)]);
+    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(key_of(&home, recall));
+    let kept: String = key.unwrap().get_value(recall.name).unwrap();
+    assert_eq!(kept, "0");
+}
+
+#[test]
+fn an_admin_setting_that_fails_keeps_its_old_value_in_the_run() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    set(&home, &values("recall")[0], &0_u32);
+    let plan = plan(&home, &["recall", "web-search"]);
+    answers(&home, "yes");
+    fs::write(home.dir.path().join("stand-ins/recall.txt"), "Declined.").unwrap();
+
+    let run = yes(&home, &plan);
+
+    assert_eq!(run["state"], "partial", "{run}");
+    assert_eq!(run["items"][0]["result"], "failed");
+    assert_eq!(run["items"][0]["error"], "Declined.");
+    assert_eq!(run["items"][1]["result"], "done");
+    assert_eq!(run["changed_settings"][0]["target"], "recall");
+    assert_eq!(run["changed_settings"][0]["values"][0]["from"], 0);
+    assert_eq!(numbers(&home, "recall"), [Some(0)]);
+    assert_eq!(numbers(&home, "web-search"), [Some(1)]);
+}
+
+#[test]
+fn an_admin_setting_that_changed_after_the_plan_is_left_out() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let plan = plan(&home, &["recall", "web-search"]);
+    set(&home, &values("recall")[0], &0_u32);
+
+    let run = yes(&home, &plan);
+
+    assert_eq!(run["state"], "done", "{run}");
+    assert_eq!(run["items"][0]["target"], "recall");
+    assert_eq!(run["items"][0]["result"], "skipped");
+    assert_eq!(run["items"][1]["result"], "done");
+    let saved = run["changed_settings"].as_array().unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["target"], "web-search");
+    assert_eq!(numbers(&home, "recall"), [Some(0)]);
+    assert_eq!(numbers(&home, "web-search"), [Some(1)]);
+}
+
+/// The old values are in the run before the copy is started, and stay there without it.
+#[test]
+fn without_admin_rights_the_old_values_are_saved_and_nothing_changes() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let plan = plan(&home, &["recall"]);
+    let place = Place::TestHome(fs::canonicalize(home.dir.path()).unwrap());
+    let mut roots = shared_roots::roots(home.local_appdata.clone(), home.user_profile.clone());
+    roots.locate_folders(&place);
+    let state = StateFolder::new(home.dir.path());
+    let shown = plan_hash(&read_plan(&state, &plan).unwrap()).unwrap();
+    let mut saved_first = false;
+
+    let run = apply(
+        &state,
+        Workplace {
+            roots: &roots,
+            protected: &ProtectedPaths::from_roots(&roots, &[]),
+            place: &place,
+            program: &home.dir.path().join("gone.exe"),
+        },
+        &plan,
+        Consent::Person(shown),
+        SystemTime::now(),
+        |run| saved_first |= run.items.is_empty() && run.changed_settings.len() == 1,
+    )
+    .unwrap();
+
+    assert!(saved_first);
+    assert_eq!(run.state, RunState::Failed);
+    assert_eq!(run.items.len(), 1);
+    let error = run.items[0].error.as_deref().unwrap();
+    assert!(error.contains("no admin rights"), "{error}");
+    assert_eq!(run.changed_settings[0].target, "recall");
     assert_eq!(numbers(&home, "recall"), [None]);
 }
 

@@ -3,15 +3,23 @@
 //! It gets the time of the plan, which can only keep files.
 
 use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
 use std::time::SystemTime;
 
 use super::{JobReport, update_cache};
 use crate::approve::Place;
+use crate::debloat::{Setting, SettingsRegistry, setting, turn_off_as_admin};
 use crate::history::ItemResult;
 use crate::target::{ADMIN_TEST, UPDATE_CACHE};
 
-/// An error is a sentence that says why nothing was done.
-type Job = fn(Option<SystemTime>) -> Result<Cleared, String>;
+/// The error of a job is a sentence that says what went wrong.
+enum Job {
+    /// Works on the real PC only; in a test home a file answers for it.
+    OnPc(fn(Option<SystemTime>) -> Result<Cleared, String>),
+    /// Has its own keys in a test home, so it works there too.
+    TurnOff(&'static Setting),
+}
 
 /// What a job did.
 #[derive(Debug, Default)]
@@ -52,28 +60,24 @@ impl Cleared {
 /// Every target with `admin` needs one here.
 fn job(id: &str) -> Option<Job> {
     match id {
-        ADMIN_TEST => Some(open_software_key),
-        UPDATE_CACHE => Some(update_cache::clear),
-        _ => None,
+        ADMIN_TEST => Some(Job::OnPc(open_software_key)),
+        UPDATE_CACHE => Some(Job::OnPc(update_cache::clear)),
+        _ => setting(id)
+            .filter(|setting| setting.admin)
+            .map(Job::TurnOff),
     }
 }
 
 /// `made` is when the plan was made, `None` when it does not say.
 pub(super) fn run(id: &str, place: &Place, made: Option<SystemTime>) -> JobReport {
-    let done = match place {
-        Place::Pc => job(id).map_or_else(
-            || Err("cclean has no job for this.".to_owned()),
-            |job| job(made),
-        ),
-        Place::TestHome(home) => {
-            let stand_in = home.join("stand-ins").join(format!("{id}.txt"));
-            match fs::read_to_string(&stand_in) {
-                Ok(text) if text.trim() == "done" => Ok(Cleared::default()),
-                Ok(text) => Err(text.trim().to_owned()),
-                Err(err) => Err(format!("{}: {err}", stand_in.display())),
-            }
-        }
-        Place::MovedState => Err("CCLEAN_HOME is set, so nothing runs here.".to_owned()),
+    let done = match (place, job(id)) {
+        (Place::MovedState, _) => Err("CCLEAN_HOME is set, so nothing runs here.".to_owned()),
+        (_, None) => Err("cclean has no job for this.".to_owned()),
+        (Place::Pc, Some(Job::OnPc(job))) => job(made),
+        (Place::TestHome(home), Some(Job::OnPc(_))) => stand_in(home, id)
+            .unwrap_or_else(|| Err(format!("There is no stand-ins/{id}.txt.")))
+            .map(|()| Cleared::default()),
+        (_, Some(Job::TurnOff(setting))) => turn_setting_off(setting, place),
     };
     let (result, freed_bytes, error) = match done {
         Ok(cleared) => (cleared.result(), cleared.freed_bytes, cleared.error()),
@@ -85,6 +89,27 @@ pub(super) fn run(id: &str, place: &Place, made: Option<SystemTime>) -> JobRepor
         freed_bytes,
         error,
     }
+}
+
+/// What the file of a test home says about a job: `done`, or why it fails. `None` without a file.
+fn stand_in(home: &Path, id: &str) -> Option<Result<(), String>> {
+    let path = home.join("stand-ins").join(format!("{id}.txt"));
+    match fs::read_to_string(&path) {
+        Ok(text) if text.trim() == "done" => Some(Ok(())),
+        Ok(text) => Some(Err(text.trim().to_owned())),
+        Err(err) if err.kind() == ErrorKind::NotFound => None,
+        Err(err) => Some(Err(format!("{}: {err}", path.display()))),
+    }
+}
+
+/// In a test home a file can only make it fail. Its work is real, on the test key.
+fn turn_setting_off(setting: &Setting, place: &Place) -> Result<Cleared, String> {
+    if let Place::TestHome(home) = place
+        && let Some(said) = stand_in(home, setting.id)
+    {
+        said?;
+    }
+    turn_off_as_admin(setting, &SettingsRegistry::at(place)).map(|()| Cleared::default())
 }
 
 /// Only an admin can open this key for writing. Nothing is written.

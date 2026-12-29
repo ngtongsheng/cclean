@@ -6,8 +6,8 @@ mod settings;
 
 use std::io;
 
-pub(crate) use change::turn_off;
 pub use change::{SettingChange, changes};
+pub(crate) use change::{check_restorable, turn_off, turn_off_as_admin};
 pub use registry::{OldValue, SettingsRegistry};
 pub use settings::{Hive, SETTINGS, Setting, Topic, Value};
 

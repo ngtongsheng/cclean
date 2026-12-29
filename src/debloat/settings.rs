@@ -43,6 +43,14 @@ impl Value {
     pub(super) fn is_off(&self, now: &OldValue) -> bool {
         matches!(now, OldValue::Number(now) if self.counts_as_off.contains(now))
     }
+
+    pub(super) fn is_restorable(&self, old: &OldValue) -> bool {
+        match old {
+            OldValue::Missing => self.restorable.contains(&None),
+            OldValue::Number(old) => self.restorable.contains(&Some(*old)),
+            OldValue::Other { .. } => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

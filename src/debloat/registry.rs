@@ -5,6 +5,8 @@ use std::io;
 use serde::{Deserialize, Serialize};
 
 use super::settings::Value;
+use crate::approve::Place;
+use crate::apps::test_key;
 
 /// Which keys hold the settings of this call.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +32,17 @@ pub enum OldValue {
         #[serde(rename = "data")]
         bytes: Vec<u8>,
     },
+}
+
+impl SettingsRegistry {
+    /// For the copy with admin rights, which has no `Roots`.
+    pub(crate) fn at(place: &Place) -> Self {
+        match place {
+            Place::Pc => Self::Pc,
+            Place::TestHome(home) => Self::TestKey(test_key(home)),
+            Place::MovedState => Self::None,
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -101,5 +114,38 @@ impl SettingsRegistry {
 
     pub(super) fn write_off(&self, _value: &Value) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    use super::SettingsRegistry;
+    use crate::approve::Place;
+    use crate::debloat::SETTINGS;
+
+    #[test]
+    fn on_the_pc_admin_settings_only_reach_the_two_policy_keys() {
+        let registry = SettingsRegistry::at(&Place::Pc);
+        let mut hives = Vec::new();
+        for setting in SETTINGS.iter().filter(|setting| setting.admin) {
+            for value in setting.values {
+                let (hive, path) = registry.place(value).unwrap();
+                let path = path.to_lowercase();
+                assert!(path.starts_with(r"software\policies\"), "{path}");
+                assert!(!path.contains(".."), "{path}");
+                hives.push(hive);
+            }
+        }
+        assert!(hives.contains(&HKEY_LOCAL_MACHINE) && hives.contains(&HKEY_CURRENT_USER));
+        hives.retain(|hive| ![HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER].contains(hive));
+        assert!(hives.is_empty());
+    }
+
+    #[test]
+    fn a_moved_state_folder_reaches_no_key() {
+        let registry = SettingsRegistry::at(&Place::MovedState);
+        assert!(registry.place(&SETTINGS[0].values[0]).is_err());
     }
 }

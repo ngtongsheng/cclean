@@ -41,13 +41,8 @@ pub(crate) fn turn_off(
     registry: &SettingsRegistry,
     changes: &[SettingChange],
 ) -> Result<(), String> {
-    let is_named = |value: &&Value| {
-        changes
-            .iter()
-            .any(|change| change.key == full_key(value) && change.name == value.name)
-    };
-    for value in setting.values.iter().filter(is_named) {
-        let place = format!(r"{}\{}", full_key(value), value.name);
+    for (value, _) in named(setting, changes) {
+        let place = full_name(value);
         registry
             .write_off(value)
             .map_err(|err| format!("{place} could not be written: {err}"))?;
@@ -62,6 +57,45 @@ pub(crate) fn turn_off(
         }
     }
     Ok(())
+}
+
+/// What the copy with admin rights does. It gets no value from the plan: it reads them again and
+/// writes nothing when one could not be put back. A setting that is off already stays as it is.
+pub(crate) fn turn_off_as_admin(
+    setting: &Setting,
+    registry: &SettingsRegistry,
+) -> Result<(), String> {
+    let changes =
+        changes(setting, registry).map_err(|err| format!("It could not be read: {err}"))?;
+    check_restorable(setting, &changes)?;
+    turn_off(setting, registry, &changes)
+}
+
+/// Whether the copy with admin rights may put back all old values of `changes`.
+pub(crate) fn check_restorable(setting: &Setting, changes: &[SettingChange]) -> Result<(), String> {
+    match named(setting, changes).find(|(value, change)| !value.is_restorable(&change.from)) {
+        Some((value, _)) => Err(format!(
+            "{} has a value that cclean does not know and could not put back, so it was left alone.",
+            full_name(value)
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The compiled values of `setting` that `changes` names.
+fn named<'a>(
+    setting: &'a Setting,
+    changes: &'a [SettingChange],
+) -> impl Iterator<Item = (&'a Value, &'a SettingChange)> {
+    setting.values.iter().filter_map(|value| {
+        let is_named =
+            |change: &&SettingChange| change.key == full_key(value) && change.name == value.name;
+        changes.iter().find(is_named).map(|change| (value, change))
+    })
+}
+
+fn full_name(value: &Value) -> String {
+    format!(r"{}\{}", full_key(value), value.name)
 }
 
 fn full_key(value: &Value) -> String {

@@ -119,6 +119,5 @@ pub fn listed_targets() -> impl Iterator<Item = &'static Target> {
 
 /// Whether `id` names a target that needs admin rights.
 pub(crate) fn needs_admin(id: &str) -> bool {
-    // The settings have no job for the copy with admin rights yet.
-    targets().any(|target| target.id == id && target.admin && target.group != Group::Debloat)
+    targets().any(|target| target.id == id && target.admin)
 }
