@@ -103,12 +103,57 @@ mod windows {
         pub fn entries(&self) -> Result<Vec<AppEntry>, RegistryError> {
             let mut entries = Vec::new();
             for source in sources(self) {
-                read(&source, &mut entries).map_err(|error| RegistryError {
-                    place: format!("{} ({})", source.path, source.prefix),
-                    source: error,
-                })?;
+                read(&source, &mut entries).map_err(|error| error_at(&source, error))?;
             }
             Ok(entries)
+        }
+
+        /// Whether the entry `id` is still there.
+        pub(crate) fn has(&self, id: &str) -> Result<bool, RegistryError> {
+            let Some((source, name)) = find_source(self, id) else {
+                return Ok(false);
+            };
+            let path = format!(r"{}\{name}", source.path);
+            let key =
+                RegKey::predef(source.hive).open_subkey_with_flags(path, KEY_READ | source.view);
+            present(key)
+                .map(|key| key.is_some())
+                .map_err(|error| error_at(&source, error))
+        }
+
+        /// Takes one entry out of a test key. The real places are never written.
+        pub(crate) fn remove_stand_in(&self, id: &str) -> Result<(), RegistryError> {
+            let refused = |why: &str| RegistryError {
+                place: id.to_owned(),
+                source: io::Error::other(why),
+            };
+            if !matches!(self, Self::TestKey(_)) {
+                return Err(refused("only entries of a test home can be taken out"));
+            }
+            let (source, name) =
+                find_source(self, id).ok_or_else(|| refused("this is no id of an app"))?;
+            RegKey::predef(source.hive)
+                .delete_subkey_all(format!(r"{}\{name}", source.path))
+                .map_err(|error| error_at(&source, error))
+        }
+    }
+
+    /// The place of `id` and the name of its key. An empty name would be the whole place.
+    fn find_source<'a>(registry: &AppRegistry, id: &'a str) -> Option<(Source, &'a str)> {
+        let (prefix, name) = id.split_once('/')?;
+        if name.is_empty() || name.contains('\\') {
+            return None;
+        }
+        let source = sources(registry)
+            .into_iter()
+            .find(|source| source.prefix == prefix)?;
+        Some((source, name))
+    }
+
+    fn error_at(source: &Source, error: io::Error) -> RegistryError {
+        RegistryError {
+            place: format!("{} ({})", source.path, source.prefix),
+            source: error,
         }
     }
 
@@ -195,5 +240,16 @@ mod windows {
 impl AppRegistry {
     pub fn entries(&self) -> Result<Vec<AppEntry>, RegistryError> {
         Ok(Vec::new())
+    }
+
+    pub(crate) fn has(&self, _id: &str) -> Result<bool, RegistryError> {
+        Ok(false)
+    }
+
+    pub(crate) fn remove_stand_in(&self, id: &str) -> Result<(), RegistryError> {
+        Err(RegistryError {
+            place: id.to_owned(),
+            source: io::ErrorKind::Unsupported.into(),
+        })
     }
 }

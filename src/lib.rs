@@ -21,7 +21,10 @@ pub use approve::{
     Place, QuestionState, TICKET_VARIABLE, Ticket, Window, WindowLock, decline, hold_window,
     make_ticket, open_window, question_state, take_ticket, waiting_plans,
 };
-pub use apps::{AppEntry, AppRegistry, Listing, Offer, RegistryError, list_apps, offer, test_key};
+pub use apps::{
+    AppEntry, AppRegistry, Listing, Offer, Patience, RegistryError, Removal, StillInstalled,
+    UninstallCommand, list_apps, offer, test_key, uninstall, uninstall_command,
+};
 pub use big::{BigFile, BigReport, ParseSizeError, find_big_files, parse_size};
 pub use clean::ProtectedPaths;
 pub use disk::{Disk, disk_of};
