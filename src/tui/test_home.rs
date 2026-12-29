@@ -194,6 +194,12 @@ pub fn screen(width: u16, height: u16, draw: impl FnOnce(&mut Frame)) -> Vec<Str
     lines_of(&terminal)
 }
 
+/// A screen as one line of words. The paths of a test home are as long as the temp folder of the
+/// PC, so where a sentence wraps differs from one PC to the next.
+pub fn flowed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// What is on the screen now, in the same form.
 pub fn lines_of(terminal: &Terminal<TestBackend>) -> Vec<String> {
     let buffer = terminal.backend().buffer();

@@ -300,7 +300,7 @@ mod tests {
     use winreg::RegKey;
     use winreg::enums::HKEY_CURRENT_USER;
 
-    use crate::tui::test_home::{Driven, TestHome};
+    use crate::tui::test_home::{Driven, TestHome, flowed};
 
     const SPACE: KeyCode = KeyCode::Char(' ');
 
@@ -488,7 +488,7 @@ mod tests {
         app.press(KeyCode::Esc);
         app.press(KeyCode::Home);
         app.press(KeyCode::Char('?'));
-        let text = app.text();
+        let text = flowed(&app.text());
         for part in ["Publisher: ", "Version: ", "Folder: ", "cannot be undone"] {
             assert!(text.contains(part), "{part}: {text}");
         }

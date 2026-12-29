@@ -179,7 +179,7 @@ mod tests {
     use crate::tui::jobs::Updates;
     use crate::tui::look::Look;
     use crate::tui::menu;
-    use crate::tui::test_home::{TestHome, screen};
+    use crate::tui::test_home::{TestHome, flowed, screen};
 
     const SPACE: KeyCode = KeyCode::Char(' ');
 
@@ -288,7 +288,7 @@ mod tests {
 
         press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
         work(&mut app);
-        let text = draw(&mut app);
+        let text = flowed(&draw(&mut app));
         assert!(text.contains("Repoint: "), "{text}");
         assert!(text.contains("start.bat"), "{text}");
         assert!(text.contains("c.gguf"), "{text}");
@@ -342,7 +342,7 @@ mod tests {
     fn with_no_model_left_the_named_one_is_not_deleted() {
         let home = home(&["a.gguf"], Some("a.gguf"));
         let mut app = tick(&home, 1);
-        let text = draw(&mut app);
+        let text = flowed(&draw(&mut app));
         assert!(text.contains("would point to nothing"), "{text}");
         assert!(text.contains("Not deleted: "), "{text}");
 
@@ -357,7 +357,7 @@ mod tests {
     fn with_no_model_left_the_others_are_still_deleted() {
         let home = home(&["a.gguf", "b.gguf"], Some("a.gguf"));
         let mut app = tick(&home, 2);
-        let text = draw(&mut app);
+        let text = flowed(&draw(&mut app));
         assert!(text.contains("would point to nothing"), "{text}");
 
         yes(&mut app);
