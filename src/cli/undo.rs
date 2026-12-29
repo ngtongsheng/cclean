@@ -1,5 +1,5 @@
-//! `undo <run>`: puts back the settings that a run changed, always after a yes. `plan undo` only
-//! saves the plan for it.
+//! `undo <run>`: puts back the settings, Store apps and autostart entries that a run changed, always
+//! after a yes. `plan undo` only saves the plan for it.
 
 use std::time::SystemTime;
 
@@ -38,10 +38,14 @@ impl From<UndoError> for CliError {
     }
 }
 
+fn find(session: &Session, args: &UndoArgs) -> Result<Undo, UndoError> {
+    find_undo(&session.state, &session.roots, &session.place, &args.run)
+}
+
 pub fn run(args: &UndoArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let session = Session::from_env()?;
     let made = SystemTime::now();
-    let undo = find_undo(&session.state, &session.roots.settings(), &args.run)?;
+    let undo = find(&session, args)?;
     if !prompt::can_ask(json) {
         let plan = save_undo_plan(&session.state, undo.items, &args.run, made)?;
         let asked = answer::ask(&session, plan, paths).map(|mut asked| {
@@ -67,7 +71,7 @@ pub fn save(
     json: bool,
     paths: bool,
 ) -> Result<(), CliError> {
-    let undo = find_undo(&session.state, &session.roots.settings(), &args.run)?;
+    let undo = find(session, args)?;
     let text = preview(&undo, &args.run, paths, Paint::stdout());
     let saved = save_undo_plan(&session.state, undo.items, &args.run, made)?;
     if json {

@@ -243,7 +243,8 @@ pub fn asked(plan: &str, items: &[Item], window: WindowWord) -> String {
 /// How many items and how big, each file once.
 pub fn amount(items: &[Item]) -> String {
     let ids = || items.iter().map(|item| item.target.as_str());
-    if all_extras(ids()) {
+    let takes_no_space = |item: &Item| is_extra(&item.target) || is_entry(item);
+    if !items.is_empty() && items.iter().all(takes_no_space) {
         let word = if ids().all(|id| setting(id).is_some()) {
             "setting"
         } else if ids().all(|id| store_app(id).is_some()) {
@@ -286,8 +287,31 @@ pub fn preview(
     paint: Paint,
 ) -> String {
     let show = Show { paths, picks: true };
-    let mut text = items(chosen, show, paint);
+    // An undo takes no space, so there is nothing to sum up.
+    let mut text = match undo_of {
+        Some(_) => String::new(),
+        None => items(chosen, show, paint),
+    };
     for item in chosen {
+        if let Some(run) = undo_of {
+            if let Some(app) = store_app(&item.target) {
+                text.push_str(&format!(
+                    "Put back: {}\n  {}\n",
+                    app.title,
+                    one_line(reason(item))
+                ));
+                continue;
+            }
+            if is_entry(item) {
+                let line = format!("Put back: {} (as before run {run})", item.path.display());
+                text.push_str(&format!(
+                    "{}\n  {}\n",
+                    one_line(&line),
+                    one_line(reason(item))
+                ));
+                continue;
+            }
+        }
         if let Some(app) = planned_app(item) {
             text.push_str(&app_block(item, app));
         }
@@ -360,6 +384,26 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>, paths: bool) -> 
             };
             text.push_str(&format!("{what}\n{}\n", value_lines(&item.change, paths)));
             continue;
+        }
+        if plan.undo_of.is_some() {
+            // The words of cclean here too.
+            if let Some(app) = store_app(&item.target) {
+                text.push_str(&format!(
+                    "Put back: {}\n  What changes: cclean installs it again from the Store, in its \
+                     newest version and without its old data.\n  Why it asks: winget accepts the \
+                     agreements of the Store for you.\n\n",
+                    app.title
+                ));
+                continue;
+            }
+            if is_entry(item) {
+                text.push_str(&format!(
+                    "Put back: {}\n  What changes: It starts by itself again.\n  Why it asks: The \
+                     program that it starts may be gone.\n\n",
+                    one_line(&item.path.to_string_lossy())
+                ));
+                continue;
+            }
         }
         if let Some(app) = store_app(&item.target) {
             text.push_str(&format!(
@@ -461,6 +505,9 @@ fn all_extras<'a>(targets: impl Iterator<Item = &'a str>) -> bool {
 
 /// Whether `run` was about more than extras of Windows. One that was cut off has no item yet.
 pub fn is_about_space(run: &Run) -> bool {
+    if run.undo_of.is_some() {
+        return false;
+    }
     let items = run.items.iter().map(|item| &item.target);
     let changed = run.changed_settings.iter().map(|changed| &changed.target);
     let removed = run.removed_store_apps.iter().map(|removed| &removed.target);
@@ -567,7 +614,11 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
             && item.result == ItemResult::Done
             && is_autostart_entry(&item.path)
         {
-            let line = format!("Removed: {}", item.path.display());
+            let word = match run.undo_of {
+                Some(_) => "Put back",
+                None => "Removed",
+            };
+            let line = format!("{word}: {}", item.path.display());
             text.push_str(&format!("{}\n", one_line(&line)));
         }
         if let Some(setting) = setting(&item.target) {
@@ -636,9 +687,14 @@ fn store_app_result(
     let error = one_line(item.error.as_deref().unwrap_or("no reason given"));
     let first = match item.result {
         ItemResult::Skipped => format!("Left: {}: {error}", app.title),
+        ItemResult::Done if run.undo_of.is_some() => format!("Installed again: {}", app.title),
         ItemResult::Done => format!("Removed: {}", app.title),
         ItemResult::Failed => paint.bad(&format!("Failed: {}: {error}", app.title)),
     };
+    // The words are about removing it.
+    if run.undo_of.is_some() {
+        return format!("{first}\n");
+    }
     let package = run
         .removed_store_apps
         .iter()
@@ -661,7 +717,8 @@ fn left(run: &Run) -> String {
             in_use += 1;
             continue;
         }
-        let reason = if item.target == APPS {
+        // An undo only skips what has a name of its own.
+        let reason = if item.target == APPS || run.undo_of.is_some() {
             one_line(&format!("{}: {error}", item.path.display()))
         } else {
             format!("{}: {error}", title(&item.target))

@@ -18,7 +18,7 @@ use crate::clean::{
 use crate::debloat::{Packages, setting, store_app};
 use crate::elevate::run_admin_items;
 use crate::history::{
-    ItemResult, Run, RunItem, RunState, close_interrupted, running_run, save_run,
+    ItemResult, Run, RunItem, RunState, close_interrupted, read_run, running_run, save_run,
 };
 use crate::models::{ACTIVE_ERROR, active_model_paths};
 use crate::plan::{Plan, PlanHash, mark_used, plan_hash, read_plan};
@@ -30,6 +30,7 @@ use crate::target::{
     AI_MODELS, APPS, Approval, Item, LEFTOVERS, Source, Target, approval, needs_admin, source,
     targets, tool_cache,
 };
+use crate::undo::{install_store_apps, restore_entries};
 
 /// Who agreed to the plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,7 +117,8 @@ impl fmt::Display for ApplyError {
             ),
             Self::NotAnUndo { plan } => write!(
                 f,
-                "plan {plan} is an undo, but it has something else than settings; make a new plan"
+                "plan {plan} is an undo, but it has something else than settings, Store apps and \
+                 autostart entries; make a new plan"
             ),
             Self::NeedsYes { plan, items } => write!(
                 f,
@@ -163,6 +165,11 @@ pub fn apply(
     let mut plan = read_plan(state, plan_id)?;
     let made = check_usable(&plan, consent, now)?;
     close_interrupted(state)?;
+    // What an undo puts back lies in the run that it undoes.
+    let undone = match &plan.undo_of {
+        Some(run) => Some(read_run(state, run)?),
+        None => None,
+    };
 
     let mut run = state.create(&RUNS, |run| Run {
         run,
@@ -241,11 +248,15 @@ pub fn apply(
     }
 
     if !autostart.is_empty() {
-        deleted_something |= apply_autostart(roots, &autostart, &mut run, |run| {
+        let save = |run: &Run| {
             save_run(state, run)?;
             on_saved(run);
             Ok(())
-        })?;
+        };
+        deleted_something |= match &undone {
+            Some(undone) => restore_entries(roots, undone, &autostart, &mut run, save)?,
+            None => apply_autostart(roots, &autostart, &mut run, save)?,
+        };
     }
 
     if !settings.is_empty() {
@@ -258,11 +269,17 @@ pub fn apply(
 
     if !store_apps.is_empty() {
         let packages = Packages::at(place);
-        deleted_something |= remove_store_apps(&packages, &store_apps, &mut run, |run| {
+        let save = |run: &Run| {
             save_run(state, run)?;
             on_saved(run);
             Ok(())
-        })?;
+        };
+        deleted_something |= match &undone {
+            Some(undone) => {
+                install_store_apps(roots, &packages, undone, &store_apps, &mut run, save)?
+            }
+            None => remove_store_apps(&packages, &store_apps, &mut run, save)?,
+        };
     }
 
     if !apps.is_empty() {
@@ -332,12 +349,7 @@ pub fn check_usable(
         });
     }
     // The file can be edited, and an undo must never delete anything.
-    if plan.undo_of.is_some()
-        && plan
-            .items
-            .iter()
-            .any(|item| setting(&item.target).is_none())
-    {
+    if plan.undo_of.is_some() && plan.items.iter().any(|item| !can_be_undo(item)) {
         return Err(ApplyError::NotAnUndo {
             plan: plan.plan.clone(),
         });
@@ -363,6 +375,13 @@ pub fn check_usable(
         }
     }
     Ok(made)
+}
+
+/// Whether an undo can have this item: one of the kinds that it puts back.
+fn can_be_undo(item: &Item) -> bool {
+    setting(&item.target).is_some()
+        || store_app(&item.target).is_some()
+        || (item.target == LEFTOVERS && is_autostart_entry(&item.path))
 }
 
 /// Whether a person has to say yes before this item is done. The plan file can be edited, and

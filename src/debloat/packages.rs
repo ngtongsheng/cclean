@@ -3,14 +3,21 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use super::store_apps::StoreApp;
 use crate::approve::Place;
-use crate::approve::launch::run_script;
+use crate::approve::launch::{Ended, run_and_wait, run_script};
 use crate::apps::write_down;
 
 const STAND_IN: &str = "stand-ins/store-apps.txt";
+/// The Store ids that a test home does not install, one per line.
+const REFUSED_STAND_IN: &str = "stand-ins/store-refused.txt";
+
+/// How long to wait for one app to be installed.
+const INSTALL_LIMIT: Duration = Duration::from_secs(15 * 60);
+const BETWEEN_LOOKS: Duration = Duration::from_secs(5);
 
 /// How long to wait for Windows to remove one app.
 const LIMIT: Duration = Duration::from_secs(5 * 60);
@@ -78,6 +85,54 @@ impl Packages {
                     .filter_map(stand_in)
                     .map(|(it, _)| it)
                     .collect())
+            }
+        }
+    }
+
+    /// Installs `app` from the Store with `winget` and waits until its family is listed. An error is
+    /// a sentence of one line for a person.
+    pub(crate) fn install(&self, app: &StoreApp, winget: &Path) -> Result<(), String> {
+        let Some(id) = app.store_id else {
+            return Err("The Store no longer has the app, so it cannot come back.".to_owned());
+        };
+        let arguments = format!(
+            "install --id {id} --source msstore --exact --silent --accept-package-agreements \
+             --accept-source-agreements --disable-interactivity"
+        );
+        let started = Instant::now();
+        let mut ended_well = false;
+        let why = match self {
+            Self::None => return self.list().map(drop),
+            Self::Pc => match run_and_wait(winget, &arguments, INSTALL_LIMIT) {
+                Ok(Ended::Code(0) | Ended::UnknownCode) => {
+                    ended_well = true;
+                    "winget ended, but the app is not there.".to_owned()
+                }
+                Ok(Ended::Code(code)) => format!("winget ended with code {code:#010x}."),
+                Ok(Ended::StillRunning) => {
+                    "winget still works on it, and cclean stopped waiting after 15 minutes."
+                        .to_owned()
+                }
+                Ok(Ended::Declined) => {
+                    "The admin prompt was declined, so nothing was installed.".to_owned()
+                }
+                Err(why) => why,
+            },
+            Self::TestHome(home) => match install_stand_in(home, app.family, id, &arguments) {
+                Ok(()) => "The app is not there.".to_owned(),
+                Err(why) => why,
+            },
+        };
+        loop {
+            match self.list() {
+                Ok(now) if package_of(app, &now).is_some() => return Ok(()),
+                Ok(_) if ended_well && started.elapsed() < INSTALL_LIMIT => sleep(BETWEEN_LOOKS),
+                Ok(_) => return Err(in_one_line(&why)),
+                Err(err) => {
+                    return Err(in_one_line(&format!(
+                        "It is unclear whether the app is there: {err}"
+                    )));
+                }
             }
         }
     }
@@ -218,6 +273,23 @@ fn stand_in(line: &str) -> Option<(Package, bool)> {
         removable: true,
     };
     Some((package, stays))
+}
+
+/// Adds the line of the app, unless the test home refuses its Store id.
+fn install_stand_in(home: &Path, family: &str, id: &str, arguments: &str) -> Result<(), String> {
+    write_down(&format!("winget {arguments}"), home)
+        .map_err(|err| format!("The command could not be written down: {err}"))?;
+    let refused = fs::read_to_string(home.join(REFUSED_STAND_IN)).unwrap_or_default();
+    if refused.lines().any(|line| line.trim() == id) {
+        return Err("winget could not install the app.".to_owned());
+    }
+    let (name, publisher) = family
+        .split_once('_')
+        .ok_or("The family has no publisher.")?;
+    let mut lines: Vec<String> = stand_ins(home)?.lines().map(str::to_owned).collect();
+    lines.push(format!("{name}_1.0.0.0_neutral__{publisher}"));
+    let path = home.join(STAND_IN);
+    fs::write(&path, lines.join("\n")).map_err(|err| format!("{}: {err}", path.display()))
 }
 
 fn remove_stand_in(home: &Path, full_name: &str) -> Result<(), String> {

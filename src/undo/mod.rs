@@ -1,14 +1,21 @@
-//! What of a run can be put back now. It only reads; `apply` does the plan that is made of it.
+//! What of a run can be put back now, and for Store apps and autostart entries how. `find_undo`
+//! only reads; `apply` does the plan that is made of it.
 
+mod autostart;
 mod settings;
+mod store_apps;
 
 use std::fmt;
 
 use serde::Serialize;
 
+pub(crate) use self::autostart::restore_entries;
+pub(crate) use self::store_apps::install_store_apps;
+use crate::approve::Place;
 use crate::apps::is_autostart_entry;
-use crate::debloat::{SettingsRegistry, setting, store_app};
+use crate::debloat::{Packages, setting, store_app};
 use crate::history::{ItemResult, Run, RunItem, RunState, read_run};
+use crate::roots::Roots;
 use crate::state::{StateError, StateFolder};
 use crate::target::{ADMIN_TEST, APPS, Item, LEFTOVERS};
 
@@ -36,8 +43,9 @@ pub enum UndoError {
     },
     IsUndo {
         run: String,
-        /// What it put back.
-        settings: Vec<&'static str>,
+        /// The settings and Store apps that it put back.
+        debloat: Vec<&'static str>,
+        changed_something: bool,
     },
     /// It only deleted files or removed programs.
     OnlyDeleted {
@@ -56,13 +64,20 @@ impl fmt::Display for UndoError {
             Self::GoingOn { run } => {
                 write!(f, "run {run} is still going on; undo it when it has ended")
             }
-            Self::IsUndo { run, settings } if settings.is_empty() => {
+            Self::IsUndo {
+                run,
+                debloat,
+                changed_something: false,
+            } if debloat.is_empty() => {
                 write!(f, "run {run} is itself an undo, and it changed nothing")
             }
-            Self::IsUndo { run, settings } => write!(
+            Self::IsUndo { run, debloat, .. } if debloat.is_empty() => {
+                write!(f, "run {run} is itself an undo, which cannot be undone")
+            }
+            Self::IsUndo { run, debloat, .. } => write!(
                 f,
                 "run {run} is itself an undo; `cclean debloat {}` turns off again what it put back",
-                settings.join(" ")
+                debloat.join(" ")
             ),
             Self::OnlyDeleted { run } => write!(
                 f,
@@ -90,7 +105,8 @@ impl From<StateError> for UndoError {
 /// it can have changed something.
 pub fn find_undo(
     state: &StateFolder,
-    registry: &SettingsRegistry,
+    roots: &Roots,
+    place: &Place,
     run: &str,
 ) -> Result<Undo, UndoError> {
     let id = run.to_owned();
@@ -99,22 +115,47 @@ pub fn find_undo(
         return Err(UndoError::GoingOn { run: id });
     }
     if run.undo_of.is_some() {
-        let settings = run
+        let installed = run
+            .items
+            .iter()
+            .filter(|item| item.result == ItemResult::Done)
+            .filter_map(|item| store_app(&item.target).map(|app| app.id));
+        let debloat = run
             .changed_settings
             .iter()
             .filter_map(|changed| setting(&changed.target).map(|setting| setting.id))
+            .chain(installed)
             .collect();
-        return Err(UndoError::IsUndo { run: id, settings });
+        let changed_something = run.items.iter().any(|item| item.result == ItemResult::Done);
+        return Err(UndoError::IsUndo {
+            run: id,
+            debloat,
+            changed_something,
+        });
     }
     let mut left = Vec::new();
-    let items = settings::undo_items(&run.changed_settings, registry, &mut left);
+    let mut items = settings::undo_items(&run.changed_settings, &roots.settings(), &mut left);
+    let packages = Packages::at(place);
+    items.extend(store_apps::undo_items(
+        &run.removed_store_apps,
+        &packages,
+        &mut left,
+    ));
+    items.extend(autostart::undo_items(
+        &run.removed_autostart,
+        roots,
+        &mut left,
+    ));
+    // Store apps and autostart entries have records of their own, seen to above.
+    let has_record = |item: &RunItem| {
+        store_app(&item.target).is_some()
+            || (item.target == LEFTOVERS && is_autostart_entry(&item.path))
+    };
     for item in run.items.iter().filter(|item| is_gone(item)) {
         let why = if item.target == APPS {
             "A removed program cannot come back."
-        } else if store_app(&item.target).is_some() {
-            "cclean cannot put back a Store app."
-        } else if item.target == LEFTOVERS && is_autostart_entry(&item.path) {
-            "cclean cannot put back an autostart entry."
+        } else if has_record(item) {
+            continue;
         } else {
             "Deleted files cannot come back."
         };

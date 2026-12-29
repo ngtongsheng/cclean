@@ -17,11 +17,11 @@ use crate::roots::Roots;
 use crate::scan::is_link;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const STARTUP: &str = r"Microsoft\Windows\Start Menu\Programs\Startup";
+pub(super) const STARTUP: &str = r"Microsoft\Windows\Start Menu\Programs\Startup";
 /// The scheduled tasks of a test home.
-const TASKS_STAND_IN: &str = "stand-ins/tasks.xml";
+pub(super) const TASKS_STAND_IN: &str = "stand-ins/tasks.xml";
 /// The names of the tasks of a test home that cannot be deleted, one per line.
-const DENIED_STAND_IN: &str = "stand-ins/tasks-denied.txt";
+pub(super) const DENIED_STAND_IN: &str = "stand-ins/tasks-denied.txt";
 /// A shortcut or a script that starts one program is far smaller.
 const LARGEST_STARTUP_FILE: u64 = 1024 * 1024;
 const PROGRAM_EXTENSIONS: [&str; 10] = [
@@ -96,12 +96,12 @@ pub(crate) struct Autostart {
 }
 
 /// Where the three sources of this call are.
-enum Sources<'a> {
+pub(super) enum Sources<'a> {
     Pc { windows: &'a Path },
     TestHome { key: &'a str, home: &'a Path },
 }
 
-fn sources(roots: &Roots) -> Option<Sources<'_>> {
+pub(super) fn sources(roots: &Roots) -> Option<Sources<'_>> {
     match &roots.apps {
         AppRegistry::None => None,
         AppRegistry::Pc => Some(Sources::Pc {
@@ -116,7 +116,7 @@ fn sources(roots: &Roots) -> Option<Sources<'_>> {
 }
 
 impl Sources<'_> {
-    fn run_key(&self) -> String {
+    pub(super) fn run_key(&self) -> String {
         match self {
             Self::Pc { .. } => RUN_KEY.to_owned(),
             Self::TestHome { key, .. } => format!(r"{key}\Run"),
@@ -273,7 +273,7 @@ fn startup_files(folder: &Path) -> std::io::Result<Vec<AutostartEntry>> {
     Ok(entries)
 }
 
-fn tasks(sources: &Sources<'_>) -> std::io::Result<Vec<AutostartEntry>> {
+pub(super) fn tasks(sources: &Sources<'_>) -> std::io::Result<Vec<AutostartEntry>> {
     let text = match sources {
         Sources::Pc { windows } => {
             // It writes in the code page of the console; what that garbles is left out.
@@ -314,7 +314,7 @@ fn delete_task(sources: &Sources<'_>, name: &str) -> Result<(), String> {
 }
 
 /// What the program of Windows for tasks prints. A failure carries what it says.
-fn schtasks(windows: &Path, arguments: &[&str]) -> std::io::Result<Vec<u8>> {
+pub(super) fn schtasks(windows: &Path, arguments: &[&str]) -> std::io::Result<Vec<u8>> {
     let output = Command::new(windows.join(r"System32\schtasks.exe"))
         .args(arguments)
         .stdin(Stdio::null())

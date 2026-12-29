@@ -21,6 +21,7 @@ use common::{Home, asked, expect, json, text};
 use serde_json::{Value as Json, json as value};
 use test_apps::TestApps;
 use winreg::enums::HKEY_CURRENT_USER;
+use winreg::enums::RegType;
 use winreg::{RegKey, RegValue};
 
 const NUMBER: &str = "00112233445566778899aabbccddeeff";
@@ -440,4 +441,210 @@ fn planning_an_undo_changes_nothing_and_applying_it_always_asks() {
     assert!(kept.exists());
     let history = json(&home.run(&["history", "--json"]), 0);
     assert_eq!(history["runs"].as_array().unwrap().len(), 1, "{history}");
+}
+
+const PHONE: &str = "Microsoft.YourPhone_1.26112.114.0_x64__8wekyb3d8bbwe";
+const CORTANA: &str = "Microsoft.549981C3F5F10_4.0_x64__8wekyb3d8bbwe";
+const PHONE_STORE_ID: &str = "9NMPJ99VJBWV";
+
+fn stand_in(home: &Home, name: &str, text: &str) {
+    let folder = home.dir.path().join("stand-ins");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(name), text).unwrap();
+}
+
+fn read_stand_in(home: &Home, name: &str) -> String {
+    fs::read_to_string(home.dir.path().join("stand-ins").join(name)).unwrap_or_default()
+}
+
+#[test]
+fn a_store_app_comes_back_and_cortana_is_named() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    stand_in(&home, "store-apps.txt", &format!("{PHONE}\n{CORTANA}"));
+    let run = turn_off(&home, &["phone-link", "cortana"]);
+    assert_eq!(read_stand_in(&home, "store-apps.txt"), "");
+
+    answers(&home, "no");
+    let said = text(&home.run(&["undo", &run]));
+    assert!(
+        said.contains("Not put back: Cortana: The Store no longer has"),
+        "{said}"
+    );
+    let (doc, undone) = yes(&home, &["undo", &run]);
+
+    let reason = doc["asked"]["items"][0]["reason"].as_str().unwrap();
+    for word in ["Store", "newest version", "old data", "agreements"] {
+        assert!(reason.contains(word), "{reason}");
+    }
+    assert_eq!(doc["asked"]["not_put_back"][0]["target"], "cortana");
+    assert_eq!(undone["state"], "done", "{undone}");
+    assert_eq!(undone["items"].as_array().unwrap().len(), 1);
+    let back = read_stand_in(&home, "store-apps.txt");
+    assert_eq!(back, "Microsoft.YourPhone_1.0.0.0_neutral__8wekyb3d8bbwe");
+    let started = read_stand_in(&home, "started.txt");
+    assert!(
+        started.contains(&format!(
+            "winget install --id {PHONE_STORE_ID} --source msstore --exact"
+        )),
+        "{started}"
+    );
+
+    // It is installed again, so only Cortana is left.
+    let again = usage_error(&home, &["undo", &run]);
+    assert!(
+        again.contains("nothing left") && again.contains("cortana"),
+        "{again}"
+    );
+    let undo = undone["run"].as_str().unwrap();
+    let of_undo = usage_error(&home, &["undo", undo]);
+    assert!(of_undo.contains("cclean debloat phone-link"), "{of_undo}");
+}
+
+#[test]
+fn a_store_app_that_is_refused_is_failed() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    stand_in(&home, "store-apps.txt", PHONE);
+    let run = turn_off(&home, &["phone-link"]);
+    stand_in(&home, "store-refused.txt", PHONE_STORE_ID);
+
+    let (_, undone) = yes(&home, &["undo", &run]);
+
+    assert_eq!(undone["state"], "failed", "{undone}");
+    assert_eq!(undone["items"][0]["result"], "failed");
+    assert_eq!(read_stand_in(&home, "store-apps.txt"), "");
+}
+
+#[test]
+fn a_setting_and_an_app_go_back_and_a_deleted_cache_is_named() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    stand_in(&home, "store-apps.txt", PHONE);
+    let run = turn_off(&home, &["advertising-id", "phone-link"]);
+    edit(&home, "runs", &run, |run| {
+        run["items"].as_array_mut().unwrap().push(value!(
+            {"target": "temp", "path": "a.tmp", "result": "done", "freed_bytes": 100, "error": null}
+        ));
+    });
+
+    let (doc, undone) = yes(&home, &["undo", &run]);
+
+    assert_eq!(doc["asked"]["not_put_back"][0]["target"], "temp");
+    assert_eq!(undone["state"], "done", "{undone}");
+    assert_eq!(numbers(&home, "advertising-id"), [None]);
+    assert!(read_stand_in(&home, "store-apps.txt").contains("Microsoft.YourPhone_"));
+}
+
+fn run_key(home: &Home) -> RegKey {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey(below_test_key(home, "Run"))
+        .unwrap()
+        .0
+}
+
+fn startup_folder(home: &Home) -> PathBuf {
+    home.dir
+        .path()
+        .join(r"AppData\Microsoft\Windows\Start Menu\Programs\Startup")
+}
+
+fn task_xml() -> &'static str {
+    "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task>\n</Task>"
+}
+
+/// Writes a run that removed these autostart entries, and returns its id.
+fn removed_entries(home: &Home, entries: Json) -> &'static str {
+    let run = value!({"version": 1, "run": "r1", "plan": "p1", "state": "done",
+        "started_at_ms": 1, "ended_at_ms": 2, "freed_bytes": 0, "items": [],
+        "removed_autostart": entries});
+    fs::create_dir_all(home.state().join("runs")).unwrap();
+    fs::write(record(home, "runs", "r1"), run.to_string()).unwrap();
+    "r1"
+}
+
+/// One entry of each kind.
+fn entries() -> Json {
+    let data: Vec<u8> = "%APPDATA%\\tool.exe"
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    value!([
+        {"kind": "run", "name": "Tool", "value_type": "REG_EXPAND_SZ", "data": data},
+        {"kind": "startup", "name": "tool.cmd", "bytes": [1, 2, 3]},
+        {"kind": "task", "name": r"\Tool Update", "xml": task_xml()},
+    ])
+}
+
+#[test]
+fn autostart_entries_of_each_kind_come_back() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let run = removed_entries(&home, entries());
+
+    let (_, undone) = yes(&home, &["undo", run]);
+
+    assert_eq!(undone["state"], "done", "{undone}");
+    assert_eq!(undone["items"].as_array().unwrap().len(), 3);
+    let value = run_key(&home).get_raw_value("Tool").unwrap();
+    assert_eq!(value.vtype, RegType::REG_EXPAND_SZ);
+    assert_eq!(value!(value.bytes.to_vec()), entries()[0]["data"]);
+    assert_eq!(
+        fs::read(startup_folder(&home).join("tool.cmd")).unwrap(),
+        [1, 2, 3]
+    );
+    let tasks = read_stand_in(&home, "tasks.xml");
+    assert!(
+        tasks.contains(r"<!-- \Tool Update -->") && tasks.contains(task_xml()),
+        "{tasks}"
+    );
+    assert!(
+        read_stand_in(&home, "started.txt").contains(r"schtasks.exe /Create /TN \Tool Update /XML")
+    );
+
+    let again = usage_error(&home, &["undo", run]);
+    assert!(again.contains("nothing left to put back"), "{again}");
+}
+
+#[test]
+fn an_entry_whose_name_is_taken_stays() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let run = removed_entries(&home, entries());
+    run_key(&home).set_value("tool", &"other").unwrap();
+    fs::create_dir_all(startup_folder(&home)).unwrap();
+    fs::write(startup_folder(&home).join("tool.cmd"), "other").unwrap();
+    let list = "<Tasks>\n<!-- \\tool update -->\n<Task>other</Task>\n</Tasks>\n";
+    stand_in(&home, "tasks.xml", list);
+
+    let message = usage_error(&home, &["undo", run]);
+
+    assert!(
+        message.contains("Run: Tool: Something with this name"),
+        "{message}"
+    );
+    let other: String = run_key(&home).get_value("Tool").unwrap();
+    assert_eq!(other, "other");
+    assert_eq!(
+        fs::read(startup_folder(&home).join("tool.cmd")).unwrap(),
+        b"other"
+    );
+    assert_eq!(read_stand_in(&home, "tasks.xml"), list);
+}
+
+#[test]
+fn a_name_with_path_parts_writes_nothing() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let run = removed_entries(
+        &home,
+        value!([{"kind": "startup", "name": r"..\evil.cmd", "bytes": [1]}]),
+    );
+    fs::create_dir_all(startup_folder(&home)).unwrap();
+
+    let message = usage_error(&home, &["undo", run]);
+
+    assert!(message.contains("no name or content"), "{message}");
+    assert!(!startup_folder(&home).join(r"..\evil.cmd").exists());
 }
