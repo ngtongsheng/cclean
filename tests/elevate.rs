@@ -19,6 +19,10 @@ use cclean::{
 };
 use common::{Home, asked, expect, json, text};
 use serde_json::{Value, json};
+use shared_roots::roots as roots_at;
+
+#[path = "common/roots.rs"]
+mod shared_roots;
 
 const CCLEAN: &str = env!("CARGO_BIN_EXE_cclean");
 const NUMBER: &str = "00112233445566778899aabbccddeeff";
@@ -133,9 +137,8 @@ fn apply_with(home: &Home, items: Vec<Item>, place: &Place, program: &Path) -> R
 
 fn roots(home: &Home) -> Roots {
     Roots {
-        local_appdata: home.local_appdata.clone(),
-        user_profile: home.user_profile.clone(),
         processes: || Ok(Vec::new()),
+        ..roots_at(home.local_appdata.clone(), home.user_profile.clone())
     }
 }
 

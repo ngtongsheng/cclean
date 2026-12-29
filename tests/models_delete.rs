@@ -5,7 +5,11 @@ use cclean::{
     LauncherUpdate, ModelError, ModelFile, ModelsReport, ProtectedPaths, Roots, delete_models,
     list_models,
 };
+use shared_roots::roots;
 use tempfile::TempDir;
+
+#[path = "common/roots.rs"]
+mod shared_roots;
 
 struct Fixture {
     _dir: TempDir,
@@ -21,11 +25,7 @@ impl Fixture {
         fs::create_dir_all(&user_profile).unwrap();
         Self {
             _dir: dir,
-            roots: Roots {
-                local_appdata,
-                user_profile,
-                processes: cclean::running_model_paths,
-            },
+            roots: roots(local_appdata, user_profile),
         }
     }
 

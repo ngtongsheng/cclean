@@ -19,7 +19,7 @@ fn check_json_has_targets_items_totals_and_disk() {
 
     let doc = json(&home.run(&["check", "--json"]), 0);
 
-    assert_eq!(doc["targets"].as_array().unwrap().len(), 11);
+    assert_eq!(doc["targets"].as_array().unwrap().len(), 14);
     assert_eq!(doc["total_bytes"], 700);
     assert_eq!(doc["free_bytes"], 100);
     assert_eq!(doc["skipped_dirs"], 0);

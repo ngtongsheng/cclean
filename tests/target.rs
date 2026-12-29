@@ -2,8 +2,12 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use cclean::{Approval, Effect, Item, Roots, Target, approval, source, targets};
+use cclean::{Approval, Effect, Item, Target, approval, source, targets};
 use serde_json::json;
+use shared_roots::roots;
+
+#[path = "common/roots.rs"]
+mod shared_roots;
 
 const SECOND: Duration = Duration::from_secs(1);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -40,11 +44,7 @@ fn every_target_says_why() {
 
 #[test]
 fn every_folder_target_has_a_folder() {
-    let roots = Roots {
-        local_appdata: PathBuf::from("local"),
-        user_profile: PathBuf::from("profile"),
-        processes: cclean::running_model_paths,
-    };
+    let roots = roots(PathBuf::from("local"), PathBuf::from("profile"));
     // Models are chosen one by one and are not found as a folder.
     for target in targets().filter(|target| target.id != "ai-models") {
         assert!(source(target, &roots).is_some(), "no folder: {}", target.id);
@@ -58,6 +58,9 @@ fn caches_are_free_at_any_age() {
         "crashdumps",
         "dxcache",
         "npm-cache",
+        "browser-cache",
+        "editor-cache",
+        "pip-cache",
         "agent-browser",
         "pnpm-store",
     ] {

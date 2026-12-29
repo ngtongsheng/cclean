@@ -1,6 +1,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use super::cache_folders::{browser_caches, editor_caches};
 use super::{ApprovalRule, Effect, Group, Target};
 use crate::roots::Roots;
 
@@ -14,7 +15,7 @@ const CARGO_TARGET_DIR: &str = "target";
 
 const TEMP_SKIP_CHILD_DIRS: &[&str] = &["claude", "opencode"];
 
-pub(super) const TARGETS: [Target; 12] = [
+pub(super) const TARGETS: [Target; 15] = [
     Target {
         id: "temp",
         group: Group::Clean,
@@ -53,6 +54,39 @@ pub(super) const TARGETS: [Target; 12] = [
         group: Group::Clean,
         title: "npm cache",
         why: "These are copies of downloaded code packages, and npm downloads them again when needed.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::Free,
+    },
+    Target {
+        id: "browser-cache",
+        group: Group::Clean,
+        title: "Browser caches",
+        why: "Browsers keep copies of web pages and pictures here and load them again when needed, while your logins, history and passwords stay.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::Free,
+    },
+    Target {
+        id: "editor-cache",
+        group: Group::Clean,
+        title: "Editor caches",
+        why: "Code editors keep prepared files and downloaded add-on installers here and make or download them again when needed.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::Free,
+    },
+    Target {
+        id: "pip-cache",
+        group: Group::Clean,
+        title: "pip cache",
+        why: "These are copies of downloaded Python packages, and pip downloads them again when needed.",
         effect: Effect::Changes,
         undo: false,
         admin: false,
@@ -164,6 +198,12 @@ pub enum Source {
         roots: Vec<PathBuf>,
         dir_name: &'static str,
     },
+    /// Several folders, each its own item: those that are there now.
+    Folders {
+        paths: Vec<PathBuf>,
+        /// How many places could not be looked into.
+        unreadable_dirs: u64,
+    },
     /// Not a folder, so it takes no space and is always there.
     Thing { name: &'static str },
 }
@@ -208,6 +248,12 @@ pub fn source(target: &Target, roots: &Roots) -> Option<Source> {
         }),
         "npm-cache" => Some(Source::Root {
             path: local.join("npm-cache"),
+            skip_child_dirs: &[],
+        }),
+        "browser-cache" => Some(browser_caches(local)),
+        "editor-cache" => Some(editor_caches(&roots.roaming_appdata)),
+        "pip-cache" => Some(Source::Root {
+            path: local.join("pip").join("cache"),
             skip_child_dirs: &[],
         }),
         "agent-browser" => Some(Source::Root {

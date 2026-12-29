@@ -2,7 +2,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use cclean::{ModelFile, ModelsReport, Roots, list_models};
+use shared_roots::roots;
 use tempfile::TempDir;
+
+#[path = "common/roots.rs"]
+mod shared_roots;
 
 struct Fixture {
     dir: TempDir,
@@ -18,11 +22,7 @@ impl Fixture {
         fs::create_dir_all(&user_profile).unwrap();
         Self {
             dir,
-            roots: Roots {
-                local_appdata,
-                user_profile,
-                processes: cclean::running_model_paths,
-            },
+            roots: roots(local_appdata, user_profile),
         }
     }
 

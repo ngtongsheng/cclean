@@ -136,6 +136,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let roots = Roots {
             local_appdata: dir.path().join("Local"),
+            roaming_appdata: dir.path().join("Roaming"),
             user_profile: dir.path().join("Profile"),
             processes: || Ok(Vec::new()),
         };

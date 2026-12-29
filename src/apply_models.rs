@@ -12,7 +12,7 @@ use crate::models::{
     paths_match,
 };
 use crate::roots::Roots;
-use crate::target::{AI_MODELS, Item, source, targets};
+use crate::target::{AI_MODELS, Item, Source, source, targets};
 
 pub(crate) struct ModelsOutcome {
     pub entries: Vec<RunItem>,
@@ -45,9 +45,10 @@ pub fn preview_models(
 fn catalog(roots: &Roots, items: &[Item]) -> ModelsReport {
     let folders: Vec<PathBuf> = targets()
         .filter(|target| items.iter().any(|item| item.target == target.id))
-        .filter_map(|target| match source(target, roots)? {
-            crate::target::Source::Root { path, .. } => Some(path),
-            crate::target::Source::Nested { .. } | crate::target::Source::Thing { .. } => None,
+        .flat_map(|target| match source(target, roots) {
+            Some(Source::Root { path, .. }) => vec![path],
+            Some(Source::Folders { paths, .. }) => paths,
+            Some(Source::Nested { .. } | Source::Thing { .. }) | None => Vec::new(),
         })
         .collect();
     let removed = ProtectedPaths::new(folders);

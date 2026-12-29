@@ -7,7 +7,11 @@ use cclean::{
     Consent, ItemResult, Place, ProtectedPaths, Roots, Run, RunItem, RunState, StateFolder,
     Workplace, apply, find_items, plan_hash, save_plan,
 };
+use shared_roots::roots;
 use tempfile::TempDir;
+
+#[path = "common/roots.rs"]
+mod shared_roots;
 
 struct Fixture {
     dir: TempDir,
@@ -23,11 +27,7 @@ impl Fixture {
         fs::create_dir_all(&user_profile).unwrap();
         Self {
             dir,
-            roots: Roots {
-                local_appdata,
-                user_profile,
-                processes: cclean::running_model_paths,
-            },
+            roots: roots(local_appdata, user_profile),
         }
     }
 
@@ -251,11 +251,7 @@ fn apply_refuses_candidates_inside_protected_path() {
     let user_profile = dir.path().join("UserProfile");
     let local_appdata = user_profile.join("vault").join("LocalAppData");
     fs::create_dir_all(&local_appdata).unwrap();
-    let roots = Roots {
-        local_appdata: local_appdata.clone(),
-        user_profile,
-        processes: cclean::running_model_paths,
-    };
+    let roots = roots(local_appdata.clone(), user_profile);
     let temp_file = write_file(&local_appdata, "Temp/a.tmp", 100);
     let nested_file = write_file(&local_appdata, "Temp/sub/b.tmp", 50);
 

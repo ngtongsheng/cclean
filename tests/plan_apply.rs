@@ -12,7 +12,11 @@ use cclean::{
     read_plan, read_run, save_plan,
 };
 use serde_json::{Value, json};
+use shared_roots::roots;
 use tempfile::TempDir;
+
+#[path = "common/roots.rs"]
+mod shared_roots;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -99,11 +103,7 @@ impl Home {
 }
 
 fn roots_in(home: &Path) -> Roots {
-    Roots {
-        local_appdata: home.join("Local"),
-        user_profile: home.join("Profile"),
-        processes: cclean::running_model_paths,
-    }
+    roots(home.join("Local"), home.join("Profile"))
 }
 
 /// Every file of these tests has 10 bytes.
@@ -671,4 +671,64 @@ mod in_use {
         }
         assert!(object.exists() && library.exists() && program.exists());
     }
+}
+
+#[test]
+fn run_empties_browser_caches_and_keeps_the_rest_of_the_profile() {
+    let home = Home::new();
+    let default = "Google/Chrome/User Data/Default";
+    let second = "Google/Chrome/User Data/Profile 2";
+    let zen = "zen/Profiles/2kv77bfj.Default (release)";
+    let cached = [
+        home.local(&format!("{default}/Cache/Cache_Data/a")),
+        home.local(&format!("{second}/GPUCache/a")),
+        home.local(&format!("{zen}/cache2/entries/a")),
+    ];
+    let kept: Vec<PathBuf> = [
+        "Network/Cookies",
+        "History",
+        "Login Data",
+        "Service Worker/CacheStorage/a",
+        "IndexedDB/a",
+        "AutofillAiModelCache/a",
+    ]
+    .iter()
+    .map(|name| home.local(&format!("{default}/{name}")))
+    .collect();
+
+    let plan = home.plan(&["browser-cache"]);
+    assert_eq!(plan.items.len(), 3);
+    let run = home.apply(&plan, Consent::FreeOnly);
+
+    assert_eq!(run.state, RunState::Done);
+    for file in cached {
+        assert!(!file.exists(), "{}", file.display());
+    }
+    for item in &plan.items {
+        assert!(item.path.is_dir(), "{}", item.path.display());
+        for file in &kept {
+            assert!(!file.starts_with(&item.path), "{}", file.display());
+        }
+    }
+    for file in kept {
+        assert!(file.exists(), "{}", file.display());
+    }
+}
+
+#[test]
+fn a_plan_edited_to_name_another_profile_folder_deletes_nothing() {
+    let home = Home::new();
+    let default = "Google/Chrome/User Data/Default";
+    let cached = home.local(&format!("{default}/Cache/a"));
+    let cookies = home.local(&format!("{default}/Network/Cookies"));
+    let plan = home.plan(&["browser-cache"]);
+    home.edit_plan(&plan, |saved| {
+        saved["items"][0]["path"] = json!(cookies.parent().unwrap());
+    });
+
+    let run = home.apply(&plan, Consent::FreeOnly);
+
+    assert_eq!(run.items[0].result, ItemResult::Skipped);
+    assert_eq!(run.freed_bytes, 0);
+    assert!(cookies.exists() && cached.exists());
 }

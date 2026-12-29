@@ -11,7 +11,11 @@ use cclean::{
     make_ticket, plan_hash, question_state, read_plan, save_plan, take_ticket, waiting_plans,
 };
 use serde_json::{Value, json};
+use shared_roots::roots;
 use tempfile::TempDir;
+
+#[path = "common/roots.rs"]
+mod shared_roots;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -25,9 +29,8 @@ impl Home {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let roots = Roots {
-            local_appdata: dir.path().join("Local"),
-            user_profile: dir.path().join("Profile"),
             processes: || Ok(Vec::new()),
+            ..roots(dir.path().join("Local"), dir.path().join("Profile"))
         };
         let state = StateFolder::new(dir.path());
         Self {
@@ -480,9 +483,8 @@ mod place {
             let dir = tempfile::tempdir().unwrap();
             let home = dir.path().join("a home with a long name");
             let roots = Roots {
-                local_appdata: home.join("Local"),
-                user_profile: home.join("Profile"),
                 processes: || Ok(Vec::new()),
+                ..roots(home.join("Local"), home.join("Profile"))
             };
             let appdata = home.join("Roaming");
             for folder in [&roots.local_appdata, &roots.user_profile, &appdata] {
@@ -572,9 +574,8 @@ mod place {
         let real = |name| PathBuf::from(env::var_os(name).unwrap());
         let profile = real("USERPROFILE");
         let roots = Roots {
-            local_appdata: real("LOCALAPPDATA"),
-            user_profile: profile.clone(),
             processes: || Ok(Vec::new()),
+            ..roots(real("LOCALAPPDATA"), profile.clone())
         };
         let appdata = real("APPDATA");
         for home in [profile.as_path(), profile.parent().unwrap()] {

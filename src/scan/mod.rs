@@ -38,6 +38,12 @@ enum Search {
         path: PathBuf,
         skip_child_dirs: &'static [&'static str],
     },
+    /// The folders of one target, so that it is reported as finished once.
+    Folders {
+        target: &'static Target,
+        paths: Vec<PathBuf>,
+        unreadable_dirs: u64,
+    },
     /// All nested targets together, so that the project folders are read once.
     Nested {
         roots: Vec<PathBuf>,
@@ -172,6 +178,14 @@ fn searches(roots: &Roots, ids: &[&str]) -> Vec<Search> {
                 path,
                 skip_child_dirs,
             }),
+            Some(Source::Folders {
+                paths,
+                unreadable_dirs,
+            }) if chosen => searches.push(Search::Folders {
+                target,
+                paths,
+                unreadable_dirs,
+            }),
             Some(Source::Nested { roots, dir_name }) => {
                 if chosen {
                     nested_roots.extend(roots);
@@ -207,26 +221,29 @@ impl Search {
                 path,
                 skip_child_dirs,
             } => {
-                let size = match fs::symlink_metadata(&path) {
-                    Ok(meta) if is_link(&meta) || !meta.is_dir() => Some(FolderSize::default()),
-                    Ok(_) => Some(walk::measure(&path, skip_child_dirs)),
-                    Err(err) if err.kind() == ErrorKind::NotFound => None,
-                    Err(_) => {
-                        return SearchResult {
-                            finished: vec![target],
-                            found: Vec::new(),
-                            skipped_dirs: 1,
-                        };
-                    }
-                };
+                let (found, skipped_dirs) = folder(target, path, skip_child_dirs);
                 SearchResult {
                     finished: vec![target],
-                    skipped_dirs: size.as_ref().map_or(0, |size| size.unreadable_dirs),
-                    found: size
-                        .map(|size| Found::without_model(target, path, size))
-                        .into_iter()
-                        .collect(),
+                    found: found.into_iter().collect(),
+                    skipped_dirs,
                 }
+            }
+            Self::Folders {
+                target,
+                paths,
+                unreadable_dirs,
+            } => {
+                let mut result = SearchResult {
+                    finished: vec![target],
+                    found: Vec::new(),
+                    skipped_dirs: unreadable_dirs,
+                };
+                for path in paths {
+                    let (found, skipped_dirs) = folder(target, path, &[]);
+                    result.found.extend(found);
+                    result.skipped_dirs += skipped_dirs;
+                }
+                result
             }
             Self::Nested { roots, names } => {
                 let (folders, unreadable_dirs) = walk::find_nested(&roots, &names);
@@ -259,6 +276,22 @@ impl Search {
             },
         }
     }
+}
+
+/// What is in the folder at `path`, when it is there, and how many folders could not be read.
+fn folder(
+    target: &'static Target,
+    path: PathBuf,
+    skip_child_dirs: &'static [&'static str],
+) -> (Option<Found>, u64) {
+    let size = match fs::symlink_metadata(&path) {
+        Ok(meta) if is_link(&meta) || !meta.is_dir() => FolderSize::default(),
+        Ok(_) => walk::measure(&path, skip_child_dirs),
+        Err(err) if err.kind() == ErrorKind::NotFound => return (None, 0),
+        Err(_) => return (None, 1),
+    };
+    let skipped_dirs = size.unreadable_dirs;
+    (Some(Found::without_model(target, path, size)), skipped_dirs)
 }
 
 fn models(target: &'static Target, roots: &Roots) -> SearchResult {

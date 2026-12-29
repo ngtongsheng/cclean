@@ -3,7 +3,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use cclean::{Approval, Findings, Item, Roots, find_items, listed_targets};
+use shared_roots::roots;
 use tempfile::TempDir;
+
+#[path = "common/roots.rs"]
+mod shared_roots;
 
 /// The findings of all targets, summed per target.
 struct Report {
@@ -32,16 +36,16 @@ impl Fixture {
         fs::create_dir_all(&user_profile).unwrap();
         Self {
             dir,
-            roots: Roots {
-                local_appdata,
-                user_profile,
-                processes: cclean::running_model_paths,
-            },
+            roots: roots(local_appdata, user_profile),
         }
     }
 
     fn write_local(&self, relative: &str, bytes: usize) -> PathBuf {
         write_file(&self.roots.local_appdata, relative, bytes)
+    }
+
+    fn write_roaming(&self, relative: &str, bytes: usize) -> PathBuf {
+        write_file(&self.roots.roaming_appdata, relative, bytes)
     }
 
     fn write_profile(&self, relative: &str, bytes: usize) -> PathBuf {
@@ -216,6 +220,9 @@ fn sizes_per_category() {
     fixture.write_local("CrashDumps/a.dmp", 200);
     fixture.write_local("NVIDIA/DXCache/x.bin", 300);
     fixture.write_local("npm-cache/n.bin", 400);
+    fixture.write_local("Google/Chrome/User Data/Default/Cache/c", 41);
+    fixture.write_roaming("Code/CachedData/e", 42);
+    fixture.write_local("pip/cache/w.whl", 43);
     fixture.write_profile(".agent-browser/bin/browser.exe", 500);
     fixture.write_profile(".cache/huggingface/h.bin", 600);
     fixture.write_profile(".cache/torch/t.bin", 700);
@@ -230,6 +237,9 @@ fn sizes_per_category() {
         ("crashdumps", 200),
         ("dxcache", 300),
         ("npm-cache", 400),
+        ("browser-cache", 41),
+        ("editor-cache", 42),
+        ("pip-cache", 43),
         ("agent-browser", 500),
         ("huggingface", 600),
         ("torch", 700),
@@ -461,4 +471,103 @@ fn total_bytes_is_sum_of_categories() {
         .sum();
     assert_eq!(sum, 110);
     assert_eq!(report.total_bytes, sum);
+}
+
+/// The items of `target` as paths below `base`, with their sizes.
+fn found_below(findings: &Findings, target: &str, base: &Path) -> Vec<(PathBuf, u64)> {
+    items(findings, target)
+        .iter()
+        .map(|item| {
+            let path = item.path.strip_prefix(base).unwrap().to_path_buf();
+            (path, item.bytes)
+        })
+        .collect()
+}
+
+#[test]
+fn each_browser_cache_folder_is_one_item() {
+    let fixture = Fixture::new();
+    let chrome = "Google/Chrome/User Data";
+    let zen = "zen/Profiles/2kv77bfj.Default (release)";
+    let caches = [
+        format!("{chrome}/Default/Cache"),
+        format!("{chrome}/Default/Code Cache"),
+        format!("{chrome}/Profile 1/Cache"),
+        format!("{chrome}/ShaderCache"),
+        "Microsoft/Edge/User Data/Guest Profile/GPUCache".to_owned(),
+        "Mozilla/Firefox/Profiles/abc.default/startupCache".to_owned(),
+        format!("{zen}/cache2"),
+    ];
+    for (bytes, folder) in (1..).zip(&caches) {
+        fixture.write_local(&format!("{folder}/sub/file"), bytes);
+    }
+    for kept in [
+        format!("{chrome}/Default/Network/Cookies"),
+        format!("{chrome}/Default/AutofillAiModelCache/a"),
+        format!("{chrome}/Snapshots/Default/Cache/a"),
+        format!("{zen}/storage/a"),
+    ] {
+        fixture.write_local(&kept, 100);
+    }
+
+    let findings = find_items(&fixture.roots, &["browser-cache"], now(), |_| {});
+
+    let mut expected: Vec<(PathBuf, u64)> = caches.iter().map(PathBuf::from).zip(1..).collect();
+    expected.sort();
+    let found = found_below(&findings, "browser-cache", &fixture.roots.local_appdata);
+    assert_eq!(found, expected);
+    assert!(
+        items(&findings, "browser-cache")
+            .iter()
+            .all(|item| item.approval == Approval::Free)
+    );
+}
+
+#[test]
+fn each_editor_cache_folder_is_one_item() {
+    let fixture = Fixture::new();
+    fixture.write_roaming("Code - Insiders/CachedExtensionVSIXs/a.vsix", 5);
+    fixture.write_roaming("Cursor/Code Cache/js/a", 7);
+    fixture.write_roaming("Cursor/User/settings.json", 100);
+    fixture.write_roaming("Zed/Cache/a", 100);
+
+    let findings = find_items(&fixture.roots, &["editor-cache"], now(), |_| {});
+
+    assert_eq!(
+        found_below(&findings, "editor-cache", &fixture.roots.roaming_appdata),
+        [
+            (PathBuf::from("Code - Insiders/CachedExtensionVSIXs"), 5),
+            (PathBuf::from("Cursor/Code Cache"), 7),
+        ]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_junction_on_the_way_to_a_cache_is_passed_over() {
+    let fixture = Fixture::new();
+    let outside = fixture.dir.path().join("outside");
+    write_file(&outside, "Cache/a", 10);
+    write_file(&outside, "Default/Cache/a", 10);
+    let local = &fixture.roots.local_appdata;
+    let chrome = local.join("Google/Chrome/User Data");
+    fs::create_dir_all(chrome.join("Default")).unwrap();
+    fs::create_dir_all(local.join("Vivaldi")).unwrap();
+    // A profile folder, a cache folder and the folder of all profiles.
+    let links = [
+        chrome.join("Profile 1"),
+        chrome.join("Default").join("Cache"),
+        local.join("Vivaldi").join("User Data"),
+    ];
+    create_junction(&links[0], &outside);
+    create_junction(&links[1], &outside.join("Cache"));
+    create_junction(&links[2], &outside);
+
+    let findings = find_items(&fixture.roots, &["browser-cache"], now(), |_| {});
+
+    assert_eq!(findings.items, []);
+    assert_eq!(findings.skipped_dirs, 0);
+    for link in links {
+        fs::remove_dir(link).unwrap();
+    }
 }

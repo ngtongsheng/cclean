@@ -4,9 +4,13 @@ use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
 use cclean::{
-    Consent, Place, ProtectedPaths, Roots, RunState, StateFolder, Workplace, apply, find_items,
-    plan_hash, save_plan,
+    Consent, Place, ProtectedPaths, RunState, StateFolder, Workplace, apply, find_items, plan_hash,
+    save_plan,
 };
+use shared_roots::roots;
+
+#[path = "common/roots.rs"]
+mod shared_roots;
 
 fn write_file(base: &Path, relative: &str, bytes: usize) {
     let path = base.join(relative);
@@ -17,11 +21,10 @@ fn write_file(base: &Path, relative: &str, bytes: usize) {
 #[test]
 fn only_cargo_output_counts_as_a_target_dir() {
     let dir = tempfile::tempdir().unwrap();
-    let roots = Roots {
-        local_appdata: dir.path().join("LocalAppData"),
-        user_profile: dir.path().join("UserProfile"),
-        processes: cclean::running_model_paths,
-    };
+    let roots = roots(
+        dir.path().join("LocalAppData"),
+        dir.path().join("UserProfile"),
+    );
     let projects = roots.user_profile.join("projects");
     write_file(&projects, "crate/Cargo.toml", 0);
     write_file(&projects, "crate/target/out", 10);

@@ -16,8 +16,10 @@ pub fn run(json: bool) -> Result<(), CliError> {
     if json {
         return output::json(&list);
     }
+    let longest = list.targets.iter().map(|target| target.id.len()).max();
+    let width = longest.unwrap_or_default() + 2;
     for target in list.targets {
-        output::line(&format!("{:<15}{}", target.id, target.title))?;
+        output::line(&format!("{:<width$}{}", target.id, target.title))?;
     }
     Ok(())
 }

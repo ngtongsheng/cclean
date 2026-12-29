@@ -1,0 +1,15 @@
+//! The one way tests build `Roots` by hand, so that a new folder is added here only.
+
+use std::path::PathBuf;
+
+use cclean::Roots;
+
+/// Roaming app data lies beside local app data, as `AppData`.
+pub fn roots(local_appdata: PathBuf, user_profile: PathBuf) -> Roots {
+    Roots {
+        roaming_appdata: local_appdata.with_file_name("AppData"),
+        local_appdata,
+        user_profile,
+        processes: cclean::running_model_paths,
+    }
+}

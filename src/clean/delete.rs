@@ -109,6 +109,16 @@ pub(crate) fn delete_target(
             path,
             skip_child_dirs,
         }) => delete_root_children(&path, skip_child_dirs, deletion),
+        // A planned path counts only when the target lists that folder now.
+        Some(Source::Folders { paths, .. }) => {
+            for path in planned_paths {
+                if paths.contains(path) {
+                    delete_root_children(path, &[], deletion);
+                } else if !is_gone(path) {
+                    deletion.refuse(path, "not a cache folder of this target");
+                }
+            }
+        }
         Some(Source::Nested {
             roots: search_roots,
             dir_name,

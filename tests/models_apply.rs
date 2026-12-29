@@ -10,7 +10,11 @@ use cclean::{
     Consent, ItemResult, Place, Plan, ProcessError, ProtectedPaths, Roots, Run, RunItem, RunState,
     StateFolder, Workplace, apply, find_items, plan_hash, preview_models, read_run, save_plan,
 };
+use shared_roots::roots;
 use tempfile::TempDir;
+
+#[path = "common/roots.rs"]
+mod shared_roots;
 
 const LAUNCHER: &[u8] = b"@echo off\r\nllama-server.exe --model Name.basalt\r\n";
 
@@ -23,11 +27,7 @@ struct Home {
 impl Home {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let roots = Roots {
-            local_appdata: dir.path().join("Local"),
-            user_profile: dir.path().join("Profile"),
-            processes: cclean::running_model_paths,
-        };
+        let roots = roots(dir.path().join("Local"), dir.path().join("Profile"));
         fs::create_dir_all(&roots.local_appdata).unwrap();
         fs::create_dir_all(&roots.user_profile).unwrap();
         let state = StateFolder::new(&dir.path().join("cclean"));
