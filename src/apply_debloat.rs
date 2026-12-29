@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::debloat::{
     Kept, Package, Packages, Setting, SettingChange, SettingsRegistry, StoreApp, changes,
-    check_put_back, check_restorable, is_changed, package_of, put_back, setting, store_app,
+    check_restorable, is_changed, package_of, put_back, setting, still_to_write, store_app,
     turn_off,
 };
 use crate::history::{ChangedSetting, ItemResult, RemovedStoreApp, Run, RunItem};
@@ -42,7 +42,12 @@ pub(crate) fn apply_debloat(
                 } else {
                     turn_off(setting, registry, &values)
                 };
-                changed_something |= is_changed(setting, registry, &values);
+                let changed = is_changed(setting, registry, &values);
+                changed_something |= changed;
+                // A record of nothing would let an undo revert what someone else did.
+                if outcome.is_err() && !changed {
+                    run.changed_settings.pop();
+                }
                 match outcome {
                     Ok(()) => (ItemResult::Done, None),
                     Err(why) => (ItemResult::Failed, Some(why)),
@@ -146,10 +151,11 @@ pub(crate) fn prepare_admin_items(
             Ok(values) => {
                 run.changed_settings.push(ChangedSetting {
                     target: setting.id.to_owned(),
-                    values,
+                    values: values.clone(),
                 });
                 ready.push(Item {
                     path: PathBuf::from(setting.title),
+                    change: values,
                     ..planned
                 });
             }
@@ -158,6 +164,28 @@ pub(crate) fn prepare_admin_items(
         save(run)?;
     }
     Ok(ready)
+}
+
+/// Drops the records of the settings that the copy with admin rights neither did nor changed. It
+/// has ended by now.
+pub(crate) fn drop_unchanged_records(
+    registry: &SettingsRegistry,
+    items: &[Item],
+    entries: &[RunItem],
+    run: &mut Run,
+) {
+    for item in items {
+        let Some(setting) = setting(&item.target) else {
+            continue;
+        };
+        let done = entries
+            .iter()
+            .any(|entry| entry.target == item.target && entry.result == ItemResult::Done);
+        if !done && !is_changed(setting, registry, &item.change) {
+            run.changed_settings
+                .retain(|changed| changed.target != item.target);
+        }
+    }
 }
 
 /// Whether the copy with admin rights changed one of the settings that `prepare_admin_items`
@@ -200,26 +228,28 @@ fn still_as_planned(
     Err((ItemResult::Skipped, why.to_owned()))
 }
 
-/// The same for an undo: one value that cannot go back keeps the whole setting as it is.
+/// The same for an undo. A value that is back already is left out; one that cannot go back keeps
+/// the whole setting as it is.
 fn still_to_put_back(
     setting: &'static Setting,
     registry: &SettingsRegistry,
     planned: &Item,
 ) -> Result<Vec<SettingChange>, (ItemResult, String)> {
-    for change in &planned.change {
-        check_put_back(setting, registry, change).map_err(|kept| {
-            let result = match kept {
-                Kept::IsBack | Kept::Changed => ItemResult::Skipped,
-                Kept::Unknown | Kept::NotAllowed | Kept::Unreadable(_) => ItemResult::Failed,
-            };
-            (result, kept.to_string())
-        })?;
-    }
     if planned.change.is_empty() {
         return Err((
             ItemResult::Failed,
             "The plan names no value of it.".to_owned(),
         ));
     }
-    Ok(planned.change.clone())
+    let to_write = still_to_write(setting, registry, &planned.change).map_err(|kept| {
+        let result = match kept {
+            Kept::IsBack | Kept::Changed => ItemResult::Skipped,
+            Kept::Unknown | Kept::NotAllowed | Kept::Unreadable(_) => ItemResult::Failed,
+        };
+        (result, kept.to_string())
+    })?;
+    Ok(to_write
+        .into_iter()
+        .map(|(_, change)| change.clone())
+        .collect())
 }

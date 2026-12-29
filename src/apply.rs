@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use crate::apply_apps::apply_apps;
 use crate::apply_autostart::apply_autostart;
 use crate::apply_debloat::{
-    apply_debloat, changed_by_copy, prepare_admin_items, remove_store_apps,
+    apply_debloat, changed_by_copy, drop_unchanged_records, prepare_admin_items, remove_store_apps,
 };
 use crate::apply_models::apply_models;
 use crate::approve::Place;
@@ -306,6 +306,7 @@ pub fn apply(
             .any(|e| e.result == ItemResult::Done || e.freed_bytes > 0)
             || changed_by_copy(&settings, &admin);
         run.freed_bytes += entries.iter().map(|e| e.freed_bytes).sum::<u64>();
+        drop_unchanged_records(&settings, &admin, &entries, &mut run);
         run.items.extend(entries);
         save_run(state, &run)?;
         on_saved(&run);

@@ -12,7 +12,7 @@ use std::io;
 pub use change::{SettingChange, changes};
 pub(crate) use change::{check_restorable, is_changed, turn_off, turn_off_as_admin};
 pub use packages::{Package, Packages, package_of};
-pub(crate) use put_back::{Kept, check_put_back, put_back};
+pub(crate) use put_back::{Kept, check_put_back, put_back, still_to_write};
 pub use registry::{OldValue, SettingsRegistry};
 pub use settings::{Hive, SETTINGS, Setting, Topic, Value};
 pub use store_apps::{STORE_APPS, StoreApp, store_app};

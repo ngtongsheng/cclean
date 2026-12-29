@@ -268,6 +268,46 @@ fn admin_settings_go_back_through_the_copy() {
 }
 
 #[test]
+fn an_undo_names_only_what_it_put_back() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let run = turn_off(&home, &["advertising-id", "diagnostic-data"]);
+    stand_in(&home, "diagnostic-data.txt", "Declined.");
+    let (_, undone) = yes(&home, &["undo", &run]);
+    assert_eq!(undone["state"], "partial", "{undone}");
+
+    let message = usage_error(&home, &["undo", undone["run"].as_str().unwrap()]);
+
+    assert!(
+        message.contains("`cclean debloat advertising-id`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_value_that_is_back_already_does_not_keep_the_others() {
+    let home = Home::new();
+    let _key = TestApps::new(&home);
+    let run = turn_off(&home, &["suggested-apps"]);
+    let plan = plan_undo(&home, &run);
+    let first = &values("suggested-apps")[0];
+    RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey(key_of(&home, first))
+        .unwrap()
+        .0
+        .delete_value(first.name)
+        .unwrap();
+
+    let (_, undone) = yes(&home, &["apply", &plan]);
+
+    assert_eq!(undone["state"], "done", "{undone}");
+    assert_eq!(undone["items"][0]["result"], "done");
+    let saved = undone["changed_settings"][0]["values"].as_array().unwrap();
+    assert_eq!(saved.len(), 2, "{undone}");
+    assert_eq!(numbers(&home, "suggested-apps"), [None; 3]);
+}
+
+#[test]
 fn an_edited_run_puts_nothing_else_back() {
     let home = Home::new();
     let _key = TestApps::new(&home);
@@ -391,7 +431,16 @@ fn the_copy_itself_refuses_an_edited_undo() {
     let said = run_copy(&home, &plan, "admin-test");
     assert_eq!(said["result"], "failed", "{said}");
 
+    // A change that is done already does not stop the next one.
     let plan = plan_undo(&home, &run);
+    edit(&home, "plans", &plan, |plan| {
+        let mut back = plan["items"][0]["change"][0].clone();
+        back["to"] = value!(1);
+        plan["items"][0]["change"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, back);
+    });
     let said = run_copy(&home, &plan, "diagnostic-data");
     assert_eq!(said["result"], "done", "{said}");
     assert_eq!(numbers(&home, "diagnostic-data"), [None]);

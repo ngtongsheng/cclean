@@ -183,7 +183,7 @@ What is off or not installed gets no item and is no error. When nothing is left,
 ```
 
 ### Changed settings and removed Store apps
-A run that changed settings has `changed_settings`, and one that removed Store apps `removed_store_apps`. Both are saved before the first change, so an interrupted run can be undone. An entry is there also when its change failed.
+A run that changed settings has `changed_settings`, and one that removed Store apps `removed_store_apps`. Both are saved before the first change, so an interrupted run can be undone. A setting whose change failed stays there only when a part of it was changed.
 
 ```json
 {"run":"r9","plan":"p12","state":"done","started_at_ms":1798524576940,"ended_at_ms":1798524576980,"freed_bytes":0,"items":[{"target":"advertising-id","path":"Advertising id for apps","result":"done","freed_bytes":0,"error":null},{"target":"phone-link","path":"Phone Link","result":"done","freed_bytes":0,"error":null},{"target":"diagnostic-data","path":"Optional diagnostic data","result":"done","freed_bytes":0,"error":null}],"changed_settings":[{"target":"advertising-id","values":[{"key":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo","name":"Enabled","from":1,"to":0}]},{"target":"diagnostic-data","values":[{"key":"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection","name":"AllowTelemetry","from":3,"to":1}]}],"removed_store_apps":[{"target":"phone-link","family":"Microsoft.YourPhone_8wekyb3d8bbwe","package":"Microsoft.YourPhone_1.0.0.0_x64__8wekyb3d8bbwe"}]}

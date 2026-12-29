@@ -58,22 +58,38 @@ pub(crate) fn check_put_back(
     }
 }
 
-/// Checks all `changes`, and only when each can be done writes them and looks whether Windows kept
-/// them. The copy with admin rights uses it too. An error is a sentence for a person.
+/// The `changes` that are still to be written, each with its compiled value. One whose value is back
+/// already is left out; any other reason to keep one keeps them all.
+pub(crate) fn still_to_write<'a>(
+    setting: &'static Setting,
+    registry: &SettingsRegistry,
+    changes: &'a [SettingChange],
+) -> Result<Vec<(&'static Value, &'a SettingChange)>, Kept> {
+    let mut to_write = Vec::new();
+    for change in changes {
+        match check_put_back(setting, registry, change) {
+            Ok(value) => to_write.push((value, change)),
+            Err(Kept::IsBack) => {}
+            Err(kept) => return Err(kept),
+        }
+    }
+    match (to_write.is_empty(), changes.is_empty()) {
+        (false, _) => Ok(to_write),
+        (true, false) => Err(Kept::IsBack),
+        (true, true) => Err(Kept::Unknown),
+    }
+}
+
+/// Checks all `changes`, and only when none is in the way writes them and looks whether Windows
+/// kept them. The copy with admin rights uses it too. An error is a sentence for a person.
 pub(crate) fn put_back(
     setting: &'static Setting,
     registry: &SettingsRegistry,
     changes: &[SettingChange],
 ) -> Result<(), String> {
-    let values = changes
-        .iter()
-        .map(|change| check_put_back(setting, registry, change).map(|value| (value, &change.to)))
-        .collect::<Result<Vec<_>, Kept>>()
-        .map_err(|kept| kept.to_string())?;
-    if values.is_empty() {
-        return Err(Kept::Unknown.to_string());
-    }
-    for (value, old) in values {
+    let to_write = still_to_write(setting, registry, changes).map_err(|kept| kept.to_string())?;
+    for (value, change) in to_write {
+        let old = &change.to;
         let place = full_name(value);
         registry
             .write_back(value, old)

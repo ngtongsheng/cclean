@@ -27,7 +27,6 @@ use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_ALL_ACCESS, REG_OPTION_VOLATILE};
 
 const ADVERTISING: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo";
-const RULES: &str = r"HKCU\Software\Microsoft\Siuf\Rules";
 
 /// The path of `value` in the registry of the test home.
 fn key_of(home: &Home, value: &Value) -> String {
@@ -483,12 +482,10 @@ fn a_write_that_fails_is_told_and_the_old_values_are_saved() {
     assert_eq!(run["items"][1]["result"], "failed");
     let error = run["items"][1]["error"].as_str().unwrap();
     assert!(error.contains("could not be written"), "{error}");
-    let old = &run["changed_settings"][1];
-    assert_eq!(old["target"], "feedback-questions");
-    assert_eq!(
-        old["values"][0],
-        value!({"key": RULES, "name": "NumberOfSIUFInPeriod", "from": null, "to": 0})
-    );
+    // Nothing of it was written, so there is nothing to undo.
+    let saved = run["changed_settings"].as_array().unwrap();
+    assert_eq!(saved.len(), 1, "{run}");
+    assert_eq!(saved[0]["target"], "advertising-id");
     assert_eq!(numbers(&home, "advertising-id"), [Some(0)]);
 
     let run = yes(&home, &plan(&home, &["feedback-questions"]));
@@ -668,7 +665,7 @@ fn an_admin_value_that_could_not_be_put_back_fails_and_stays() {
 }
 
 #[test]
-fn an_admin_setting_that_fails_keeps_its_old_value_in_the_run() {
+fn an_admin_setting_that_fails_and_changes_nothing_is_not_undone() {
     let home = Home::new();
     let _key = TestApps::new(&home);
     set(&home, &values("recall")[0], &0_u32);
@@ -682,10 +679,21 @@ fn an_admin_setting_that_fails_keeps_its_old_value_in_the_run() {
     assert_eq!(run["items"][0]["result"], "failed");
     assert_eq!(run["items"][0]["error"], "Declined.");
     assert_eq!(run["items"][1]["result"], "done");
-    assert_eq!(run["changed_settings"][0]["target"], "recall");
-    assert_eq!(run["changed_settings"][0]["values"][0]["from"], 0);
+    let saved = run["changed_settings"].as_array().unwrap();
+    assert_eq!(saved.len(), 1, "{run}");
+    assert_eq!(saved[0]["target"], "web-search");
     assert_eq!(numbers(&home, "recall"), [Some(0)]);
     assert_eq!(numbers(&home, "web-search"), [Some(1)]);
+
+    // Someone else turns it off, and the undo of the run leaves that alone.
+    set(&home, &values("recall")[0], &1_u32);
+    let undo = json(
+        &home.run(&["plan", "undo", run["run"].as_str().unwrap(), "--json"]),
+        0,
+    );
+    let items = undo["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{undo}");
+    assert_eq!(items[0]["target"], "web-search");
 }
 
 #[test]
@@ -708,9 +716,9 @@ fn an_admin_setting_that_changed_after_the_plan_is_left_out() {
     assert_eq!(numbers(&home, "web-search"), [Some(1)]);
 }
 
-/// The old values are in the run before the copy is started, and stay there without it.
+/// The old values are in the run before the copy is started, and go when it did nothing.
 #[test]
-fn without_admin_rights_the_old_values_are_saved_and_nothing_changes() {
+fn without_admin_rights_nothing_changes_and_nothing_stays_saved() {
     let home = Home::new();
     let _key = TestApps::new(&home);
     let plan = plan(&home, &["recall"]);
@@ -741,7 +749,7 @@ fn without_admin_rights_the_old_values_are_saved_and_nothing_changes() {
     assert_eq!(run.items.len(), 1);
     let error = run.items[0].error.as_deref().unwrap();
     assert!(error.contains("no admin rights"), "{error}");
-    assert_eq!(run.changed_settings[0].target, "recall");
+    assert!(run.changed_settings.is_empty());
     assert_eq!(numbers(&home, "recall"), [None]);
 }
 

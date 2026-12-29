@@ -115,17 +115,7 @@ pub fn find_undo(
         return Err(UndoError::GoingOn { run: id });
     }
     if run.undo_of.is_some() {
-        let installed = run
-            .items
-            .iter()
-            .filter(|item| item.result == ItemResult::Done)
-            .filter_map(|item| store_app(&item.target).map(|app| app.id));
-        let debloat = run
-            .changed_settings
-            .iter()
-            .filter_map(|changed| setting(&changed.target).map(|setting| setting.id))
-            .chain(installed)
-            .collect();
+        let debloat = put_back_by(&run);
         let changed_something = run.items.iter().any(|item| item.result == ItemResult::Done);
         return Err(UndoError::IsUndo {
             run: id,
@@ -169,6 +159,23 @@ pub fn find_undo(
     } else {
         UndoError::NothingLeft { run: id, left }
     })
+}
+
+/// The settings and Store apps that an undo run put back, also a setting that it put back in part.
+/// A record without an entry is of a run that was cut off, which may not have written it.
+fn put_back_by(run: &Run) -> Vec<&'static str> {
+    let has_record = |target: &str| run.changed_settings.iter().any(|c| c.target == target);
+    let settings = run
+        .items
+        .iter()
+        .filter(|item| item.result == ItemResult::Done || has_record(&item.target))
+        .filter_map(|item| setting(&item.target).map(|setting| setting.id));
+    let installed = run
+        .items
+        .iter()
+        .filter(|item| item.result == ItemResult::Done)
+        .filter_map(|item| store_app(&item.target).map(|app| app.id));
+    settings.chain(installed).collect()
 }
 
 /// Whether the run deleted or removed what this entry is about.
