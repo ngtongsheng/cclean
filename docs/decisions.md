@@ -205,9 +205,9 @@ Why: a folder with source files must never be taken for build output.
 Rejected: a `package.json` next to it as the only proof.
 
 ## 2026-12-29 · What an old installer is
-A file directly in Downloads, 30 or more days old by the later of its created and changed time: an install package, or an `.exe` with `setup` or `install` in its name. Deleted for good.
+A file directly in Downloads, 30 or more days old by the later of its created and changed time: an install package, or an `.exe` with `setup` or `install` in its name, but not `uninstall`. Deleted for good.
 
-Why: these are the files that are safe to call installers, and the Recycle Bin would free nothing.
+Why: these are the files that are safe to call installers, an uninstaller removes something instead, and the Recycle Bin would free nothing.
 Rejected: every `.exe`; `.zip` and `.iso`; subfolders.
 
 ## 2026-12-29 · `--item` narrows old installers
@@ -223,7 +223,7 @@ Why: the yes was for what was shown.
 Rejected: deleting files in `$Recycle.Bin` directly.
 
 ## 2026-12-29 · The update cache job stops no service
-It empties `SoftwareDistribution\Download`, leaves files in use and refuses while Windows waits for a restart. The elevated copy protects nothing inside that one folder, which it finds itself.
+It empties `SoftwareDistribution\Download`, leaves files in use and files newer than the plan (a plan time that is missing or in the future deletes nothing) and refuses while Windows waits for a restart. The elevated copy protects nothing inside that one folder, which it finds itself.
 
 Why: the files may be needed for a pending update, and Windows services stay alone.
 Rejected: stopping `wuauserv`.

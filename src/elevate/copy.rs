@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use super::{GO_ON, jobs};
 use crate::approve::Place;
@@ -100,12 +100,12 @@ pub fn carry_out(order: &Order, place: &Place, state: &StateFolder) -> Result<()
             "CCLEAN_HOME is set, so nothing runs with admin rights".to_owned(),
         ));
     }
-    check_agreed(order, state)?;
+    let made = check_agreed(order, state)?;
     let mut normal = connect(order).map_err(|err| {
         CopyError::Refused(format!("the cclean that asked for this is gone: {err}"))
     })?;
     for id in &order.ids {
-        let mut line = serde_json::to_vec(&jobs::run(id, place))
+        let mut line = serde_json::to_vec(&jobs::run(id, place, made))
             .map_err(|err| CopyError::Refused(err.to_string()))?;
         line.push(b'\n');
         // Nobody would hear of the next job.
@@ -116,8 +116,9 @@ pub fn carry_out(order: &Order, place: &Place, state: &StateFolder) -> Result<()
     Ok(())
 }
 
-/// A person said yes to exactly these targets, and the run after that yes goes on now.
-fn check_agreed(order: &Order, state: &StateFolder) -> Result<(), CopyError> {
+/// A person said yes to exactly these targets, and the run after that yes goes on now. Returns
+/// when their plan was made, from the plan that has the given hash.
+fn check_agreed(order: &Order, state: &StateFolder) -> Result<Option<SystemTime>, CopyError> {
     let refused = |why: &str| Err(CopyError::Refused(why.to_owned()));
     let Some(plan) = find_plan(state, &order.plan_hash)? else {
         return refused("this account has no such plan");
@@ -141,7 +142,7 @@ fn check_agreed(order: &Order, state: &StateFolder) -> Result<(), CopyError> {
     if planned != order.ids.iter().map(String::as_str).collect() {
         return refused("the plan has other targets that need admin rights");
     }
-    Ok(())
+    Ok(plan.made_at())
 }
 
 fn find_plan(state: &StateFolder, hash: &str) -> Result<Option<Plan>, StateError> {

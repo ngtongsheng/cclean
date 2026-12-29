@@ -68,7 +68,7 @@ Everything else in a profile stays: cookies, history, passwords and website stor
 What proves a part complete is deleted before the part. A crate folder loses `.cargo-ok` first and stays when that cannot be deleted. The `archive-v*` folders of uv go last, and stay (`skipped`) when anything else in the cache stayed. The index and `git` folders of Cargo are not touched.
 
 ### Old installers
-A file directly in Downloads (not in a subfolder) of type `.msi`, `.msix`, `.msixbundle`, `.appx`, `.appxbundle`, or `.exe` with `setup` or `install` in its name, whose created and changed times are both 30 or more days old. Downloads is where Windows says it is. A Downloads folder that is a link gives no item.
+A file directly in Downloads (not in a subfolder) of type `.msi`, `.msix`, `.msixbundle`, `.appx`, `.appxbundle`, or `.exe` with `setup` or `install` in its name and without `uninstall` in it, whose created and changed times are both 30 or more days old. Downloads is where Windows says it is. A Downloads folder that is a link gives no item.
 
 `--item <path>` (repeatable) takes only those files of `old-installers`; without it all of them are taken. It needs the target to be named. A path that `check old-installers` does not list is a usage error.
 
@@ -150,6 +150,7 @@ When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin and no
 - A build folder (`target`, `node_modules`, `.next`, `.venv`, `dist`, `build`) goes as a whole or not at all: if something in it changed after the plan, is in use or is protected, all of it stays.
 - A model changed after the plan is `skipped`. A model that a running program was started with is never deleted.
 - An old installer changed after the plan is `skipped`.
+- In the update cache a file newer than the plan stays without a word. When the time of the plan is missing or in the future, nothing there is deleted and the item is `failed`.
 - Protected, in code: `vault`, `.ssh`, `Pictures`, `Documents` and `Desktop` in the user profile, the Windows folder, `Windows.old` and both Program Files folders. Links and junctions are never followed or deleted. Two targets reach further: the admin job of `windows-update-cache` deletes in that one folder of Windows, and emptying the Recycle Bin removes what is in it wherever it came from, links as links.
 - `freed_bytes` counts only files that are gone after their delete.
 

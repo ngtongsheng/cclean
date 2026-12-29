@@ -15,6 +15,9 @@ const PACKAGES: &[&str] = &["msi", "msix", "msixbundle", "appx", "appxbundle"];
 /// A program counts only when its name says that it installs.
 const PROGRAM_NAMES: &[&str] = &["setup", "install"];
 
+/// It holds "install", and such a program removes something.
+const NOT_A_PROGRAM_NAME: &str = "uninstall";
+
 fn is_installer_name(path: &Path) -> bool {
     let lower = |part: Option<&std::ffi::OsStr>| {
         part.map(|part| part.to_string_lossy().to_ascii_lowercase())
@@ -23,8 +26,10 @@ fn is_installer_name(path: &Path) -> bool {
         return false;
     };
     if kind == "exe" {
-        return lower(path.file_stem())
-            .is_some_and(|name| PROGRAM_NAMES.iter().any(|part| name.contains(part)));
+        return lower(path.file_stem()).is_some_and(|name| {
+            !name.contains(NOT_A_PROGRAM_NAME)
+                && PROGRAM_NAMES.iter().any(|part| name.contains(part))
+        });
     }
     PACKAGES.contains(&kind.as_str())
 }

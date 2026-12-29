@@ -1,7 +1,9 @@
-//! What each admin target does. A job takes nothing from a plan, an argument or a file: every path,
-//! command and registry key is written here or read from a place that only an admin can change.
+//! What each admin target does. A job takes no path, command or registry key from a plan, an
+//! argument or a file: each is written here or read from a place that only an admin can change.
+//! It gets the time of the plan, which can only keep files.
 
 use std::fs;
+use std::time::SystemTime;
 
 use super::{JobReport, update_cache};
 use crate::approve::Place;
@@ -9,7 +11,7 @@ use crate::history::ItemResult;
 use crate::target::{ADMIN_TEST, UPDATE_CACHE};
 
 /// An error is a sentence that says why nothing was done.
-type Job = fn() -> Result<Cleared, String>;
+type Job = fn(Option<SystemTime>) -> Result<Cleared, String>;
 
 /// What a job did.
 #[derive(Debug, Default)]
@@ -56,9 +58,13 @@ fn job(id: &str) -> Option<Job> {
     }
 }
 
-pub(super) fn run(id: &str, place: &Place) -> JobReport {
+/// `made` is when the plan was made, `None` when it does not say.
+pub(super) fn run(id: &str, place: &Place, made: Option<SystemTime>) -> JobReport {
     let done = match place {
-        Place::Pc => job(id).map_or_else(|| Err("cclean has no job for this.".to_owned()), |j| j()),
+        Place::Pc => job(id).map_or_else(
+            || Err("cclean has no job for this.".to_owned()),
+            |job| job(made),
+        ),
         Place::TestHome(home) => {
             let stand_in = home.join("stand-ins").join(format!("{id}.txt"));
             match fs::read_to_string(&stand_in) {
@@ -83,7 +89,7 @@ pub(super) fn run(id: &str, place: &Place) -> JobReport {
 
 /// Only an admin can open this key for writing. Nothing is written.
 #[cfg(windows)]
-fn open_software_key() -> Result<Cleared, String> {
+fn open_software_key(_made: Option<SystemTime>) -> Result<Cleared, String> {
     use winreg::RegKey;
     use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_WRITE};
 
@@ -94,7 +100,7 @@ fn open_software_key() -> Result<Cleared, String> {
 }
 
 #[cfg(not(windows))]
-fn open_software_key() -> Result<Cleared, String> {
+fn open_software_key(_made: Option<SystemTime>) -> Result<Cleared, String> {
     Err("This works only on Windows.".to_owned())
 }
 
@@ -156,7 +162,7 @@ mod tests {
             return;
         }
 
-        let report = run(ADMIN_TEST, &Place::Pc);
+        let report = run(ADMIN_TEST, &Place::Pc, None);
 
         assert_eq!(report.result, ItemResult::Failed);
         assert!(report.error.unwrap().contains(r"HKLM\SOFTWARE"));

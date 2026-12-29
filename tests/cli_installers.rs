@@ -53,6 +53,8 @@ fn only_old_installers_directly_in_downloads_are_found() {
         "tool-installer.EXE",
         "x.msi",
         "rufus.exe",
+        "uninstall-helper.exe",
+        "Setup-UNINSTALL.exe",
         "notes.zip",
         "sub/z.msi",
     ] {
