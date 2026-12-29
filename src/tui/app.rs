@@ -1,46 +1,89 @@
 //! What the app shows and what a key does to it. Nothing here touches the terminal.
 
+use std::sync::Arc;
+
 use cclean::Disk;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use super::jobs::Answer;
+use super::clean::Clean;
+use super::jobs::{self, Answer, Work};
 use super::look::{self, Look};
-use super::menu::{self, Row};
+use super::menu::{self, Opens, Row};
 use crate::cli::output::human_bytes;
+use crate::cli::session::Session;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Screen {
-    Menu { marked: usize },
+enum Screen {
+    Clean(Clean),
+}
+
+/// A screen on top of the menu.
+struct Opened {
+    /// Tells its answers from those of a screen that was left.
+    reading: u64,
+    screen: Screen,
 }
 
 pub struct App {
     pub quit: bool,
     rows: &'static [Row],
     look: Look,
-    /// The screens that were opened, the one shown last. The menu at the bottom stays.
-    screens: Vec<Screen>,
+    session: Arc<Session>,
+    /// The marked row of the menu.
+    marked: usize,
+    /// The screens that were opened, the one shown last. Below them is the menu.
+    screens: Vec<Opened>,
+    readings: u64,
+    /// What is to run in threads of its own.
+    work: Vec<Work>,
     drive: Option<(String, Disk)>,
     /// Whether the last frame had room only for the request for a larger window.
     small: bool,
 }
 
 impl App {
-    pub fn new(rows: &'static [Row], look: Look) -> Self {
+    pub fn new(rows: &'static [Row], look: Look, session: Arc<Session>) -> Self {
+        let of_drive = Arc::clone(&session);
         Self {
             quit: false,
             rows,
             look,
-            screens: vec![Screen::Menu { marked: 0 }],
+            session,
+            marked: 0,
+            screens: Vec::new(),
+            readings: 0,
+            work: vec![Box::new(move |_| jobs::read_drive(&of_drive))],
             drive: None,
             small: false,
         }
     }
 
+    pub fn take_work(&mut self) -> Vec<Work> {
+        std::mem::take(&mut self.work)
+    }
+
     pub fn receive(&mut self, answer: Answer) {
         match answer {
             Answer::Drive(drive) => self.drive = drive,
+            Answer::Looking { reading, line } => {
+                if let Some(Screen::Clean(clean)) = self.reader(reading) {
+                    clean.looking(line);
+                }
+            }
+            Answer::Found { reading, findings } => {
+                if let Some(Screen::Clean(clean)) = self.reader(reading) {
+                    clean.found(&findings);
+                }
+            }
         }
+    }
+
+    /// The screen that waits for this reading, or `None` when it was left.
+    fn reader(&mut self, reading: u64) -> Option<&mut Screen> {
+        self.screens
+            .iter_mut()
+            .find(|opened| opened.reading == reading)
+            .map(|opened| &mut opened.screen)
     }
 
     pub fn key(&mut self, key: KeyEvent) {
@@ -52,32 +95,55 @@ impl App {
             self.quit |= matches!(key.code, KeyCode::Char('c' | 'C'));
             return;
         }
-        let Some(screen) = self.screens.last_mut() else {
+        // What cannot be seen must not be moved or opened.
+        if self.small {
+            self.quit |= key.code == KeyCode::Char('q');
             return;
+        }
+        let is_left = match self.screens.last_mut() {
+            Some(opened) => match &mut opened.screen {
+                Screen::Clean(clean) => clean.key(key.code),
+            },
+            None => {
+                self.menu_key(key.code);
+                false
+            }
         };
-        match screen {
-            Screen::Menu { .. } if key.code == KeyCode::Char('q') => self.quit = true,
-            // What cannot be seen must not be moved or opened.
-            _ if self.small => {}
-            Screen::Menu { marked } => {
-                let last = self.rows.len().saturating_sub(1);
-                match key.code {
-                    KeyCode::Up => *marked = marked.saturating_sub(1),
-                    KeyCode::Down => *marked = last.min(*marked + 1),
-                    KeyCode::PageUp | KeyCode::Home => *marked = 0,
-                    KeyCode::PageDown | KeyCode::End => *marked = last,
-                    KeyCode::Enter | KeyCode::Right => {
-                        if let Some(row) = self.rows.get(*marked) {
-                            self.screens.push(row.screen);
-                        }
-                    }
-                    KeyCode::Esc | KeyCode::Left if self.screens.len() > 1 => {
-                        self.screens.pop();
-                    }
-                    _ => {}
+        if is_left {
+            self.screens.pop();
+        }
+    }
+
+    fn menu_key(&mut self, code: KeyCode) {
+        let last = self.rows.len().saturating_sub(1);
+        match code {
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Up => self.marked = self.marked.saturating_sub(1),
+            KeyCode::Down => self.marked = last.min(self.marked + 1),
+            KeyCode::PageUp | KeyCode::Home => self.marked = 0,
+            KeyCode::PageDown | KeyCode::End => self.marked = last,
+            KeyCode::Enter | KeyCode::Right => {
+                if let Some(row) = self.rows.get(self.marked) {
+                    self.open(row.opens);
                 }
             }
+            _ => {}
         }
+    }
+
+    fn open(&mut self, opens: Opens) {
+        self.readings += 1;
+        let reading = self.readings;
+        let session = Arc::clone(&self.session);
+        let screen = match opens {
+            Opens::Clean => {
+                self.work.push(Box::new(move |updates| {
+                    jobs::read_clean(&session, reading, updates)
+                }));
+                Screen::Clean(Clean::new())
+            }
+        };
+        self.screens.push(Opened { reading, screen });
     }
 
     pub fn draw(&mut self, frame: &mut Frame) {
@@ -86,6 +152,15 @@ impl App {
             look::too_small(frame);
             return;
         }
+        match self.screens.last_mut() {
+            Some(opened) => match &mut opened.screen {
+                Screen::Clean(clean) => clean.draw(frame, self.look),
+            },
+            None => self.draw_menu(frame),
+        }
+    }
+
+    fn draw_menu(&self, frame: &mut Frame) {
         let free = self
             .drive
             .as_ref()
@@ -96,62 +171,62 @@ impl App {
                     human_bytes(disk.total)
                 )
             });
-        match self.screens.last() {
-            Some(&Screen::Menu { marked }) => {
-                let keys = menu::keys(self.rows);
-                let body = look::frame(frame, self.look, "cclean", &free, keys);
-                menu::draw(frame, body, self.look, self.rows, marked);
-            }
-            None => {}
-        }
+        let body = look::frame(frame, self.look, "cclean", &free, menu::KEYS);
+        menu::draw(frame, body, self.look, self.rows, self.marked);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use cclean::Disk;
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-    use super::{Answer, App, Look, Row, Screen};
+    use super::{Answer, App, Look, Opens, Row};
+    use crate::tui::jobs::Updates;
+    use crate::tui::test_home::{TestHome, screen};
 
     const ROWS: &[Row] = &[
         Row {
             title: "First",
             hint: "the first thing",
-            screen: Screen::Menu { marked: 2 },
+            opens: Opens::Clean,
         },
         Row {
             title: "Second",
             hint: "the second thing",
-            screen: Screen::Menu { marked: 0 },
+            opens: Opens::Clean,
         },
         Row {
             title: "Third",
             hint: "the third thing",
-            screen: Screen::Menu { marked: 0 },
+            opens: Opens::Clean,
         },
     ];
 
     fn app() -> App {
-        App::new(ROWS, Look::new(false))
+        in_home(&TestHome::new())
+    }
+
+    fn in_home(home: &TestHome) -> App {
+        App::new(ROWS, Look::new(false), Arc::new(home.session()))
+    }
+
+    /// Does the waiting work here and returns what the threads would have sent.
+    fn answers(app: &mut App) -> Vec<Answer> {
+        let (updates, sent) = Updates::channel();
+        let last: Vec<Answer> = app
+            .take_work()
+            .into_iter()
+            .map(|work| work(&updates))
+            .collect();
+        sent.try_iter().map(Result::unwrap).chain(last).collect()
     }
 
     /// The lines on the screen, without their trailing blanks.
     fn draw(app: &mut App, width: u16, height: u16) -> Vec<String> {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|frame| app.draw(frame)).unwrap();
-        terminal
-            .backend()
-            .buffer()
-            .content()
-            .chunks(usize::from(width))
-            .map(|line| {
-                let text: String = line.iter().map(|cell| cell.symbol()).collect();
-                text.trim_end().to_owned()
-            })
-            .collect()
+        screen(width, height, |frame| app.draw(frame))
     }
 
     fn press(app: &mut App, code: KeyCode) {
@@ -208,13 +283,64 @@ mod tests {
     #[test]
     fn back_leads_to_where_one_came_from() {
         let mut app = app();
+        press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Enter);
-        assert!(marked(&mut app).contains("Third"));
+        let lines = draw(&mut app, 80, 24);
+        assert_eq!(lines[0], "Clean");
+        assert_eq!(lines[23], "Esc back");
+        press(&mut app, KeyCode::Char('q'));
+        assert!(!app.quit, "q quits from the menu only");
         press(&mut app, KeyCode::Esc);
-        assert!(marked(&mut app).contains("First"));
+        assert!(marked(&mut app).contains("Second"));
         press(&mut app, KeyCode::Esc);
         assert!(!app.quit);
-        assert!(marked(&mut app).contains("First"));
+        assert!(marked(&mut app).contains("Second"));
+    }
+
+    #[test]
+    fn clean_shows_how_far_it_is_and_then_what_it_found() {
+        let home = TestHome::new();
+        home.local("Temp/a.tmp", 100);
+        let mut app = in_home(&home);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(draw(&mut app, 80, 24)[2], "Looking...");
+
+        let mut answers = answers(&mut app);
+        let last = answers.pop().unwrap();
+        for answer in answers {
+            app.receive(answer);
+        }
+        let line = draw(&mut app, 80, 24)[2].clone();
+        assert!(line.starts_with("Looking: "), "{line}");
+        assert!(line.ends_with(" done, 100 B found"), "{line}");
+
+        app.receive(last);
+        let lines = draw(&mut app, 80, 24);
+        assert!(lines[0].ends_with("1 selected, 100 B"), "{}", lines[0]);
+        assert_eq!(lines[2], "Free to clean  100 B");
+        assert_eq!(lines[3], "> [x] Temp files  100 B");
+    }
+
+    #[test]
+    fn a_late_answer_of_a_screen_that_was_left_changes_nothing() {
+        let home = TestHome::new();
+        home.local("Temp/a.tmp", 100);
+        let mut app = in_home(&home);
+        press(&mut app, KeyCode::Enter);
+        let late = answers(&mut app);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Enter);
+        let before = draw(&mut app, 80, 24);
+
+        for answer in late {
+            app.receive(answer);
+        }
+
+        assert_eq!(draw(&mut app, 80, 24), before);
+        for answer in answers(&mut app) {
+            app.receive(answer);
+        }
+        assert_ne!(draw(&mut app, 80, 24), before);
     }
 
     #[test]
@@ -253,5 +379,11 @@ mod tests {
             assert!(app.quit);
         }
         assert!(draw(&mut app(), 60, 15).join(" ").contains("First"));
+
+        let mut app = app();
+        press(&mut app, KeyCode::Enter);
+        draw(&mut app, 59, 14);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.quit, "the text says that q quits");
     }
 }

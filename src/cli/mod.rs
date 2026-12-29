@@ -1,4 +1,4 @@
-mod action;
+pub(crate) mod action;
 mod answer;
 mod apply;
 mod apps;
@@ -17,14 +17,14 @@ pub(crate) mod output;
 mod plan;
 mod progress;
 mod prompt;
-mod report;
-mod selection;
-mod session;
+pub(crate) mod report;
+pub(crate) mod selection;
+pub(crate) mod session;
 mod startup;
 mod status;
 pub(crate) mod style;
 mod undo;
-mod wrap;
+pub(crate) mod wrap;
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};

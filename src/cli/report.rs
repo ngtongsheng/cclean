@@ -4,10 +4,10 @@ use std::path::Path;
 
 use cclean::{
     AI_MODELS, APPS, Approval, Effect, FLUSH_DNS, FoundStoreApp, Item, ItemResult, LEFTOVERS,
-    LauncherUpdate, Listing, MEMORY, ModelCleanReport, NotPutBack, OLD_INSTALLERS, OldValue, Plan,
-    PlannedApp, ProtectedPaths, Run, RunItem, RunState, SYSTEM_FILES, Setting, SettingChange,
-    SettingsListing, StartupList, StoreApp, TRIM, Target, Topic, is_autostart_entry, is_startup,
-    setting, store_app, targets,
+    LauncherUpdate, Listing, MEMORY, ModelCleanReport, ModelUse, NotPutBack, OLD_INSTALLERS,
+    OldValue, Plan, PlannedApp, ProtectedPaths, Run, RunItem, RunState, SYSTEM_FILES, Setting,
+    SettingChange, SettingsListing, StartupList, StoreApp, TRIM, Target, Topic, is_autostart_entry,
+    is_startup, setting, store_app, targets,
 };
 
 use super::answer::WindowWord;
@@ -44,6 +44,46 @@ pub fn counted(items: &[Item]) -> Vec<&Item> {
         .collect()
 }
 
+/// The blocks of what was found, each with whether its items are free.
+pub const BLOCKS: [(&str, bool); 2] = [("Free to clean", true), ("Needs your yes", false)];
+
+/// What was found for one target and takes a row, biggest item first.
+pub struct TargetItems<'a> {
+    pub target: &'static Target,
+    pub items: Vec<&'a Item>,
+}
+
+impl TargetItems<'_> {
+    pub fn bytes(&self) -> u64 {
+        self.items.iter().map(|item| item.bytes).sum()
+    }
+}
+
+/// The rows of one block, biggest first, without what takes no space.
+pub fn by_target<'a>(items: impl Iterator<Item = &'a Item> + Clone) -> Vec<TargetItems<'a>> {
+    let mut rows: Vec<TargetItems> = targets()
+        .filter_map(|target| {
+            let mut found: Vec<&Item> = items
+                .clone()
+                .filter(|item| {
+                    item.target == target.id
+                        && item.target != MEMORY
+                        && planned_app(item).is_none()
+                        // An empty leftover takes no space, but it can still be picked.
+                        && (item.bytes > 0 || item.target == LEFTOVERS)
+                })
+                .collect();
+            found.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+            (!found.is_empty()).then_some(TargetItems {
+                target,
+                items: found,
+            })
+        })
+        .collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.bytes()));
+    rows
+}
+
 /// What is free and what needs a yes, biggest first. Empty when nothing takes space.
 pub fn items(items: &[Item], show: Show, paint: Paint) -> String {
     // A chosen model is listed even when its cache folder is, because it was picked by path.
@@ -53,7 +93,7 @@ pub fn items(items: &[Item], show: Show, paint: Paint) -> String {
         counted(items)
     };
     let total = counted(items);
-    let blocks: Vec<Block> = [("Free to clean", true), ("Needs your yes", false)]
+    let blocks: Vec<Block> = BLOCKS
         .into_iter()
         .filter_map(|(title, free)| {
             let wanted = |item: &&Item| (item.approval == Approval::Free) == free;
@@ -66,22 +106,14 @@ pub fn items(items: &[Item], show: Show, paint: Paint) -> String {
 }
 
 fn rows<'a>(items: impl Iterator<Item = &'a Item> + Clone, show: Show) -> Vec<Row> {
-    let mut rows: Vec<Row> = targets()
-        .filter_map(|target| {
-            let mut found: Vec<&Item> = items
-                .clone()
-                .filter(|item| {
-                    item.target == target.id
-                        && item.target != MEMORY
-                        && planned_app(item).is_none()
-                        // An empty leftover takes no space, but it can still be picked.
-                        && (item.bytes > 0 || item.target == LEFTOVERS)
-                })
-                .collect();
-            if found.is_empty() {
-                return None;
-            }
-            found.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+    by_target(items)
+        .into_iter()
+        .map(|row| {
+            let bytes = row.bytes();
+            let TargetItems {
+                target,
+                items: found,
+            } = row;
             let is_files = [AI_MODELS, OLD_INSTALLERS].contains(&target.id);
             let is_picked = is_files || target.id == LEFTOVERS;
             let entries = found.iter().filter(|item| is_entry(item)).count();
@@ -97,35 +129,38 @@ fn rows<'a>(items: impl Iterator<Item = &'a Item> + Clone, show: Show) -> Vec<Ro
             } else {
                 Vec::new()
             };
-            Some(Row {
+            Row {
                 label: target.title.to_owned(),
-                bytes: found.iter().map(|item| item.bytes).sum(),
+                bytes,
                 note,
                 details,
-            })
+            }
         })
-        .collect();
-    rows.sort_by_key(|row| std::cmp::Reverse(row.bytes));
-    rows
+        .collect()
 }
 
-fn is_entry(item: &Item) -> bool {
+pub fn is_entry(item: &Item) -> bool {
     item.target == LEFTOVERS && is_autostart_entry(&item.path)
 }
 
 fn details(item: &Item) -> Vec<String> {
     let mut lines = vec![path_line(item.bytes, &item.path)];
     if let Some(model) = &item.model {
-        match model.active {
-            Some(true) => lines.push("  in use by a running program".to_owned()),
-            None => lines.push("  unknown whether a running program uses it".to_owned()),
-            Some(false) => {}
-        }
+        lines.extend(running(model).map(|use_now| format!("  {use_now}")));
         for launcher in &model.launchers {
             lines.push(format!("  used by {}", launcher.display()));
         }
     }
     lines
+}
+
+/// `None` when no running program uses the model.
+pub fn running(model: &ModelUse) -> Option<&'static str> {
+    match model.active {
+        Some(true) => Some("in use by a running program"),
+        None => Some("unknown whether a running program uses it"),
+        Some(false) => None,
+    }
 }
 
 fn path_line(bytes: u64, path: &Path) -> String {
@@ -528,7 +563,7 @@ fn goes_back(run: &str) -> String {
     format!("It is again as it was before run {run} turned it off.")
 }
 
-fn reason(item: &Item) -> &str {
+pub fn reason(item: &Item) -> &str {
     match &item.approval {
         Approval::Free => "This is safe to clean.",
         Approval::Ask { reason } => reason,

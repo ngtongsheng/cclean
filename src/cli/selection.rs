@@ -203,6 +203,14 @@ fn report(found: &[Item]) -> ModelsReport {
     }
 }
 
+/// The ids of all listed cleaning targets.
+pub fn clean_ids() -> Vec<&'static str> {
+    listed_targets()
+        .filter(|target| target.group == Group::Clean)
+        .map(|target| target.id)
+        .collect()
+}
+
 /// The ids of `names`, which have to be cleaning targets among `known`. Without a name all listed
 /// ones.
 pub fn target_ids(
@@ -210,10 +218,7 @@ pub fn target_ids(
     known: impl Iterator<Item = &'static Target>,
 ) -> Result<Vec<&'static str>, CliError> {
     if names.is_empty() {
-        return Ok(listed_targets()
-            .filter(|target| target.group == Group::Clean)
-            .map(|target| target.id)
-            .collect());
+        return Ok(clean_ids());
     }
     if names.iter().any(|name| name == APPS) {
         return Err(CliError::Usage(

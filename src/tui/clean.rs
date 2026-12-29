@@ -1,0 +1,518 @@
+//! The Clean screen: what `cclean check` finds, with tick boxes.
+
+use cclean::{AI_MODELS, Approval, Findings, Item, LEFTOVERS, Target};
+use ratatui::Frame;
+use ratatui::crossterm::event::KeyCode;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Text};
+
+use super::look::{self, Look};
+use super::tick_list::{Part, Row, TickList};
+use crate::cli::check;
+use crate::cli::output::human_bytes;
+use crate::cli::report::{self, TargetItems};
+use crate::cli::wrap::{one_line, wrapped_to};
+
+pub struct Clean {
+    state: State,
+}
+
+enum State {
+    /// The line that says how far it is.
+    Reading(String),
+    Read(Box<Read>),
+}
+
+struct Read {
+    list: TickList,
+    /// What each row of the list stands for.
+    rows: Vec<TargetRow>,
+    /// The items of the marked row, when it is open.
+    opened: Option<TickList>,
+    /// The answer to `?`, until a key closes it.
+    why: Option<String>,
+    unread: Option<String>,
+}
+
+/// The items of one target with one kind of approval.
+struct TargetRow {
+    target: &'static Target,
+    items: Vec<Item>,
+}
+
+impl Clean {
+    pub fn new() -> Self {
+        Self {
+            state: State::Reading("Looking...".to_owned()),
+        }
+    }
+
+    pub fn looking(&mut self, line: String) {
+        self.state = State::Reading(line);
+    }
+
+    pub fn found(&mut self, findings: &Findings) {
+        self.state = State::Read(Box::new(Read::new(findings)));
+    }
+
+    /// Whether the key leaves the screen.
+    pub fn key(&mut self, code: KeyCode) -> bool {
+        match &mut self.state {
+            State::Reading(_) => is_back(code),
+            State::Read(read) => read.key(code),
+        }
+    }
+
+    pub fn draw(&mut self, frame: &mut Frame, look: Look) {
+        match &mut self.state {
+            State::Reading(line) => {
+                let body = look::frame(frame, look, "Clean", "", "Esc back");
+                frame.render_widget(Line::raw(line.as_str()), body);
+            }
+            State::Read(read) => read.draw(frame, look),
+        }
+    }
+
+    #[cfg(test)]
+    fn ticked(&self) -> Vec<Item> {
+        let State::Read(read) = &self.state else {
+            return Vec::new();
+        };
+        let items = read.rows.iter().flat_map(|row| &row.items);
+        items
+            .zip(read.list.parts())
+            .filter(|(_, part)| part.ticked)
+            .map(|(item, _)| item.clone())
+            .collect()
+    }
+}
+
+fn is_back(code: KeyCode) -> bool {
+    matches!(code, KeyCode::Esc | KeyCode::Left)
+}
+
+impl Read {
+    fn new(findings: &Findings) -> Self {
+        let listed = report::counted(&findings.items);
+        let (mut lines, mut rows) = (Vec::new(), Vec::new());
+        for (title, free) in report::BLOCKS {
+            let is_in_block = |item: &&Item| (item.approval == Approval::Free) == free;
+            let block = report::by_target(listed.iter().copied().filter(is_in_block));
+            let bytes = block.iter().map(TargetItems::bytes).sum();
+            let mut heading = Some(format!("{title}  {}", human_bytes(bytes)));
+            for found in block {
+                lines.push(Row {
+                    heading: heading.take(),
+                    title: found.target.title.to_owned(),
+                    right: human_bytes(found.bytes()),
+                    tag: if free { "" } else { "ask" },
+                    details: Vec::new(),
+                    refusal: None,
+                    parts: found.items.iter().map(|item| part(item, free)).collect(),
+                });
+                rows.push(TargetRow {
+                    target: found.target,
+                    items: found.items.into_iter().cloned().collect(),
+                });
+            }
+        }
+        Self {
+            list: TickList::new(lines),
+            rows,
+            opened: None,
+            why: None,
+            unread: check::unread(findings.skipped_dirs),
+        }
+    }
+
+    fn key(&mut self, code: KeyCode) -> bool {
+        if self.why.take().is_some() {
+            return false;
+        }
+        let marked = self.list.marked();
+        let Some(row) = self.rows.get(marked) else {
+            return is_back(code);
+        };
+        if let Some(items) = &mut self.opened {
+            match code {
+                KeyCode::Esc | KeyCode::Left => self.opened = None,
+                KeyCode::Char('?') => {
+                    self.why = row.items.get(items.marked()).map(|item| row.why_item(item));
+                }
+                _ => {
+                    items.key(code);
+                    self.list.set_parts(marked, items.parts().collect());
+                }
+            }
+            return false;
+        }
+        match code {
+            KeyCode::Esc | KeyCode::Left => return true,
+            KeyCode::Char('?') => self.why = Some(row.why()),
+            KeyCode::Right => self.opened = Some(row.open(&self.list, marked)),
+            KeyCode::Char(' ') if row.is_picked_one_by_one() => {
+                self.opened = Some(row.open(&self.list, marked));
+            }
+            _ => self.list.key(code),
+        }
+        false
+    }
+
+    fn draw(&mut self, frame: &mut Frame, look: Look) {
+        let row = self.rows.get(self.list.marked());
+        if let Some(why) = &self.why {
+            let body = look::frame(frame, look, "Clean", "", "Any key closes this");
+            let text = wrapped_to(why, usize::from(body.width));
+            frame.render_widget(Text::raw(text), body);
+            return;
+        }
+        if let (Some(row), Some(items)) = (row, &mut self.opened) {
+            let title = format!("Clean: {}", row.target.title);
+            let keys = if items.can_tick() {
+                "Space select   ? why   Esc back"
+            } else {
+                "? why   Esc back"
+            };
+            let body = look::frame(frame, look, &title, &items.selected(), keys);
+            items.draw(frame, body, look);
+            return;
+        }
+        let Some(row) = row else {
+            let body = look::frame(frame, look, "Clean", "", "Esc back");
+            let list = self.draw_unread(frame, body);
+            frame.render_widget(Line::raw("Nothing to clean."), list);
+            return;
+        };
+        let keys = if row.is_picked_one_by_one() {
+            "Right open   ? why   Esc back"
+        } else {
+            "Space select   Right open   ? why   Esc back"
+        };
+        let body = look::frame(frame, look, "Clean", &self.list.selected(), keys);
+        let list = self.draw_unread(frame, body);
+        self.list.draw(frame, list, look);
+    }
+
+    /// Says at the bottom what could not be read, and returns the room above.
+    fn draw_unread(&self, frame: &mut Frame, area: Rect) -> Rect {
+        let Some(unread) = &self.unread else {
+            return area;
+        };
+        let [above, line] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+        frame.render_widget(Line::raw(unread.as_str()), line);
+        above
+    }
+}
+
+impl TargetRow {
+    /// These are never ticked as a whole.
+    fn is_picked_one_by_one(&self) -> bool {
+        [AI_MODELS, LEFTOVERS].contains(&self.target.id)
+    }
+
+    /// The list of the items, with the ticks that they have in `list`.
+    fn open(&self, list: &TickList, marked: usize) -> TickList {
+        let rows = self.items.iter().zip(list.parts_of(marked));
+        TickList::new(rows.map(|(item, part)| item_row(item, *part)).collect())
+    }
+
+    fn why(&self) -> String {
+        let mut reasons: Vec<&str> = self.items.iter().map(report::reason).collect();
+        reasons.dedup();
+        let reason = match (reasons.as_slice(), self.items.first()) {
+            ([_], Some(item)) => why_it_asks(item),
+            _ => "Why it asks: each item has its own reason. Right opens them.".to_owned(),
+        };
+        format!("{}\n\n{}\n\n{reason}", self.target.title, self.target.why)
+    }
+
+    fn why_item(&self, item: &Item) -> String {
+        let path = one_line(&item.path.to_string_lossy());
+        format!("{path}\n\n{}\n\n{}", self.target.why, why_it_asks(item))
+    }
+}
+
+fn part(item: &Item, ticked: bool) -> Part {
+    Part {
+        bytes: item.bytes,
+        ticked,
+    }
+}
+
+fn item_row(item: &Item, part: Part) -> Row {
+    let model = item.model.as_ref();
+    let launchers = model.map_or(&[][..], |model| &model.launchers);
+    Row {
+        heading: None,
+        title: item.path.to_string_lossy().into_owned(),
+        // An autostart entry has no size.
+        right: if report::is_entry(item) {
+            String::new()
+        } else {
+            human_bytes(item.bytes)
+        },
+        tag: "",
+        details: launchers
+            .iter()
+            .map(|launcher| format!("used by {}", launcher.display()))
+            .collect(),
+        refusal: model.and_then(report::running).map(str::to_owned),
+        parts: vec![part],
+    }
+}
+
+fn why_it_asks(item: &Item) -> String {
+    let reason = one_line(report::reason(item));
+    match item.approval {
+        Approval::Free => reason,
+        Approval::Ask { .. } => format!("Why it asks: {reason}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::SystemTime;
+
+    use cclean::{AI_MODELS, Approval, Findings, Item, LEFTOVERS, ModelUse};
+    use ratatui::crossterm::event::KeyCode;
+
+    use super::Clean;
+    use crate::cli::action::CleanArgs;
+    use crate::cli::{check, selection};
+    use crate::tui::look::Look;
+    use crate::tui::test_home::{TestHome, screen, set_age};
+
+    fn in_home(home: &TestHome) -> Clean {
+        let mut clean = Clean::new();
+        let roots = home.session().roots;
+        clean.found(&check::find(&roots, &selection::clean_ids(), |_| {}));
+        clean
+    }
+
+    fn with(items: Vec<Item>, skipped_dirs: u64) -> Clean {
+        let mut clean = Clean::new();
+        clean.found(&Findings {
+            items,
+            skipped_dirs,
+        });
+        clean
+    }
+
+    fn item(target: &str, path: &str, bytes: u64) -> Item {
+        Item {
+            target: target.to_owned(),
+            path: path.into(),
+            bytes,
+            newest: None,
+            unlisted: false,
+            approval: Approval::Ask {
+                reason: "Because.".to_owned(),
+            },
+            model: None,
+            app: None,
+            autostart: None,
+            change: Vec::new(),
+            package: None,
+            startup: None,
+        }
+    }
+
+    fn model(path: &str, active: Option<bool>) -> Item {
+        Item {
+            model: Some(ModelUse {
+                active,
+                launchers: vec![r"C:\ai\start.bat".into()],
+            }),
+            ..item(AI_MODELS, path, 1024)
+        }
+    }
+
+    fn draw(clean: &mut Clean) -> Vec<String> {
+        screen(80, 24, |frame| clean.draw(frame, Look::new(false)))
+    }
+
+    fn press(clean: &mut Clean, codes: &[KeyCode]) {
+        for code in codes {
+            assert!(!clean.key(*code), "{code:?} left the screen");
+        }
+    }
+
+    const SPACE: KeyCode = KeyCode::Char(' ');
+    const WHY: KeyCode = KeyCode::Char('?');
+
+    #[test]
+    fn the_free_rows_are_ticked_as_plan_run_takes_them() {
+        let home = TestHome::new();
+        home.local("Temp/a.tmp", 100);
+        home.local("npm-cache/b.bin", 300);
+        home.profile(".cache/torch/model.pt", 600);
+        let old = home.profile("projects/old/node_modules/a.js", 40);
+        set_age(&old, 10);
+        home.profile("projects/fresh/node_modules/a.js", 50);
+
+        let mut clean = in_home(&home);
+
+        let lines = draw(&mut clean);
+        assert!(lines[0].starts_with("Clean "), "{}", lines[0]);
+        assert!(lines[0].ends_with(" 3 selected, 440 B"), "{}", lines[0]);
+        assert_eq!(
+            lines[2..10],
+            [
+                "Free to clean  440 B",
+                "> [x] npm cache          300 B",
+                "  [x] Temp files         100 B",
+                "  [x] node_modules dirs   40 B",
+                "Needs your yes  650 B",
+                "  [ ] Torch cache        600 B  ask",
+                "  [ ] node_modules dirs   50 B  ask",
+                "",
+            ]
+        );
+        assert_eq!(lines[23], "Space select   Right open   ? why   Esc back");
+
+        let args = CleanArgs::default();
+        let mut planned = selection::items(&args, &home.session(), SystemTime::now(), true)
+            .unwrap()
+            .items;
+        let mut ticked = clean.ticked();
+        planned.sort_by(|a, b| a.path.cmp(&b.path));
+        ticked.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(ticked, planned);
+    }
+
+    #[test]
+    fn ticks_of_single_items_show_on_their_row() {
+        let mut clean = with(
+            vec![
+                item("node-modules", r"C:\a\node_modules", 1024),
+                item("node-modules", r"C:\b\node_modules", 2048),
+            ],
+            0,
+        );
+        press(&mut clean, &[KeyCode::Right]);
+        let lines = draw(&mut clean);
+        assert!(
+            lines[0].starts_with("Clean: node_modules dirs"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[2], r"> [ ] C:\b\node_modules  2.0 KB");
+        press(&mut clean, &[KeyCode::Down, SPACE, KeyCode::Esc]);
+
+        let lines = draw(&mut clean);
+        assert!(lines[0].ends_with(" 1 selected, 1.0 KB"), "{}", lines[0]);
+        assert_eq!(lines[3], "> [-] node_modules dirs  3.0 KB  ask");
+        assert_eq!(clean.ticked()[0].path, Path::new(r"C:\a\node_modules"));
+
+        // The ticks are there again in the opened row.
+        press(&mut clean, &[KeyCode::Right]);
+        assert_eq!(draw(&mut clean)[3], r"  [x] C:\a\node_modules  1.0 KB");
+        press(&mut clean, &[KeyCode::Left, SPACE]);
+        assert_eq!(clean.ticked().len(), 2);
+        press(&mut clean, &[SPACE]);
+        assert!(clean.ticked().is_empty());
+        assert!(clean.key(KeyCode::Esc));
+    }
+
+    #[test]
+    fn models_and_leftovers_are_ticked_one_by_one() {
+        for target in [AI_MODELS, LEFTOVERS] {
+            let mut clean = with(vec![item(target, r"C:\x\one", 1024)], 0);
+            assert_eq!(draw(&mut clean)[23], "Right open   ? why   Esc back");
+            press(&mut clean, &[SPACE]);
+            assert!(clean.ticked().is_empty());
+            assert_eq!(draw(&mut clean)[2], r"> [ ] C:\x\one  1.0 KB");
+            press(&mut clean, &[SPACE]);
+            assert_eq!(clean.ticked().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_model_that_may_be_running_cannot_be_ticked() {
+        let mut clean = with(
+            vec![
+                model(r"C:\ai\a.gguf", Some(true)),
+                model(r"C:\ai\b.gguf", None),
+                model(r"C:\ai\c.gguf", Some(false)),
+            ],
+            0,
+        );
+        press(&mut clean, &[KeyCode::Right]);
+        assert_eq!(draw(&mut clean)[23], "? why   Esc back");
+        press(&mut clean, &[SPACE, KeyCode::Down, SPACE]);
+        assert!(clean.ticked().is_empty());
+        press(&mut clean, &[KeyCode::Down, SPACE]);
+        assert_eq!(clean.ticked()[0].path, Path::new(r"C:\ai\c.gguf"));
+        assert_eq!(
+            draw(&mut clean)[2..10],
+            [
+                r"  [ ] C:\ai\a.gguf  1.0 KB",
+                r"      used by C:\ai\start.bat",
+                "      in use by a running program",
+                r"  [ ] C:\ai\b.gguf  1.0 KB",
+                r"      used by C:\ai\start.bat",
+                "      unknown whether a running program uses it",
+                r"> [x] C:\ai\c.gguf  1.0 KB",
+                r"      used by C:\ai\start.bat",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_model_in_a_listed_cache_counts_once() {
+        let mut clean = with(
+            vec![
+                item("huggingface", r"C:\u\.cache\huggingface", 4096),
+                model(r"C:\u\.cache\huggingface\m.safetensors", Some(false)),
+            ],
+            0,
+        );
+        let lines = draw(&mut clean);
+        assert_eq!(lines[2], "Needs your yes  4.0 KB");
+        assert!(!lines.join(" ").contains("AI models"), "{lines:?}");
+    }
+
+    #[test]
+    fn why_is_closed_by_any_key() {
+        let mut clean = with(vec![item("torch", r"C:\u\.cache\torch", 1)], 0);
+        press(&mut clean, &[WHY]);
+        let lines = draw(&mut clean);
+        assert_eq!(lines[2], "Torch cache");
+        assert!(lines[4].contains("PyTorch"), "{lines:?}");
+        assert_eq!(lines[6], "Why it asks: Because.");
+        assert_eq!(lines[23], "Any key closes this");
+
+        press(&mut clean, &[KeyCode::Esc]);
+        assert!(draw(&mut clean)[3].starts_with("> [ ] Torch cache"));
+        press(&mut clean, &[KeyCode::Right, WHY]);
+        assert_eq!(draw(&mut clean)[2], r"C:\u\.cache\torch");
+        press(&mut clean, &[SPACE]);
+        assert!(clean.ticked().is_empty(), "the key only closes the text");
+    }
+
+    #[test]
+    fn a_control_character_in_a_name_stays_on_its_row() {
+        let name = "C:\\x\\a\n> [x] b\x1b[2J\u{9b}c";
+        let mut clean = with(vec![item(LEFTOVERS, name, 1)], 0);
+        press(&mut clean, &[KeyCode::Right]);
+        let lines = draw(&mut clean);
+        assert_eq!(lines[2], r"> [ ] C:\x\a > [x] b [2J c  1 B");
+        assert_eq!(lines[3], "");
+        press(&mut clean, &[WHY]);
+        assert_eq!(draw(&mut clean)[2], r"C:\x\a > [x] b [2J c");
+    }
+
+    #[test]
+    fn nothing_found_is_said_and_so_is_what_could_not_be_read() {
+        let mut clean = in_home(&TestHome::new());
+        assert_eq!(draw(&mut clean)[2..4], ["Nothing to clean.", ""]);
+        press(&mut clean, &[SPACE, WHY, KeyCode::Right]);
+        assert!(clean.key(KeyCode::Esc));
+
+        let mut clean = with(Vec::new(), 3);
+        let lines = draw(&mut clean);
+        assert_eq!(lines[2], "Nothing to clean.");
+        assert_eq!(lines[22], "Folders that could not be read: 3.");
+    }
+}

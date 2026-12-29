@@ -2,8 +2,8 @@ use std::path::{Component, Path};
 use std::time::SystemTime;
 
 use cclean::{
-    AI_MODELS, Disk, Item, LEFTOVERS, ProtectedPaths, Target, disk_of, find_items, free_bytes,
-    listed_targets,
+    AI_MODELS, Disk, Findings, Item, LEFTOVERS, ProtectedPaths, Roots, Target, disk_of, find_items,
+    free_bytes, listed_targets,
 };
 use clap::Args;
 use serde::Serialize;
@@ -44,17 +44,10 @@ struct Checked {
 pub fn run(args: &CheckArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let ids = selection::target_ids(&args.targets, listed_targets())?;
     let session = Session::from_env()?;
-    let mut findings = {
+    let findings = {
         let mut line = ProgressLine::new(json);
-        find_items(&session.roots, &ids, SystemTime::now(), |progress| {
-            line.show(&format!(
-                "Looking: {} done, {} found",
-                progress.finished.title,
-                human_bytes(progress.bytes)
-            ));
-        })
+        find(&session.roots, &ids, |text| line.show(text))
     };
-    findings.items.retain(|item| !item.unlisted);
     let checked: Vec<Checked> = listed_targets()
         .filter(|target| ids.contains(&target.id))
         .map(|target| Checked {
@@ -79,6 +72,24 @@ pub fn run(args: &CheckArgs, json: bool, paths: bool) -> Result<(), CliError> {
     }
     let drive = drive(&session.roots.user_profile);
     output::line(render(&check, &args.targets, &drive, paths).trim_end())
+}
+
+/// The items of `ids` that cclean tells about. `on_progress` gets a line each time a target is done.
+pub(crate) fn find(roots: &Roots, ids: &[&str], mut on_progress: impl FnMut(&str)) -> Findings {
+    let mut findings = find_items(roots, ids, SystemTime::now(), |progress| {
+        on_progress(&format!(
+            "Looking: {} done, {} found",
+            progress.finished.title,
+            human_bytes(progress.bytes)
+        ));
+    });
+    findings.items.retain(|item| !item.unlisted);
+    findings
+}
+
+/// `None` when all could be read.
+pub(crate) fn unread(skipped_dirs: u64) -> Option<String> {
+    (skipped_dirs > 0).then(|| format!("Folders that could not be read: {skipped_dirs}."))
 }
 
 /// Each file once, see `report::counted`. A cache inside a leftover counts with the leftover.
@@ -132,11 +143,8 @@ fn render(check: &Check, named: &[String], drive: &str, paths: bool) -> String {
         text.push_str(&found);
         text.push('\n');
     }
-    if check.skipped_dirs > 0 {
-        text.push_str(&format!(
-            "Folders that could not be read: {}.\n",
-            check.skipped_dirs
-        ));
+    if let Some(unread) = unread(check.skipped_dirs) {
+        text.push_str(&format!("{unread}\n"));
     }
     if found.is_empty() {
         return text;

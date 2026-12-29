@@ -12,11 +12,16 @@ pub fn one_line(text: &str) -> String {
 
 /// Breaks the lines that are too long and sets the rest of each in.
 pub fn wrapped(text: &str) -> String {
+    wrapped_to(text, COLUMNS)
+}
+
+/// The same for a window with this many columns.
+pub fn wrapped_to(text: &str, columns: usize) -> String {
     let mut rows = String::new();
     for line in text.lines() {
         let line = one_line(line);
         let (mut rest, mut indent) = (line.as_str(), "");
-        while let Some(room) = first_too_far(rest, COLUMNS - indent.len()) {
+        while let Some(room) = first_too_far(rest, columns - indent.len()) {
             let end = match rest[..room].rfind(' ') {
                 Some(space) if !rest[..space].trim_start().is_empty() => space + 1,
                 _ => room,

@@ -1,17 +1,23 @@
 //! The full-screen app that `cclean` without a command opens in a terminal.
 
 mod app;
+mod clean;
 mod jobs;
 mod look;
 mod menu;
+#[cfg(test)]
+mod test_home;
+mod tick_list;
 
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
 
 use crate::cli::CliError;
+use crate::cli::session::Session;
 use crate::cli::style::Paint;
 use app::App;
 use jobs::Jobs;
@@ -28,17 +34,20 @@ pub fn opens_app(stdin_terminal: bool, stdout_terminal: bool, json: bool) -> boo
 /// Runs until the user quits. The terminal is restored after an error here, and after a panic by
 /// the hook that `try_init` installs.
 pub fn run() -> Result<(), CliError> {
-    let result = ratatui::try_init().and_then(|mut terminal| event_loop(&mut terminal));
+    let session = Session::from_env()?;
+    let result = ratatui::try_init().and_then(|mut terminal| event_loop(&mut terminal, session));
     ratatui::restore();
     result.map_err(|err| CliError::Failed(format!("the app stopped: {err}")))
 }
 
-fn event_loop(terminal: &mut DefaultTerminal) -> io::Result<()> {
+fn event_loop(terminal: &mut DefaultTerminal, session: Session) -> io::Result<()> {
     let look = Look::new(Paint::stdout().colours());
-    let mut app = App::new(menu::ROWS, look);
+    let mut app = App::new(menu::ROWS, look, Arc::new(session));
     let jobs = Jobs::new();
-    jobs.spawn(jobs::read_drive);
     while !app.quit {
+        for work in app.take_work() {
+            jobs.spawn(work);
+        }
         while let Some(answer) = jobs.next_answer() {
             // The panic hook of that thread has restored the terminal already, so the app cannot
             // go on.
