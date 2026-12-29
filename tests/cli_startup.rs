@@ -366,8 +366,15 @@ fn a_task_is_off_by_its_settings_and_needs_a_logon_trigger() {
 #[test]
 fn parts_of_windows_are_only_counted() {
     let pc = Pc::new();
-    let windows = pc.home.dir.path().join("Windows").join("System32");
-    let inside = windows.join("guard.exe").display().to_string();
+    // cclean names a test home by its real path, and TEMP may be a short 8.3 name. The Windows
+    // folder of a real PC has no short name.
+    let home = fs::canonicalize(pc.home.dir.path()).unwrap();
+    let guard = home
+        .join(r"Windows\System32\guard.exe")
+        .display()
+        .to_string();
+    // No command of Windows is written with this prefix.
+    let inside = guard.trim_start_matches(r"\\?\").to_owned();
     pc.run(PC_RUN, "Guard", &inside);
     pc.run(PC_RUN_32, "Guard", &inside);
     fs::write(pc.folder("ProgramData").join("g.cmd"), &inside).unwrap();
