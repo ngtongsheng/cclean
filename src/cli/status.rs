@@ -28,7 +28,7 @@ pub fn run(json: bool) -> Result<(), CliError> {
 }
 
 /// One line for each part, then the findings.
-fn text(status: &Status, paint: Paint) -> String {
+pub fn text(status: &Status, paint: Paint) -> String {
     let parts = &status.parts;
     let drives = parts.drives.as_ref().map(|drives| {
         drives

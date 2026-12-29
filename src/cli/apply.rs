@@ -36,15 +36,20 @@ pub fn run(args: &ApplyArgs, json: bool, paths: bool) -> Result<(), CliError> {
 
 /// Shows the plan, asks y/N and applies it after a yes.
 pub fn in_terminal(session: &Session, plan: &str, json: bool, paths: bool) -> Result<(), CliError> {
-    let (text, shown) = question(session, plan, paths)?;
+    let (text, shown, _) = question(session, plan, paths, Paint::stderr())?;
     if !prompt::confirm(&text)? {
         return output::line("Nothing was changed.");
     }
     execute(session, plan, Consent::Person(shown), json, paths)
 }
 
-/// What a person is asked to say yes to, and the hash that their yes is for.
-fn question(session: &Session, plan: &str, paths: bool) -> Result<(String, PlanHash), CliError> {
+/// What a person is asked to say yes to, the hash that their yes is for, and the plan as read.
+pub fn question(
+    session: &Session,
+    plan: &str,
+    paths: bool,
+    paint: Paint,
+) -> Result<(String, PlanHash, Plan), CliError> {
     let plan = read_plan(&session.state, plan)?;
     let (shown, preview) = look_at(session, &plan)?;
     let text = report::preview(
@@ -52,9 +57,9 @@ fn question(session: &Session, plan: &str, paths: bool) -> Result<(String, PlanH
         plan.undo_of.as_deref(),
         preview.as_ref(),
         paths,
-        Paint::stderr(),
+        paint,
     );
-    Ok((text, shown))
+    Ok((text, shown, plan))
 }
 
 /// What has to be known before a person is asked about a plan: its hash, and what happens to
@@ -148,7 +153,7 @@ mod tests {
 
     use cclean::{Place, ProtectedPaths, Roots, StateFolder, find_items, save_plan};
 
-    use super::{CliError, Session, question};
+    use super::{CliError, Paint, Session, question};
 
     #[test]
     fn a_preview_that_fails_stops_before_the_question() {
@@ -180,7 +185,7 @@ mod tests {
         let items = find_items(&session.roots, &["ai-models"], now, |_| {}).items;
         let plan = save_plan(&session.state, items, Some(gone), now).unwrap();
 
-        match question(&session, &plan.plan, false) {
+        match question(&session, &plan.plan, false, Paint::none()) {
             Err(CliError::Failed(message)) => assert!(message.contains("--repoint-to")),
             _ => panic!("the preview error was not shown"),
         }

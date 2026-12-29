@@ -8,7 +8,7 @@ use cclean::{
 };
 
 use super::jobs::{Answer, Updates};
-use super::review::Chosen;
+use super::review::{Chosen, Saved};
 use crate::cli::session::Session;
 use crate::cli::style::Paint;
 use crate::cli::{CliError, action, apply, report};
@@ -35,26 +35,49 @@ fn text(session: &Session, chosen: &Chosen) -> Result<String, CliError> {
 
 /// Only for a person who said yes to the text of `prepare`.
 pub fn carry_out(session: &Session, reading: u64, chosen: &Chosen, updates: &Updates) -> Answer {
+    let agreed = save(session, chosen).and_then(|plan| {
+        // The plan holds the items that were shown, whatever is in its file by now.
+        let hash = plan_hash(&plan)?;
+        Ok(Saved {
+            plan: plan.plan,
+            hash,
+        })
+    });
+    run_plan(session, reading, chosen, agreed, updates)
+}
+
+/// The same for a plan that waited: it is applied only if its file is still what was shown.
+pub fn carry_out_saved(
+    session: &Session,
+    reading: u64,
+    chosen: &Chosen,
+    saved: Saved,
+    updates: &Updates,
+) -> Answer {
+    run_plan(session, reading, chosen, Ok(saved), updates)
+}
+
+fn run_plan(
+    session: &Session,
+    reading: u64,
+    chosen: &Chosen,
+    agreed: Result<Saved, StateError>,
+    updates: &Updates,
+) -> Answer {
     let mut count = DoneItems::new(&chosen.items);
     let mut started = None;
-    let run = save(session, chosen)
-        .and_then(|plan| {
-            // The plan holds the items that were shown, whatever is in its file by now.
-            let consent = Consent::Person(plan_hash(&plan)?);
-            Ok((plan, consent))
-        })
-        .map_err(CliError::from)
-        .and_then(|(plan, consent)| {
-            let run = apply::in_session(session, &plan.plan, consent, |run| {
-                started.get_or_insert_with(|| run.run.clone());
-                updates.send(Answer::Changing {
-                    reading,
-                    done: count.of(run),
-                    freed_bytes: run.freed_bytes,
-                });
-            })?;
-            Ok(run)
-        });
+    let run = agreed.map_err(CliError::from).and_then(|agreed| {
+        let consent = Consent::Person(agreed.hash);
+        let run = apply::in_session(session, &agreed.plan, consent, |run| {
+            started.get_or_insert_with(|| run.run.clone());
+            updates.send(Answer::Changing {
+                reading,
+                done: count.of(run),
+                freed_bytes: run.freed_bytes,
+            });
+        })?;
+        Ok(run)
+    });
     let is_gone = |run: &Run| {
         let mut items = run.items.iter();
         items.any(|item| item.target == APPS && item.result == ItemResult::Done)

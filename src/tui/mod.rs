@@ -5,6 +5,7 @@ mod apps;
 mod change;
 mod clean;
 mod debloat;
+mod history;
 mod jobs;
 mod kept_model;
 mod look;
@@ -16,6 +17,7 @@ mod result;
 mod review;
 mod scroll;
 mod startup;
+mod status;
 #[cfg(test)]
 mod test_home;
 mod tick_list;

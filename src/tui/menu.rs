@@ -19,6 +19,8 @@ pub enum Opens {
     Optimise,
     Startup,
     Memory,
+    Status,
+    History,
 }
 
 pub struct Row {
@@ -58,6 +60,16 @@ pub const ROWS: &[Row] = &[
         title: "Memory",
         hint: "running programs, and closing them",
         opens: Opens::Memory,
+    },
+    Row {
+        title: "Status",
+        hint: "how the PC is doing",
+        opens: Opens::Status,
+    },
+    Row {
+        title: "History",
+        hint: "earlier runs, undo, what waits",
+        opens: Opens::History,
     },
 ];
 

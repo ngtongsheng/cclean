@@ -21,7 +21,7 @@ pub(crate) mod report;
 pub(crate) mod selection;
 pub(crate) mod session;
 mod startup;
-mod status;
+pub(crate) mod status;
 pub(crate) mod style;
 mod undo;
 pub(crate) mod wrap;

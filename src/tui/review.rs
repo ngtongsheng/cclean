@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use cclean::{Item, NotPutBack};
+use cclean::{Item, NotPutBack, PlanHash};
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::text::Line;
@@ -14,6 +14,7 @@ use super::scroll::ScrollText;
 use crate::cli::report;
 
 /// What a person picked.
+#[derive(Debug, PartialEq, Eq)]
 pub struct Chosen {
     pub items: Vec<Item>,
     /// The time from before the reading that found the items.
@@ -23,6 +24,13 @@ pub struct Chosen {
     /// The run that this undoes, and what of it stays as it is.
     pub undo_of: Option<String>,
     pub not_put_back: Vec<NotPutBack>,
+}
+
+/// A plan that is saved already, and the hash of it as it is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    pub plan: String,
+    pub hash: PlanHash,
 }
 
 /// What a key on a screen leads to.
@@ -44,6 +52,8 @@ pub struct Review {
     chosen: Arc<Chosen>,
     /// What was left out of the choice and why, or empty.
     left_out: String,
+    /// Set for a waiting question: a yes applies this plan and saves none.
+    saved: Option<Saved>,
     state: State,
 }
 
@@ -73,8 +83,21 @@ impl Review {
         Self {
             chosen,
             left_out,
+            saved: None,
             state,
         }
+    }
+
+    /// The question about a saved plan, which keeps waiting until it gets a yes.
+    pub fn of_saved(chosen: Arc<Chosen>, saved: Saved, text: String) -> Self {
+        let mut review = Self::new(chosen, String::new());
+        review.saved = Some(saved);
+        review.prepared(Ok(text));
+        review
+    }
+
+    pub fn saved(&self) -> Option<Saved> {
+        self.saved.clone()
     }
 
     pub fn chosen(&self) -> Arc<Chosen> {
@@ -134,6 +157,7 @@ impl Review {
     pub fn draw(&mut self, frame: &mut Frame, look: Look) {
         let amount = report::amount(&self.chosen.items);
         let room = look::body(frame.area());
+        let waits = self.saved.is_some();
         let (text, keys) = match &mut self.state {
             State::Preparing => {
                 let body = look::frame(frame, look, "Review", &amount, "Esc back");
@@ -154,10 +178,20 @@ impl Review {
                 *drawn = true;
                 *end_seen |= below == 0;
                 let keys = if *end_seen {
-                    "y do it   Esc back   Up/Down scroll".to_owned()
+                    let back = if waits {
+                        "Esc: it keeps waiting"
+                    } else {
+                        "Esc back"
+                    };
+                    format!("y do it   {back}   Up/Down scroll")
                 } else {
                     let lines = if below == 1 { "line" } else { "lines" };
-                    format!("{below} more {lines} to read first   Up/Down scroll   Esc back")
+                    let (scroll, back) = if waits {
+                        ("Up/Down", "Esc: it waits")
+                    } else {
+                        ("Up/Down scroll", "Esc back")
+                    };
+                    format!("{below} more {lines} to read first   {scroll}   {back}")
                 };
                 (text, keys)
             }

@@ -12,10 +12,13 @@ use cclean::{
 
 use super::apps;
 use super::debloat::StoreApps;
+use super::history;
 use super::memory;
 use super::optimise;
 use super::pick::Select;
+use super::review::Chosen;
 use super::startup;
+use super::status;
 use crate::cli::check;
 use crate::cli::optimise::selection as optimise_selection;
 use crate::cli::session::Session;
@@ -44,6 +47,23 @@ pub enum Answer {
     Memory {
         reading: u64,
         found: Result<memory::Found, String>,
+    },
+    /// How the PC is doing, as text.
+    Status { reading: u64, text: String },
+    /// The waiting questions and the runs, or why they could not be read.
+    History {
+        reading: u64,
+        found: Result<history::Found, String>,
+    },
+    /// A waiting plan as it is now, or why nobody can say yes to it.
+    Question {
+        reading: u64,
+        found: Result<history::Question, String>,
+    },
+    /// What of a run can be put back, or why nothing can.
+    Undo {
+        reading: u64,
+        found: Result<Chosen, String>,
     },
     /// The settings and the installed Store apps.
     Debloat {
@@ -207,6 +227,26 @@ pub fn read_startup(session: &Session, reading: u64) -> Answer {
 pub fn read_memory(session: &Session, reading: u64) -> Answer {
     let found = memory::find(session);
     Answer::Memory { reading, found }
+}
+
+pub fn read_status(session: &Session, reading: u64) -> Answer {
+    let text = status::find(session);
+    Answer::Status { reading, text }
+}
+
+pub fn read_history(session: &Session, reading: u64) -> Answer {
+    let found = history::find(session);
+    Answer::History { reading, found }
+}
+
+pub fn read_question(session: &Session, reading: u64, plan: &str) -> Answer {
+    let found = history::question(session, plan);
+    Answer::Question { reading, found }
+}
+
+pub fn read_undo(session: &Session, reading: u64, run: &str) -> Answer {
+    let found = history::undo(session, run);
+    Answer::Undo { reading, found }
 }
 
 pub fn read_debloat(session: &Session, reading: u64) -> Answer {

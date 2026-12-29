@@ -152,9 +152,19 @@ impl Driven {
     /// From a list through the review and its yes to the result.
     pub fn yes(&mut self) {
         self.press(KeyCode::Enter);
+        self.agree();
+    }
+
+    /// What the loop of the app does after a frame: keys from here on count.
+    pub fn listen(&mut self) {
+        self.0.starts_to_listen();
+    }
+
+    /// From a review through its yes to the result.
+    pub fn agree(&mut self) {
         // Drawn once, then the review listens.
         assert!(self.text().contains("Review"));
-        self.0.starts_to_listen();
+        self.listen();
         self.press(KeyCode::End);
         let review = self.text();
         assert!(review.contains("y do it"), "{review}");

@@ -12,6 +12,7 @@ use super::apps::Apps;
 use super::change;
 use super::clean::Clean;
 use super::debloat;
+use super::history::{self, History, RunShown};
 use super::jobs::{self, Answer, Work};
 use super::kept_model::{self, KeptModel, Next};
 use super::look::{self, Look};
@@ -22,6 +23,7 @@ use super::pick::{self, Picker};
 use super::result::{Ended, Leave, Working};
 use super::review::{Chosen, Reply, Review, Step};
 use super::startup::Startup;
+use super::status::{self, Status};
 use crate::cli::output::human_bytes;
 use crate::cli::selection;
 use crate::cli::session::Session;
@@ -31,9 +33,13 @@ enum Screen {
     Apps(Apps),
     Startup(Startup),
     Memory(Memory),
+    Status(Status),
+    History(History),
+    /// One run of the history, with its text.
+    Run(Box<RunShown>),
     /// Debloat or Optimise.
     Pick(Picker),
-    /// The ticked ids become items, then the review takes its place.
+    /// The ticked ids become items, or a waiting plan is read, then the review takes its place.
     Making,
     /// Which model launchers get, between the list and the review.
     KeptModel(KeptModel),
@@ -133,6 +139,33 @@ impl App {
             Answer::Memory { reading, found } => {
                 if let Some(Screen::Memory(memory)) = self.reader(reading) {
                     memory.found(found);
+                }
+            }
+            Answer::Status { reading, text } => {
+                if let Some(Screen::Status(status)) = self.reader(reading) {
+                    status.found(text);
+                }
+            }
+            Answer::History { reading, found } => {
+                if let Some(Screen::History(history)) = self.reader(reading) {
+                    history.found(found);
+                }
+            }
+            Answer::Question { reading, found } => {
+                if let Some(Screen::Making) = self.reader(reading) {
+                    self.screens.pop();
+                    self.review_saved(found);
+                }
+            }
+            Answer::Undo { reading, found } => {
+                if let Some(Screen::Run(run)) = self.reader(reading) {
+                    match found {
+                        Ok(chosen) => {
+                            run.looked();
+                            self.review(chosen, String::new());
+                        }
+                        Err(why) => run.refused(&why),
+                    }
                 }
             }
             Answer::Debloat {
@@ -259,6 +292,42 @@ impl App {
                 }
                 memory::Reply::Review(chosen) => self.review(chosen, String::new()),
             },
+            Screen::Status(status) => match status.key(key.code) {
+                status::Reply::Stay => {}
+                status::Reply::Back => self.back(),
+                status::Reply::Again => {
+                    self.back();
+                    self.open(Opens::Status);
+                }
+            },
+            Screen::History(history) => match history.key(key.code) {
+                history::Reply::Stay => {}
+                history::Reply::Back => self.back(),
+                history::Reply::Run(run) => {
+                    let reading = self.next_reading();
+                    let screen = Screen::Run(run);
+                    self.screens.push(Opened { reading, screen });
+                }
+                history::Reply::Question(plan) => {
+                    let reading = self.next_reading();
+                    let session = Arc::clone(&self.session);
+                    self.work.push(Box::new(move |_| {
+                        jobs::read_question(&session, reading, &plan)
+                    }));
+                    let screen = Screen::Making;
+                    self.screens.push(Opened { reading, screen });
+                }
+            },
+            Screen::Run(shown) => match shown.key(key.code) {
+                history::RunReply::Stay => {}
+                history::RunReply::Back => self.back(),
+                history::RunReply::Undo(run) => {
+                    let reading = opened.reading;
+                    let session = Arc::clone(&self.session);
+                    self.work
+                        .push(Box::new(move |_| jobs::read_undo(&session, reading, &run)));
+                }
+            },
             Screen::Pick(picker) => match picker.key(key.code) {
                 pick::Reply::Stay => {}
                 pick::Reply::Back => self.back(),
@@ -330,6 +399,20 @@ impl App {
         self.screens.push(Opened { reading, screen });
     }
 
+    /// The review of a plan that waits, or why nobody can say yes to it.
+    fn review_saved(&mut self, found: Result<history::Question, String>) {
+        match found {
+            Ok(question) => {
+                let chosen = Arc::new(question.chosen);
+                let review = Review::of_saved(chosen, question.saved, question.text);
+                let reading = self.next_reading();
+                let screen = Screen::Review(review);
+                self.screens.push(Opened { reading, screen });
+            }
+            Err(why) => self.review_made(Err(why), SystemTime::now()),
+        }
+    }
+
     /// The review of the items that a list made, or why there are none.
     fn review_made(&mut self, items: Result<Vec<Item>, String>, made: SystemTime) {
         let chosen = |items| Chosen {
@@ -367,11 +450,13 @@ impl App {
             return;
         };
         let chosen = review.chosen();
+        let saved = review.saved();
         let reading = opened.reading;
         opened.screen = Screen::Working(Working::new(Arc::clone(&chosen)));
         let session = Arc::clone(&self.session);
-        self.change = Some(Box::new(move |updates| {
-            change::carry_out(&session, reading, &chosen, updates)
+        self.change = Some(Box::new(move |updates| match saved {
+            Some(saved) => change::carry_out_saved(&session, reading, &chosen, saved, updates),
+            None => change::carry_out(&session, reading, &chosen, updates),
         }));
     }
 
@@ -427,6 +512,16 @@ impl App {
                     .push(Box::new(move |_| jobs::read_memory(&session, reading)));
                 Screen::Memory(Memory::new())
             }
+            Opens::Status => {
+                self.work
+                    .push(Box::new(move |_| jobs::read_status(&session, reading)));
+                Screen::Status(Status::new())
+            }
+            Opens::History => {
+                self.work
+                    .push(Box::new(move |_| jobs::read_history(&session, reading)));
+                Screen::History(History::new())
+            }
             Opens::Debloat => {
                 self.work
                     .push(Box::new(move |_| jobs::read_debloat(&session, reading)));
@@ -460,6 +555,9 @@ impl App {
                 Screen::Apps(apps) => apps.draw(frame, self.look),
                 Screen::Startup(startup) => startup.draw(frame, self.look),
                 Screen::Memory(memory) => memory.draw(frame, self.look),
+                Screen::Status(status) => status.draw(frame, self.look),
+                Screen::History(history) => history.draw(frame, self.look),
+                Screen::Run(run) => run.draw(frame, self.look),
                 Screen::Pick(picker) => picker.draw(frame, self.look),
                 Screen::Making => {
                     let body = look::frame(frame, self.look, "Review", "", "Esc back");
