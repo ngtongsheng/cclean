@@ -245,7 +245,7 @@ fn columns(text: &str) -> usize {
 }
 
 /// Leaves out the middle of what is too long: of a path the start and the end say most.
-fn cut_middle(text: &str, room: usize) -> String {
+pub(super) fn cut_middle(text: &str, room: usize) -> String {
     const GAP: &str = "...";
     if columns(text) <= room {
         return text.to_owned();

@@ -42,6 +42,8 @@ pub enum Reply {
 
 pub struct Review {
     chosen: Arc<Chosen>,
+    /// What was left out of the choice and why, or empty.
+    left_out: String,
     state: State,
 }
 
@@ -61,10 +63,17 @@ enum State {
 }
 
 impl Review {
-    pub fn new(chosen: Arc<Chosen>) -> Self {
+    /// With nothing left to do there is only `left_out` to read, and nothing to say yes to.
+    pub fn new(chosen: Arc<Chosen>, left_out: String) -> Self {
+        let state = if chosen.items.is_empty() {
+            State::Refused(ScrollText::new(format!("{left_out}\nNothing was changed.")))
+        } else {
+            State::Preparing
+        };
         Self {
             chosen,
-            state: State::Preparing,
+            left_out,
+            state,
         }
     }
 
@@ -76,7 +85,10 @@ impl Review {
     pub fn prepared(&mut self, question: Result<String, String>) {
         self.state = match question {
             Ok(text) => State::Asking {
-                text: ScrollText::new(text),
+                text: ScrollText::new(match self.left_out.as_str() {
+                    "" => text,
+                    left_out => format!("{left_out}\n{text}"),
+                }),
                 drawn: false,
                 listens: false,
                 end_seen: false,

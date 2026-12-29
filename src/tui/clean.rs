@@ -30,6 +30,8 @@ struct Read {
     list: TickList,
     /// What each row of the list stands for.
     rows: Vec<TargetRow>,
+    /// All models that were found, also those that a row of a cache folder counts.
+    models: Vec<Item>,
     /// The items of the marked row, when it is open.
     opened: Option<TickList>,
     /// The answer to `?`, until a key closes it.
@@ -61,6 +63,14 @@ impl Clean {
     /// `made` is the time from before the reading.
     pub fn found(&mut self, findings: &Findings, made: SystemTime) {
         self.state = State::Read(Box::new(Read::new(findings, made)));
+    }
+
+    /// The models of the reading, ticked or not.
+    pub fn models(&self) -> &[Item] {
+        match &self.state {
+            State::Reading(_) => &[],
+            State::Read(read) => &read.models,
+        }
     }
 
     pub fn key(&mut self, code: KeyCode) -> Step {
@@ -124,6 +134,12 @@ impl Read {
         Self {
             list: TickList::new(lines),
             rows,
+            models: findings
+                .items
+                .iter()
+                .filter(|item| item.target == AI_MODELS)
+                .cloned()
+                .collect(),
             opened: None,
             why: None,
             unread: check::unread(findings.skipped_dirs),

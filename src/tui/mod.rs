@@ -4,6 +4,7 @@ mod app;
 mod change;
 mod clean;
 mod jobs;
+mod kept_model;
 mod look;
 mod menu;
 mod result;

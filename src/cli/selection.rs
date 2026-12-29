@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cclean::{
-    AI_MODELS, APPS, Approval, Group, Item, LEFTOVERS, MEMORY, ModelFile, ModelsReport,
-    OLD_INSTALLERS, Target, delete_models, find_items, is_autostart_entry, is_optimise, is_startup,
-    listed_targets, setting, store_app, targets,
+    AI_MODELS, APPS, Approval, Group, Item, LEFTOVERS, MEMORY, ModelCleanReport, ModelError,
+    ModelFile, ModelsReport, OLD_INSTALLERS, ProtectedPaths, Target, delete_models, find_items,
+    is_autostart_entry, is_optimise, is_startup, listed_targets, setting, store_app, targets,
 };
 
 use super::CliError;
@@ -111,21 +111,29 @@ pub fn items(
     } else {
         named
     };
-    // Refuses paths that are no model file, and a wrong --repoint-to. Nothing is changed.
-    let checked = delete_models(
-        &report(&found),
-        &session.protected,
-        &selected,
-        args.repoint_to.as_deref(),
-        false,
-    )
-    .map_err(|err| CliError::Usage(err.to_string()))?;
+    let wanted = args.repoint_to.as_deref();
+    let (checked, repoint_to) = check_models(&found, &session.protected, &selected, wanted)
+        .map_err(|err| CliError::Usage(err.to_string()))?;
     let chosen = |item: &Item| checked.models.iter().any(|model| model.path == item.path);
-    let repoint_to = args.repoint_to.as_deref().and_then(|wanted| {
+    items.extend(found.iter().filter(|item| chosen(item)).cloned());
+    Ok(Selection { items, repoint_to })
+}
+
+/// Refuses paths of `selected` that are no model file among `found`, and a `wanted` model that
+/// launchers cannot get. Returns what deleting would do, and `wanted` spelled as it was found.
+/// Nothing is changed.
+pub fn check_models(
+    found: &[Item],
+    protected: &ProtectedPaths,
+    selected: &[PathBuf],
+    wanted: Option<&Path>,
+) -> Result<(ModelCleanReport, Option<PathBuf>), ModelError> {
+    let checked = delete_models(&report(found), protected, selected, wanted, false)?;
+    let spelled = wanted.and_then(|wanted| {
         let same = |item: &&Item| {
             delete_models(
                 &report(std::slice::from_ref(*item)),
-                &session.protected,
+                protected,
                 &[wanted.to_path_buf()],
                 None,
                 false,
@@ -134,8 +142,7 @@ pub fn items(
         };
         found.iter().find(same).map(|item| item.path.clone())
     });
-    items.extend(found.iter().filter(|item| chosen(item)).cloned());
-    Ok(Selection { items, repoint_to })
+    Ok((checked, spelled))
 }
 
 fn leftovers_need_items() -> CliError {

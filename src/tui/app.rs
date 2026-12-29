@@ -9,6 +9,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use super::change;
 use super::clean::Clean;
 use super::jobs::{self, Answer, Work};
+use super::kept_model::{self, KeptModel, Next};
 use super::look::{self, Look};
 use super::menu::{self, Opens, Row};
 use super::result::{Ended, Working};
@@ -18,6 +19,8 @@ use crate::cli::session::Session;
 
 enum Screen {
     Clean(Clean),
+    /// Which model launchers get, between the list and the review.
+    KeptModel(KeptModel),
     Review(Review),
     /// Takes the place of its review, and the result takes its place.
     Working(Working),
@@ -172,7 +175,16 @@ impl App {
             Screen::Clean(clean) => match clean.key(key.code) {
                 Step::Stay => {}
                 Step::Back => self.back(),
-                Step::Review(chosen) => self.review(chosen),
+                Step::Review(chosen) => {
+                    let models = clean.models();
+                    let next = kept_model::next(chosen, models, &self.session.protected);
+                    self.follow(next);
+                }
+            },
+            Screen::KeptModel(kept) => match kept.key(key.code) {
+                kept_model::Reply::Stay => {}
+                kept_model::Reply::Back => self.back(),
+                kept_model::Reply::Picked(chosen) => self.review(chosen, String::new()),
             },
             Screen::Review(review) => match review.key(key.code) {
                 Reply::Stay => {}
@@ -193,15 +205,28 @@ impl App {
         self.screens.pop();
     }
 
-    fn review(&mut self, chosen: Chosen) {
+    fn follow(&mut self, next: Next) {
+        match next {
+            Next::Review { chosen, left_out } => self.review(chosen, left_out),
+            Next::Ask(kept) => {
+                let reading = self.next_reading();
+                let screen = Screen::KeptModel(kept);
+                self.screens.push(Opened { reading, screen });
+            }
+        }
+    }
+
+    fn review(&mut self, chosen: Chosen, left_out: String) {
         let chosen = Arc::new(chosen);
         let reading = self.next_reading();
-        let session = Arc::clone(&self.session);
-        let shown = Arc::clone(&chosen);
-        self.work.push(Box::new(move |_| {
-            change::prepare(&session, reading, &shown)
-        }));
-        let screen = Screen::Review(Review::new(chosen));
+        if !chosen.items.is_empty() {
+            let session = Arc::clone(&self.session);
+            let shown = Arc::clone(&chosen);
+            self.work.push(Box::new(move |_| {
+                change::prepare(&session, reading, &shown)
+            }));
+        }
+        let screen = Screen::Review(Review::new(chosen, left_out));
         self.screens.push(Opened { reading, screen });
     }
 
@@ -274,6 +299,7 @@ impl App {
         match self.screens.last_mut() {
             Some(opened) => match &mut opened.screen {
                 Screen::Clean(clean) => clean.draw(frame, self.look),
+                Screen::KeptModel(kept) => kept.draw(frame, self.look),
                 Screen::Review(review) => review.draw(frame, self.look),
                 Screen::Working(working) => working.draw(frame, self.look),
                 Screen::Ended(ended) => ended.draw(frame, self.look),
