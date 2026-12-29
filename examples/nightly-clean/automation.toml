@@ -1,0 +1,41 @@
+# Nightly clean: delete what is free to delete, say how much that freed, check the disk.
+# Needs cclean, aautomation and uv. Copy this folder to
+# %USERPROFILE%\automation\automations\nightly-clean, then:
+#   aautomation save nightly-clean    (asks for your yes in a window)
+#   aautomation run nightly-clean
+#
+# For now you run it by hand: aautomation has no time starts yet. When it has them, add:
+#
+# [[start]]
+# on = "time"
+# at = "03:00"
+# missed = "once"
+
+format = 1
+name = "nightly-clean"
+title = "Nightly clean"
+about = "Deletes caches and old build output, and says how much space that freed."
+icon = "trash"
+double_start = "skip"
+
+[[steps]]
+id = "clean"
+kind = "command"
+# When cclean is not on your PATH, write its full path in single quotes, for example
+# 'C:\Users\you\.cargo\bin\cclean.exe'
+run = ["cclean", "run", "--json"]
+# What cclean deletes here is gone for good, but it is only what a tool makes or downloads again.
+effect = "changes"
+# Safe to run again after it was cut off.
+again = "yes"
+limit = "2h"
+
+[[steps]]
+id = "report"
+kind = "command"
+run = ["uv", "run", "report.py"]
+effect = "reads"
+tell = "{{steps.report.text}}"
+
+[check]
+run = ["uv", "run", "check.py"]

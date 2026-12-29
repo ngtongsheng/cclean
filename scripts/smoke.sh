@@ -76,6 +76,13 @@ printf 'build/\n' >"$h/projects/src/.gitignore"
 printf 'int main;\n' >"$h/projects/src/build/main.c"
 git -C "$h/projects/src" -c core.autocrlf=false add -f build/main.c
 
+# For the example automation at the end. uv keeps its Pythons and its cache below the real profile.
+aautomation="$(command -v aautomation || true)"
+[ -n "$aautomation" ] || [ ! -x "$HOME/.cargo/bin/aautomation.exe" ] || aautomation="$HOME/.cargo/bin/aautomation.exe"
+real_profile="${USERPROFILE:-}"
+real_local="${LOCALAPPDATA:-}"
+real_appdata="${APPDATA:-}"
+
 # All three, or a run would clean the folders of the real PC: CCLEAN_HOME only moves cclean's own state.
 home="$(windows_path "$h")"
 export CCLEAN_HOME="$home"
@@ -484,3 +491,44 @@ has '"recycled_bytes":4096' "the run says what went to the bin"
 gone "the folder is no longer there" old-videos
 there "it is in the Recycle Bin" RecycleBin/old-videos/party.mp4
 
+# The example automation: its plan passes the check of aautomation, and its two scripts take the
+# report of a real run. aautomation never saves or runs it here.
+example=examples/nightly-clean
+if [ -z "$aautomation" ]; then
+  echo "skip  aautomation not found: the plan of the example is not checked"
+else
+  out="$(AAUTOMATION_HOME="$home/aautomation" "$aautomation" check "$example" --json)" ||
+    fail "aautomation check of the example: $out"
+  has '"ok":true' "aautomation accepts the example"
+  has '"warnings":[]' "aautomation has no warning about the example"
+fi
+
+# script <name> <run report>: runs a script of the example as aautomation does; its answer is in $out.
+script() {
+  out="$(printf '{"inputs":{},"steps":{"clean":%s},"memory":{},"files":""}' "$2" |
+    USERPROFILE="$real_profile" LOCALAPPDATA="$real_local" APPDATA="$real_appdata" \
+      uv run "$example/$1" 2>"$work/stderr")" || fail "$1: $(cat "$work/stderr")"
+}
+
+if ! command -v uv >/dev/null 2>&1; then
+  echo "skip  uv not found: the scripts of the example are not run"
+else
+  mkdir -p "$h/projects/old/target" "$h/projects/web/node_modules/pkg"
+  for made in projects/old/target/out.bin projects/web/node_modules/pkg/index.js; do
+    file "$h/$made" 512
+    touch -d '10 days ago' "$h/$made"
+  done
+  expect 0 run --json
+  report="$out"
+  gone "the run frees build folders" projects/old/target projects/web/node_modules/pkg/index.js
+  script report.py "$report"
+  has '"text": "Freed ' "report.py says what was freed"
+  script check.py "$report"
+  has '{"ok": true}' "check.py agrees with the run"
+  # The fresh build folder is still there, with a file from before this run.
+  started="$(printf '%s' "$report" | grep -o '"started_at_ms":[0-9]*')"
+  script check.py "{$started,\"items\":[{\"target\":\"cargo-target\",\"path\":\"$home/projects/fresh/target\",\"result\":\"done\"}]}"
+  has '"ok": false' "check.py sees a file that should be gone"
+  script report.py '{"freed_bytes":0,"items":[]}'
+  has '{"stop": "Nothing to clean."}' "report.py stops when nothing was freed"
+fi
