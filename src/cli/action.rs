@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cclean::{Approval, Consent, Item, plan_hash, preview_models, save_plan};
@@ -48,20 +48,14 @@ pub fn carry_out(
     if selection.items.is_empty() {
         return output::line("Nothing to clean.");
     }
-    let preview = preview_models(
-        &session.roots,
-        &session.protected,
+    let repoint_to = selection.repoint_to.as_deref();
+    let text = preview(
+        session,
         &selection.items,
-        selection.repoint_to.as_deref(),
-    )
-    .map_err(|err| CliError::Usage(err.to_string()))?;
-    let text = report::preview(
-        &selection.items,
-        None,
-        preview.as_ref(),
+        repoint_to,
         paths,
         Paint::stderr(),
-    );
+    )?;
     if !prompt::confirm(&text)? {
         return output::line("Nothing was changed.");
     }
@@ -69,6 +63,19 @@ pub fn carry_out(
     // The plan holds the items that were shown, whatever is in its file by now.
     let consent = Consent::Person(plan_hash(&plan)?);
     apply::execute(session, &plan.plan, consent, json, paths)
+}
+
+/// What a person reads before they say yes to `items`, here and in the app.
+pub fn preview(
+    session: &Session,
+    items: &[Item],
+    repoint_to: Option<&Path>,
+    paths: bool,
+    paint: Paint,
+) -> Result<String, CliError> {
+    let models = preview_models(&session.roots, &session.protected, items, repoint_to)
+        .map_err(|err| CliError::Usage(err.to_string()))?;
+    Ok(report::preview(items, None, models.as_ref(), paths, paint))
 }
 
 /// Free items are done at once. Those that need a yes go into a plan of their own, which waits.

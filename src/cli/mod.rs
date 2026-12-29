@@ -1,6 +1,6 @@
 pub(crate) mod action;
 mod answer;
-mod apply;
+pub(crate) mod apply;
 mod apps;
 mod ask;
 mod big;
@@ -119,7 +119,7 @@ impl CliError {
         }
     }
 
-    fn message(&self) -> &str {
+    pub fn message(&self) -> &str {
         match self {
             Self::Usage(message) | Self::Failed(message) => message,
             Self::Asked | Self::ReportedFailure => "",

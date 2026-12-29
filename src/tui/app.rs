@@ -6,15 +6,22 @@ use cclean::Disk;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use super::change;
 use super::clean::Clean;
 use super::jobs::{self, Answer, Work};
 use super::look::{self, Look};
 use super::menu::{self, Opens, Row};
+use super::result::{Ended, Working};
+use super::review::{Chosen, Reply, Review, Step};
 use crate::cli::output::human_bytes;
 use crate::cli::session::Session;
 
 enum Screen {
     Clean(Clean),
+    Review(Review),
+    /// Takes the place of its review, and the result takes its place.
+    Working(Working),
+    Ended(Ended),
 }
 
 /// A screen on top of the menu.
@@ -36,6 +43,8 @@ pub struct App {
     readings: u64,
     /// What is to run in threads of its own.
     work: Vec<Work>,
+    /// What a person said yes to, one at a time.
+    change: Option<Work>,
     drive: Option<(String, Disk)>,
     /// Whether the last frame had room only for the request for a larger window.
     small: bool,
@@ -43,8 +52,7 @@ pub struct App {
 
 impl App {
     pub fn new(rows: &'static [Row], look: Look, session: Arc<Session>) -> Self {
-        let of_drive = Arc::clone(&session);
-        Self {
+        let mut app = Self {
             quit: false,
             rows,
             look,
@@ -52,14 +60,28 @@ impl App {
             marked: 0,
             screens: Vec::new(),
             readings: 0,
-            work: vec![Box::new(move |_| jobs::read_drive(&of_drive))],
+            work: Vec::new(),
+            change: None,
             drive: None,
             small: false,
-        }
+        };
+        app.read_drive();
+        app
+    }
+
+    fn read_drive(&mut self) {
+        let session = Arc::clone(&self.session);
+        self.work
+            .push(Box::new(move |_| jobs::read_drive(&session)));
     }
 
     pub fn take_work(&mut self) -> Vec<Work> {
         std::mem::take(&mut self.work)
+    }
+
+    /// The change that is to start. It must run to its end.
+    pub fn take_change(&mut self) -> Option<Work> {
+        self.change.take()
     }
 
     pub fn receive(&mut self, answer: Answer) {
@@ -70,10 +92,34 @@ impl App {
                     clean.looking(line);
                 }
             }
-            Answer::Found { reading, findings } => {
+            Answer::Found {
+                reading,
+                findings,
+                made,
+            } => {
                 if let Some(Screen::Clean(clean)) = self.reader(reading) {
-                    clean.found(&findings);
+                    clean.found(&findings, made);
                 }
+            }
+            Answer::Prepared { reading, question } => {
+                if let Some(Screen::Review(review)) = self.reader(reading) {
+                    review.prepared(question);
+                }
+            }
+            Answer::Changing {
+                reading,
+                done,
+                freed_bytes,
+            } => {
+                if let Some(Screen::Working(working)) = self.reader(reading) {
+                    working.is_at(done, freed_bytes);
+                }
+            }
+            Answer::Changed { reading, text } => {
+                if let Some(screen) = self.reader(reading) {
+                    *screen = Screen::Ended(Ended::new(text));
+                }
+                self.read_drive();
             }
         }
     }
@@ -86,13 +132,31 @@ impl App {
             .map(|opened| &mut opened.screen)
     }
 
+    /// True once for each question, when it is on the screen. The caller then throws away the
+    /// keys that already wait.
+    pub fn starts_to_listen(&mut self) -> bool {
+        match self.screens.last_mut().map(|opened| &mut opened.screen) {
+            Some(Screen::Review(review)) => review.starts_to_listen(),
+            _ => false,
+        }
+    }
+
     pub fn key(&mut self, key: KeyEvent) {
         // Windows reports the release of a key too.
         if key.kind == KeyEventKind::Release {
             return;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
-            self.quit |= matches!(key.code, KeyCode::Char('c' | 'C'));
+        let is_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let is_ctrl_c = is_ctrl && matches!(key.code, KeyCode::Char('c' | 'C'));
+        if let Some(Screen::Working(working)) = self.screens.last_mut().map(|o| &mut o.screen) {
+            if is_ctrl_c || matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
+                working.refuse();
+            }
+            return;
+        }
+        self.quit |= is_ctrl_c;
+        // A letter with one of these is not that letter.
+        if is_ctrl || key.modifiers.contains(KeyModifiers::ALT) {
             return;
         }
         // What cannot be seen must not be moved or opened.
@@ -100,18 +164,67 @@ impl App {
             self.quit |= key.code == KeyCode::Char('q');
             return;
         }
-        let is_left = match self.screens.last_mut() {
-            Some(opened) => match &mut opened.screen {
-                Screen::Clean(clean) => clean.key(key.code),
-            },
-            None => {
-                self.menu_key(key.code);
-                false
-            }
+        let Some(opened) = self.screens.last_mut() else {
+            self.menu_key(key.code);
+            return;
         };
-        if is_left {
-            self.screens.pop();
+        match &mut opened.screen {
+            Screen::Clean(clean) => match clean.key(key.code) {
+                Step::Stay => {}
+                Step::Back => self.back(),
+                Step::Review(chosen) => self.review(chosen),
+            },
+            Screen::Review(review) => match review.key(key.code) {
+                Reply::Stay => {}
+                Reply::Back => self.back(),
+                Reply::Yes => self.carry_out(),
+            },
+            Screen::Working(_) => {}
+            // Back to the menu: what the screens below show is no longer so.
+            Screen::Ended(ended) => {
+                if ended.key(key.code) {
+                    self.screens.clear();
+                }
+            }
         }
+    }
+
+    fn back(&mut self) {
+        self.screens.pop();
+    }
+
+    fn review(&mut self, chosen: Chosen) {
+        let chosen = Arc::new(chosen);
+        let reading = self.next_reading();
+        let session = Arc::clone(&self.session);
+        let shown = Arc::clone(&chosen);
+        self.work.push(Box::new(move |_| {
+            change::prepare(&session, reading, &shown)
+        }));
+        let screen = Screen::Review(Review::new(chosen));
+        self.screens.push(Opened { reading, screen });
+    }
+
+    /// Only for a yes in the review on top.
+    fn carry_out(&mut self) {
+        let Some(opened) = self.screens.last_mut() else {
+            return;
+        };
+        let Screen::Review(review) = &opened.screen else {
+            return;
+        };
+        let chosen = review.chosen();
+        let reading = opened.reading;
+        opened.screen = Screen::Working(Working::new(Arc::clone(&chosen)));
+        let session = Arc::clone(&self.session);
+        self.change = Some(Box::new(move |updates| {
+            change::carry_out(&session, reading, &chosen, updates)
+        }));
+    }
+
+    fn next_reading(&mut self) -> u64 {
+        self.readings += 1;
+        self.readings
     }
 
     fn menu_key(&mut self, code: KeyCode) {
@@ -132,8 +245,7 @@ impl App {
     }
 
     fn open(&mut self, opens: Opens) {
-        self.readings += 1;
-        let reading = self.readings;
+        let reading = self.next_reading();
         let session = Arc::clone(&self.session);
         let screen = match opens {
             Opens::Clean => {
@@ -149,12 +261,22 @@ impl App {
     pub fn draw(&mut self, frame: &mut Frame) {
         self.small = !look::fits(frame.area());
         if self.small {
-            look::too_small(frame);
+            let is_working = matches!(
+                self.screens.last(),
+                Some(Opened {
+                    screen: Screen::Working(_),
+                    ..
+                })
+            );
+            look::too_small(frame, !is_working);
             return;
         }
         match self.screens.last_mut() {
             Some(opened) => match &mut opened.screen {
                 Screen::Clean(clean) => clean.draw(frame, self.look),
+                Screen::Review(review) => review.draw(frame, self.look),
+                Screen::Working(working) => working.draw(frame, self.look),
+                Screen::Ended(ended) => ended.draw(frame, self.look),
             },
             None => self.draw_menu(frame),
         }
@@ -185,7 +307,7 @@ mod tests {
 
     use super::{Answer, App, Look, Opens, Row};
     use crate::tui::jobs::Updates;
-    use crate::tui::test_home::{TestHome, screen};
+    use crate::tui::test_home::{TestHome, screen, set_age};
 
     const ROWS: &[Row] = &[
         Row {
@@ -363,6 +485,55 @@ mod tests {
         let mut by_ctrl_c = app();
         by_ctrl_c.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(by_ctrl_c.quit);
+    }
+
+    #[test]
+    fn a_change_cannot_be_left() {
+        let home = TestHome::new();
+        set_age(&home.local("Temp/a.tmp", 100), 1);
+        let mut app = in_home(&home);
+        press(&mut app, KeyCode::Enter);
+        for answer in answers(&mut app) {
+            app.receive(answer);
+        }
+        press(&mut app, KeyCode::Enter);
+        for answer in answers(&mut app) {
+            app.receive(answer);
+        }
+        draw(&mut app, 80, 24);
+        assert!(app.starts_to_listen());
+        app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::ALT));
+        assert!(app.take_change().is_none(), "Alt+y is no y");
+        press(&mut app, KeyCode::Char('y'));
+        let change = app.take_change().unwrap();
+        assert!(!draw(&mut app, 80, 24).join(" ").contains("stopped"));
+
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        for key in [KeyCode::Esc.into(), KeyCode::Char('q').into(), ctrl_c] {
+            app.key(key);
+            assert!(!app.quit);
+            let text = draw(&mut app, 80, 24).join(" ");
+            assert!(text.contains("cannot be stopped halfway"), "{text}");
+            let text = draw(&mut app, 59, 14).join(" ");
+            assert!(!text.contains("q quits"), "{text}");
+            app.key(key);
+            assert!(!app.quit);
+        }
+
+        let (updates, sent) = Updates::channel();
+        let last = change(&updates);
+        for answer in sent.try_iter() {
+            app.receive(answer.unwrap());
+        }
+        let lines = draw(&mut app, 80, 24);
+        assert_eq!(lines[2], "1 of 1 done, 100 B freed");
+        app.receive(last);
+        assert_eq!(draw(&mut app, 80, 24)[0], "Result");
+        press(&mut app, KeyCode::Char('q'));
+        assert!(!app.quit);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.quit);
     }
 
     #[test]

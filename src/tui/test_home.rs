@@ -22,6 +22,10 @@ impl TestHome {
         }
     }
 
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
     pub fn local(&self, relative: &str, bytes: usize) -> PathBuf {
         write_file(&self.dir.path().join("LocalAppData").join(relative), bytes)
     }
@@ -75,11 +79,15 @@ pub fn set_age(path: &Path, days: u64) {
 pub fn screen(width: u16, height: u16, draw: impl FnOnce(&mut Frame)) -> Vec<String> {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(draw).unwrap();
-    terminal
-        .backend()
-        .buffer()
+    lines_of(&terminal)
+}
+
+/// What is on the screen now, in the same form.
+pub fn lines_of(terminal: &Terminal<TestBackend>) -> Vec<String> {
+    let buffer = terminal.backend().buffer();
+    buffer
         .content()
-        .chunks(usize::from(width))
+        .chunks(usize::from(buffer.area.width))
         .map(|line| {
             let text: String = line.iter().map(|cell| cell.symbol()).collect();
             text.trim_end().to_owned()

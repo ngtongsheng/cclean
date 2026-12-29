@@ -1,5 +1,7 @@
 //! The Clean screen: what `cclean check` finds, with tick boxes.
 
+use std::time::SystemTime;
+
 use cclean::{AI_MODELS, Approval, Findings, Item, LEFTOVERS, Target};
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
@@ -7,6 +9,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Text};
 
 use super::look::{self, Look};
+use super::review::{Chosen, Step};
 use super::tick_list::{Part, Row, TickList};
 use crate::cli::check;
 use crate::cli::output::human_bytes;
@@ -32,6 +35,10 @@ struct Read {
     /// The answer to `?`, until a key closes it.
     why: Option<String>,
     unread: Option<String>,
+    /// The time from before the reading.
+    made: SystemTime,
+    /// Whether Enter found nothing ticked, until the next key.
+    nothing_ticked: bool,
 }
 
 /// The items of one target with one kind of approval.
@@ -51,14 +58,14 @@ impl Clean {
         self.state = State::Reading(line);
     }
 
-    pub fn found(&mut self, findings: &Findings) {
-        self.state = State::Read(Box::new(Read::new(findings)));
+    /// `made` is the time from before the reading.
+    pub fn found(&mut self, findings: &Findings, made: SystemTime) {
+        self.state = State::Read(Box::new(Read::new(findings, made)));
     }
 
-    /// Whether the key leaves the screen.
-    pub fn key(&mut self, code: KeyCode) -> bool {
+    pub fn key(&mut self, code: KeyCode) -> Step {
         match &mut self.state {
-            State::Reading(_) => is_back(code),
+            State::Reading(_) => back_or_stay(code),
             State::Read(read) => read.key(code),
         }
     }
@@ -75,24 +82,22 @@ impl Clean {
 
     #[cfg(test)]
     fn ticked(&self) -> Vec<Item> {
-        let State::Read(read) = &self.state else {
-            return Vec::new();
-        };
-        let items = read.rows.iter().flat_map(|row| &row.items);
-        items
-            .zip(read.list.parts())
-            .filter(|(_, part)| part.ticked)
-            .map(|(item, _)| item.clone())
-            .collect()
+        match &self.state {
+            State::Reading(_) => Vec::new(),
+            State::Read(read) => read.ticked(),
+        }
     }
 }
 
-fn is_back(code: KeyCode) -> bool {
-    matches!(code, KeyCode::Esc | KeyCode::Left)
+fn back_or_stay(code: KeyCode) -> Step {
+    match code {
+        KeyCode::Esc | KeyCode::Left => Step::Back,
+        _ => Step::Stay,
+    }
 }
 
 impl Read {
-    fn new(findings: &Findings) -> Self {
+    fn new(findings: &Findings, made: SystemTime) -> Self {
         let listed = report::counted(&findings.items);
         let (mut lines, mut rows) = (Vec::new(), Vec::new());
         for (title, free) in report::BLOCKS {
@@ -122,17 +127,48 @@ impl Read {
             opened: None,
             why: None,
             unread: check::unread(findings.skipped_dirs),
+            made,
+            nothing_ticked: false,
         }
     }
 
-    fn key(&mut self, code: KeyCode) -> bool {
+    fn ticked(&self) -> Vec<Item> {
+        let items = self.rows.iter().flat_map(|row| &row.items);
+        items
+            .zip(self.list.parts())
+            .filter(|(_, part)| part.ticked)
+            .map(|(item, _)| item.clone())
+            .collect()
+    }
+
+    /// To the review of all that is ticked, also from an opened row.
+    fn review(&mut self) -> Step {
+        let items = self.ticked();
+        self.nothing_ticked = items.is_empty();
+        if self.nothing_ticked {
+            return Step::Stay;
+        }
+        Step::Review(Chosen {
+            items,
+            made: self.made,
+            repoint_to: None,
+            undo_of: None,
+            not_put_back: Vec::new(),
+        })
+    }
+
+    fn key(&mut self, code: KeyCode) -> Step {
+        self.nothing_ticked = false;
         if self.why.take().is_some() {
-            return false;
+            return Step::Stay;
         }
         let marked = self.list.marked();
         let Some(row) = self.rows.get(marked) else {
-            return is_back(code);
+            return back_or_stay(code);
         };
+        if code == KeyCode::Enter {
+            return self.review();
+        }
         if let Some(items) = &mut self.opened {
             match code {
                 KeyCode::Esc | KeyCode::Left => self.opened = None,
@@ -144,10 +180,10 @@ impl Read {
                     self.list.set_parts(marked, items.parts().collect());
                 }
             }
-            return false;
+            return Step::Stay;
         }
         match code {
-            KeyCode::Esc | KeyCode::Left => return true,
+            KeyCode::Esc | KeyCode::Left => return Step::Back,
             KeyCode::Char('?') => self.why = Some(row.why()),
             KeyCode::Right => self.opened = Some(row.open(&self.list, marked)),
             KeyCode::Char(' ') if row.is_picked_one_by_one() => {
@@ -155,10 +191,11 @@ impl Read {
             }
             _ => self.list.key(code),
         }
-        false
+        Step::Stay
     }
 
     fn draw(&mut self, frame: &mut Frame, look: Look) {
+        let below = self.below();
         let row = self.rows.get(self.list.marked());
         if let Some(why) = &self.why {
             let body = look::frame(frame, look, "Clean", "", "Any key closes this");
@@ -169,40 +206,48 @@ impl Read {
         if let (Some(row), Some(items)) = (row, &mut self.opened) {
             let title = format!("Clean: {}", row.target.title);
             let keys = if items.can_tick() {
-                "Space select   ? why   Esc back"
+                "Space select   Enter review   ? why   Esc back"
             } else {
-                "? why   Esc back"
+                "Enter review   ? why   Esc back"
             };
             let body = look::frame(frame, look, &title, &items.selected(), keys);
-            items.draw(frame, body, look);
+            let list = draw_below(frame, body, &below);
+            items.draw(frame, list, look);
             return;
         }
         let Some(row) = row else {
             let body = look::frame(frame, look, "Clean", "", "Esc back");
-            let list = self.draw_unread(frame, body);
+            let list = draw_below(frame, body, &below);
             frame.render_widget(Line::raw("Nothing to clean."), list);
             return;
         };
         let keys = if row.is_picked_one_by_one() {
-            "Right open   ? why   Esc back"
+            "Right open   Enter review   ? why   Esc back"
         } else {
-            "Space select   Right open   ? why   Esc back"
+            "Space select   Right open   Enter review   ? why   Esc back"
         };
         let body = look::frame(frame, look, "Clean", &self.list.selected(), keys);
-        let list = self.draw_unread(frame, body);
+        let list = draw_below(frame, body, &below);
         self.list.draw(frame, list, look);
     }
 
-    /// Says at the bottom what could not be read, and returns the room above.
-    fn draw_unread(&self, frame: &mut Frame, area: Rect) -> Rect {
-        let Some(unread) = &self.unread else {
-            return area;
-        };
-        let [above, line] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-        frame.render_widget(Line::raw(unread.as_str()), line);
-        above
+    /// What is said below the list: what could not be read, unless a key needs an answer.
+    fn below(&self) -> Option<String> {
+        if self.nothing_ticked {
+            return Some("Nothing is selected.".to_owned());
+        }
+        self.unread.clone().filter(|_| self.opened.is_none())
     }
+}
+
+/// Draws the line at the bottom, if there is one, and returns the room above.
+fn draw_below(frame: &mut Frame, area: Rect, text: &Option<String>) -> Rect {
+    let Some(text) = text else {
+        return area;
+    };
+    let [above, line] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    frame.render_widget(Line::raw(text.as_str()), line);
+    above
 }
 
 impl TargetRow {
@@ -278,7 +323,7 @@ mod tests {
     use cclean::{AI_MODELS, Approval, Findings, Item, LEFTOVERS, ModelUse};
     use ratatui::crossterm::event::KeyCode;
 
-    use super::Clean;
+    use super::{Clean, Step};
     use crate::cli::action::CleanArgs;
     use crate::cli::{check, selection};
     use crate::tui::look::Look;
@@ -287,16 +332,19 @@ mod tests {
     fn in_home(home: &TestHome) -> Clean {
         let mut clean = Clean::new();
         let roots = home.session().roots;
-        clean.found(&check::find(&roots, &selection::clean_ids(), |_| {}));
+        let made = SystemTime::now();
+        let found = check::find(&roots, &selection::clean_ids(), |_| {});
+        clean.found(&found, made);
         clean
     }
 
     fn with(items: Vec<Item>, skipped_dirs: u64) -> Clean {
         let mut clean = Clean::new();
-        clean.found(&Findings {
+        let findings = Findings {
             items,
             skipped_dirs,
-        });
+        };
+        clean.found(&findings, SystemTime::now());
         clean
     }
 
@@ -335,7 +383,8 @@ mod tests {
 
     fn press(clean: &mut Clean, codes: &[KeyCode]) {
         for code in codes {
-            assert!(!clean.key(*code), "{code:?} left the screen");
+            let step = clean.key(*code);
+            assert!(matches!(step, Step::Stay), "{code:?} left the screen");
         }
     }
 
@@ -370,7 +419,10 @@ mod tests {
                 "",
             ]
         );
-        assert_eq!(lines[23], "Space select   Right open   ? why   Esc back");
+        assert_eq!(
+            lines[23],
+            "Space select   Right open   Enter review   ? why   Esc back"
+        );
 
         let args = CleanArgs::default();
         let mut planned = selection::items(&args, &home.session(), SystemTime::now(), true)
@@ -412,14 +464,17 @@ mod tests {
         assert_eq!(clean.ticked().len(), 2);
         press(&mut clean, &[SPACE]);
         assert!(clean.ticked().is_empty());
-        assert!(clean.key(KeyCode::Esc));
+        assert!(matches!(clean.key(KeyCode::Esc), Step::Back));
     }
 
     #[test]
     fn models_and_leftovers_are_ticked_one_by_one() {
         for target in [AI_MODELS, LEFTOVERS] {
             let mut clean = with(vec![item(target, r"C:\x\one", 1024)], 0);
-            assert_eq!(draw(&mut clean)[23], "Right open   ? why   Esc back");
+            assert_eq!(
+                draw(&mut clean)[23],
+                "Right open   Enter review   ? why   Esc back"
+            );
             press(&mut clean, &[SPACE]);
             assert!(clean.ticked().is_empty());
             assert_eq!(draw(&mut clean)[2], r"> [ ] C:\x\one  1.0 KB");
@@ -439,7 +494,7 @@ mod tests {
             0,
         );
         press(&mut clean, &[KeyCode::Right]);
-        assert_eq!(draw(&mut clean)[23], "? why   Esc back");
+        assert_eq!(draw(&mut clean)[23], "Enter review   ? why   Esc back");
         press(&mut clean, &[SPACE, KeyCode::Down, SPACE]);
         assert!(clean.ticked().is_empty());
         press(&mut clean, &[KeyCode::Down, SPACE]);
@@ -471,6 +526,30 @@ mod tests {
         let lines = draw(&mut clean);
         assert_eq!(lines[2], "Needs your yes  4.0 KB");
         assert!(!lines.join(" ").contains("AI models"), "{lines:?}");
+    }
+
+    #[test]
+    fn enter_takes_what_is_ticked_and_says_when_nothing_is() {
+        let mut clean = with(
+            vec![
+                item("node-modules", r"C:\a\node_modules", 1024),
+                item("node-modules", r"C:\b\node_modules", 2048),
+            ],
+            2,
+        );
+        press(&mut clean, &[KeyCode::Enter]);
+        assert_eq!(draw(&mut clean)[22], "Nothing is selected.");
+        press(&mut clean, &[KeyCode::Right]);
+        assert_eq!(draw(&mut clean)[22], "");
+        press(&mut clean, &[KeyCode::Enter]);
+        assert_eq!(draw(&mut clean)[22], "Nothing is selected.");
+
+        press(&mut clean, &[SPACE]);
+        let Step::Review(chosen) = clean.key(KeyCode::Enter) else {
+            panic!("no review");
+        };
+        assert_eq!(chosen.items, clean.ticked());
+        assert_eq!(chosen.items[0].path, Path::new(r"C:\b\node_modules"));
     }
 
     #[test]
@@ -508,7 +587,7 @@ mod tests {
         let mut clean = in_home(&TestHome::new());
         assert_eq!(draw(&mut clean)[2..4], ["Nothing to clean.", ""]);
         press(&mut clean, &[SPACE, WHY, KeyCode::Right]);
-        assert!(clean.key(KeyCode::Esc));
+        assert!(matches!(clean.key(KeyCode::Esc), Step::Back));
 
         let mut clean = with(Vec::new(), 3);
         let lines = draw(&mut clean);

@@ -3,7 +3,8 @@
 
 use std::fmt;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
+use std::thread::{self, JoinHandle};
+use std::time::SystemTime;
 
 use cclean::{Disk, Findings, disk_of};
 
@@ -17,8 +18,25 @@ pub enum Answer {
     Drive(Option<(String, Disk)>),
     /// How far a reading is.
     Looking { reading: u64, line: String },
-    /// What there is to clean.
-    Found { reading: u64, findings: Findings },
+    /// What there is to clean, and the time from before the reading.
+    Found {
+        reading: u64,
+        findings: Findings,
+        made: SystemTime,
+    },
+    /// What a person is asked to say yes to, or why it cannot be done.
+    Prepared {
+        reading: u64,
+        question: Result<String, String>,
+    },
+    /// How far a change is.
+    Changing {
+        reading: u64,
+        done: usize,
+        freed_bytes: u64,
+    },
+    /// What became of a change.
+    Changed { reading: u64, text: String },
 }
 
 /// A thread ended without an answer.
@@ -43,7 +61,7 @@ impl Updates {
         (Self(sender), received)
     }
 
-    fn send(&self, answer: Answer) {
+    pub fn send(&self, answer: Answer) {
         // Fails only if the app has closed, and then nobody wants the answer.
         let _ = self.0.send(Ok(answer));
     }
@@ -52,18 +70,41 @@ impl Updates {
 pub struct Jobs {
     sender: Sender<Result<Answer, Lost>>,
     received: Receiver<Result<Answer, Lost>>,
+    /// The thread that changes something, kept until the next one.
+    change: Option<JoinHandle<()>>,
 }
 
 impl Jobs {
     pub fn new() -> Self {
         let (sender, received) = mpsc::channel();
-        Self { sender, received }
+        Self {
+            sender,
+            received,
+            change: None,
+        }
     }
 
     pub fn spawn(&self, work: impl FnOnce(&Updates) -> Answer + Send + 'static) {
+        self.start(work);
+    }
+
+    /// The same for work that must not be cut off when the app ends.
+    pub fn spawn_change(&mut self, work: impl FnOnce(&Updates) -> Answer + Send + 'static) {
+        self.change = Some(self.start(work));
+    }
+
+    /// Waits for a change that is still going on, such as after an error of the terminal.
+    pub fn finish_change(&mut self) {
+        if let Some(change) = self.change.take() {
+            // A panic in it was reported by the panic hook.
+            let _ = change.join();
+        }
+    }
+
+    fn start(&self, work: impl FnOnce(&Updates) -> Answer + Send + 'static) -> JoinHandle<()> {
         let updates = Updates(self.sender.clone());
         let mut reply = Reply(Some(self.sender.clone()));
-        thread::spawn(move || reply.send(Ok(work(&updates))));
+        thread::spawn(move || reply.send(Ok(work(&updates))))
     }
 
     /// An answer that has arrived, without waiting for one.
@@ -96,17 +137,23 @@ pub fn read_drive(session: &Session) -> Answer {
 }
 
 pub fn read_clean(session: &Session, reading: u64, updates: &Updates) -> Answer {
+    let made = SystemTime::now();
     let findings = check::find(&session.roots, &selection::clean_ids(), |line| {
         updates.send(Answer::Looking {
             reading,
             line: line.to_owned(),
         });
     });
-    Answer::Found { reading, findings }
+    Answer::Found {
+        reading,
+        findings,
+        made,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
     use std::time::Duration;
 
     use super::{Answer, Jobs, Lost};
@@ -121,6 +168,17 @@ mod tests {
         jobs.spawn(|_| Answer::Drive(None));
         assert_eq!(wait(&jobs), Ok(Answer::Drive(None)));
         assert_eq!(jobs.next_answer(), None);
+    }
+
+    #[test]
+    fn a_change_is_waited_for() {
+        let mut jobs = Jobs::new();
+        jobs.spawn_change(|_| {
+            thread::sleep(Duration::from_millis(50));
+            Answer::Drive(None)
+        });
+        jobs.finish_change();
+        assert_eq!(jobs.next_answer(), Some(Ok(Answer::Drive(None))));
     }
 
     #[test]

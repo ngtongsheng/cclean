@@ -102,6 +102,21 @@ pub fn with_progress(
     json: bool,
 ) -> Result<Run, ApplyError> {
     let mut line = ProgressLine::new(json);
+    in_session(session, plan, consent, |run| {
+        line.show(&match run.freed_bytes {
+            0 => "Working".to_owned(),
+            bytes => format!("Cleaning: {} freed", human_bytes(bytes)),
+        });
+    })
+}
+
+/// Applies a saved plan in the folders of this session. `on_saved` is that of `apply`.
+pub fn in_session(
+    session: &Session,
+    plan: &str,
+    consent: Consent,
+    on_saved: impl FnMut(&Run),
+) -> Result<Run, ApplyError> {
     apply(
         &session.state,
         Workplace {
@@ -113,12 +128,7 @@ pub fn with_progress(
         plan,
         consent,
         SystemTime::now(),
-        |run| {
-            line.show(&match run.freed_bytes {
-                0 => "Working".to_owned(),
-                bytes => format!("Cleaning: {} freed", human_bytes(bytes)),
-            });
-        },
+        on_saved,
     )
 }
 
