@@ -201,7 +201,8 @@ pub fn apply(
         .partition(|item| item.target == STARTUP);
     let (optimise, others): (Vec<Item>, Vec<Item>) = others
         .into_iter()
-        .partition(|item| is_optimise(&item.target));
+        // The repairs go to the copy with admin rights.
+        .partition(|item| is_optimise(&item.target) && !needs_admin(&item.target));
     let (admin, others): (Vec<Item>, Vec<Item>) = others
         .into_iter()
         .partition(|item| needs_admin(&item.target));

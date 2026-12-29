@@ -1,8 +1,11 @@
-//! `optimise`: empties caches that Windows fills again by itself.
+//! `optimise`: empties caches that Windows fills again by itself, and runs repairs of Windows.
 
 use std::time::SystemTime;
 
-use cclean::{Group, Item, ItemResult, RunItem, Target, is_optimise, optimise_items, targets};
+use cclean::{
+    COMPONENT_CLEANUP, Group, Item, ItemResult, RunItem, Target, is_optimise, optimise_items,
+    targets,
+};
 use clap::Args;
 
 use super::CliError;
@@ -12,7 +15,7 @@ use super::{action, output};
 
 #[derive(Debug, Args)]
 pub struct OptimiseArgs {
-    /// flush-dns or icon-cache (default: all that is free)
+    /// flush-dns, icon-cache, component-cleanup, system-files or trim (default: all that is free)
     #[arg(value_name = "ID")]
     pub ids: Vec<String>,
 }
@@ -63,14 +66,32 @@ pub fn block(item: &Item) -> String {
     targets()
         .find(|target| target.id == item.target && is_optimise(target.id))
         .map_or_else(String::new, |target| {
-            format!("Empty: {}\n  {}\n", target.title, target.why)
+            let word = if target.admin { "Run" } else { "Empty" };
+            format!("{word}: {}\n  {}\n", target.title, target.why)
         })
 }
 
-/// The line for what was done and takes no space. The rest is told with the freed space.
+/// The line for what was done. Of a cache that took space, that is told with the freed space.
 pub fn result(item: &RunItem) -> String {
     targets()
         .find(|target| target.id == item.target && is_optimise(target.id))
-        .filter(|_| item.result == ItemResult::Done && item.freed_bytes == 0)
-        .map_or_else(String::new, |target| format!("Emptied: {}\n", target.title))
+        .filter(|_| item.result == ItemResult::Done)
+        .map_or_else(String::new, |target| {
+            if !target.admin {
+                return match item.freed_bytes {
+                    0 => format!("Emptied: {}\n", target.title),
+                    _ => String::new(),
+                };
+            }
+            // A repair that is done can still want a restart.
+            let note = item.error.as_deref().unwrap_or_default();
+            let line = format!("Done: {}. {note}", target.title);
+            format!("{}\n", line.trim_end())
+        })
+}
+
+/// What stands beside the freed space of a target.
+pub fn freed_note(id: &str) -> &'static str {
+    // It is how much free space the drive gained, and other programs write too.
+    if id == COMPONENT_CLEANUP { "about" } else { "" }
 }

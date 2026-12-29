@@ -5,9 +5,9 @@ use std::path::Path;
 use cclean::{
     AI_MODELS, APPS, Approval, Effect, FLUSH_DNS, FoundStoreApp, Item, ItemResult, LEFTOVERS,
     LauncherUpdate, Listing, ModelCleanReport, NotPutBack, OLD_INSTALLERS, OldValue, Plan,
-    PlannedApp, ProtectedPaths, Run, RunItem, RunState, Setting, SettingChange, SettingsListing,
-    StartupList, StoreApp, Target, Topic, is_autostart_entry, is_startup, setting, store_app,
-    targets,
+    PlannedApp, ProtectedPaths, Run, RunItem, RunState, SYSTEM_FILES, Setting, SettingChange,
+    SettingsListing, StartupList, StoreApp, TRIM, Target, Topic, is_autostart_entry, is_startup,
+    setting, store_app, targets,
 };
 
 use super::answer::WindowWord;
@@ -547,7 +547,10 @@ fn app_block(item: &Item, app: &PlannedApp) -> String {
 
 /// Whether this is changed and takes no space.
 fn is_extra(id: &str) -> bool {
-    setting(id).is_some() || store_app(id).is_some() || is_startup(id) || id == FLUSH_DNS
+    setting(id).is_some()
+        || store_app(id).is_some()
+        || is_startup(id)
+        || [FLUSH_DNS, SYSTEM_FILES, TRIM].contains(&id)
 }
 
 /// Whether these targets are such extras and nothing else, so that no space gets free.
@@ -642,7 +645,7 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
             (!freed.is_empty()).then(|| Row {
                 label: target.title.to_owned(),
                 bytes: freed.iter().map(|item| item.freed_bytes).sum(),
-                note: String::new(),
+                note: optimise::freed_note(target.id).to_owned(),
                 details,
             })
         })

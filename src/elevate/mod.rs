@@ -3,6 +3,7 @@
 
 mod copy;
 mod jobs;
+mod repairs;
 mod startup;
 mod update_cache;
 

@@ -1,11 +1,11 @@
 //! The job of `windows-update-cache`. It stops no service, so files in use stay.
 
 use std::fs;
-use std::io;
 use std::path::Path;
 use std::time::SystemTime;
 
 use super::jobs::Cleared;
+use super::repairs::waits_for_restart;
 use crate::approve::launch::system_root;
 use crate::clean::{Deletion, LeftReason, ProtectedPaths, delete_root_children};
 use crate::scan::is_link;
@@ -32,26 +32,6 @@ pub(super) fn clear(made: Option<SystemTime>) -> Result<Cleared, String> {
 fn trusted(made: Option<SystemTime>, now: SystemTime) -> Result<SystemTime, String> {
     made.filter(|made| *made <= now)
         .ok_or_else(|| "The plan has no usable time, so nothing was deleted.".to_owned())
-}
-
-/// Windows Update makes this key when an update needs a restart, and it is gone after the restart.
-#[cfg(windows)]
-fn waits_for_restart() -> io::Result<bool> {
-    use winreg::RegKey;
-    use winreg::enums::HKEY_LOCAL_MACHINE;
-
-    const KEY: &str =
-        r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired";
-    match RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(KEY) {
-        Ok(_) => Ok(true),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(err) => Err(err),
-    }
-}
-
-#[cfg(not(windows))]
-fn waits_for_restart() -> io::Result<bool> {
-    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// Deletes what is in `folder` and is not newer than `made`. The folder itself stays, and no link
@@ -87,6 +67,7 @@ fn empty_folder(folder: &Path, made: SystemTime) -> Result<Cleared, String> {
         deleted_something: deletion.deleted_something,
         in_use: in_use.len(),
         failure,
+        note: None,
     })
 }
 

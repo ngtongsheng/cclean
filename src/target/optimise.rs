@@ -1,15 +1,25 @@
 //! The optimise items as targets. No scan finds them: `optimise` names them.
 
 use std::path::PathBuf;
+use std::time::SystemTime;
 
-use super::{Approval, ApprovalRule, Effect, Group, Item, Target};
+use super::{ApprovalRule, Effect, Group, Item, Target, approval};
 
 /// Empties the DNS cache.
 pub const FLUSH_DNS: &str = "flush-dns";
 /// Deletes the icon and thumbnail caches.
 pub const ICON_CACHE: &str = "icon-cache";
+/// Cleans the component store with DISM.
+pub const COMPONENT_CLEANUP: &str = "component-cleanup";
+/// Checks the files of Windows with SFC.
+pub const SYSTEM_FILES: &str = "system-files";
+/// Trims the drive of Windows.
+pub const TRIM: &str = "trim";
 
-pub(super) const TARGETS: [Target; 2] = [
+const ADMIN: ApprovalRule = ApprovalRule::Ask("It needs admin rights.");
+
+/// In the order in which they are done.
+pub(super) const TARGETS: [Target; 5] = [
     Target {
         id: FLUSH_DNS,
         group: Group::Optimise,
@@ -33,9 +43,45 @@ pub(super) const TARGETS: [Target; 2] = [
         hidden: false,
         rule: ApprovalRule::Free,
     },
+    Target {
+        id: COMPONENT_CLEANUP,
+        group: Group::Optimise,
+        title: "Component store cleanup",
+        why: "Removes old versions of parts of Windows with DISM, which can take from minutes to \
+              an hour. Windows also does this by itself at times.",
+        effect: Effect::CannotUndo,
+        undo: false,
+        admin: true,
+        hidden: false,
+        rule: ADMIN,
+    },
+    Target {
+        id: SYSTEM_FILES,
+        group: Group::Optimise,
+        title: "System file check",
+        why: "Checks the files of Windows with SFC and repairs damaged ones, which can take from \
+              minutes to an hour.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: true,
+        hidden: false,
+        rule: ADMIN,
+    },
+    Target {
+        id: TRIM,
+        group: Group::Optimise,
+        title: "SSD trim",
+        why: "Tells the drive of Windows which space is free. Windows also does this by itself at \
+              times.",
+        effect: Effect::Changes,
+        undo: false,
+        admin: true,
+        hidden: false,
+        rule: ADMIN,
+    },
 ];
 
-/// The free item of an optimise target. `path` says what it is about.
+/// The item of an optimise target. `path` says what it is about.
 pub fn optimise_item(target: &Target, path: PathBuf, bytes: u64) -> Item {
     Item {
         target: target.id.to_owned(),
@@ -43,7 +89,7 @@ pub fn optimise_item(target: &Target, path: PathBuf, bytes: u64) -> Item {
         bytes,
         newest: None,
         unlisted: false,
-        approval: Approval::Free,
+        approval: approval(target, None, SystemTime::now()),
         model: None,
         app: None,
         autostart: None,

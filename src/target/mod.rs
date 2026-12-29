@@ -25,7 +25,7 @@ pub(crate) use debloat::change_item;
 pub use debloat::{setting_item, store_app_item};
 pub(crate) use installers::{is_old_installer, old_installers};
 pub(crate) use optimise::optimise_item;
-pub use optimise::{FLUSH_DNS, ICON_CACHE, is_optimise};
+pub use optimise::{COMPONENT_CLEANUP, FLUSH_DNS, ICON_CACHE, SYSTEM_FILES, TRIM, is_optimise};
 pub use startup::{PlannedStartup, STARTUP, STARTUP_PC, is_startup, startup_item};
 
 /// Something cclean knows how to deal with. It need not be a folder.

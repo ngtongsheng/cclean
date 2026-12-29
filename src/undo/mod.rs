@@ -20,7 +20,10 @@ use crate::history::{ItemResult, Run, RunItem, RunState, read_run};
 use crate::roots::Roots;
 use crate::startup::StartupState;
 use crate::state::{StateError, StateFolder};
-use crate::target::{ADMIN_TEST, APPS, Item, LEFTOVERS, is_optimise, is_startup};
+use crate::target::{
+    ADMIN_TEST, APPS, COMPONENT_CLEANUP, Item, LEFTOVERS, SYSTEM_FILES, TRIM, is_optimise,
+    is_startup,
+};
 
 /// What an undo of one run would do.
 #[derive(Debug)]
@@ -228,8 +231,10 @@ fn put_back_by(run: &Run) -> Vec<&'static str> {
 /// Whether the run deleted or removed what this entry is about.
 fn is_gone(item: &RunItem) -> bool {
     let is_done = item.result == ItemResult::Done && item.target != ADMIN_TEST;
-    // A setting and a startup entry are changed, not deleted.
-    let is_changed = setting(&item.target).is_some() || is_startup(&item.target);
+    // A setting, a startup entry and what a repair works on are changed, not deleted.
+    let is_changed = setting(&item.target).is_some()
+        || is_startup(&item.target)
+        || [SYSTEM_FILES, TRIM].contains(&item.target.as_str());
     !is_changed && (is_done || item.freed_bytes > 0)
 }
 
@@ -244,7 +249,8 @@ fn only_deleted(run: &Run) -> bool {
 /// Whether all that is gone is what Windows makes again.
 fn only_emptied(run: &Run) -> bool {
     let mut gone = run.items.iter().filter(|item| is_gone(item)).peekable();
-    gone.peek().is_some() && gone.all(|item| is_optimise(&item.target))
+    gone.peek().is_some()
+        && gone.all(|item| is_optimise(&item.target) && item.target != COMPONENT_CLEANUP)
 }
 
 /// The same reason once for each target.

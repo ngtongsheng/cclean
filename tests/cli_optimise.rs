@@ -1,4 +1,5 @@
-//! `optimise`: the DNS, icon and thumbnail caches of a test home.
+//! `optimise`: the DNS, icon and thumbnail caches of a test home, and the repairs, whose jobs a file
+//! of the test home answers for.
 #![cfg(windows)]
 
 #[allow(dead_code)]
@@ -10,7 +11,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{Home, expect, json, text};
+use common::{Home, asked, expect, json, text};
 use serde_json::Value;
 
 const EXPLORER: &str = "Microsoft/Windows/Explorer";
@@ -176,4 +177,67 @@ fn in_a_terminal_text_it_says_what_was_done() {
     let said = text(&output);
     assert!(said.contains("Emptied: DNS cache"), "{said}");
     assert!(said.contains("Icon and thumbnail cache"), "{said}");
+}
+
+const REPAIRS: [&str; 3] = ["component-cleanup", "system-files", "trim"];
+
+/// A test home whose yes window gets `answer` and whose repairs succeed.
+fn with_repairs(answer: &str) -> Home {
+    let home = Home::new();
+    let folder = home.dir.path().join("stand-ins");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("answer.txt"), answer).unwrap();
+    for id in REPAIRS {
+        fs::write(folder.join(format!("{id}.txt")), "done").unwrap();
+    }
+    home
+}
+
+#[test]
+fn each_repair_asks_and_runs_after_a_yes() {
+    for id in REPAIRS {
+        let home = with_repairs("yes\n");
+
+        let waits = asked(&home.run(&["optimise", id, "--json"]), 3);
+        let asked_item = &waits["asked"]["items"][0];
+        assert_eq!(asked_item["approval"], "ask", "{waits}");
+
+        let run = json(&home.run(&["history", "r1", "--json"]), 0);
+        assert_eq!(run["state"], "done", "{run}");
+        assert_eq!(item(&run, id)["result"], "done");
+        assert_eq!(run["freed_bytes"], 0);
+    }
+}
+
+#[test]
+fn a_declined_repair_starts_nothing() {
+    let home = with_repairs("no\n");
+
+    asked(&home.run(&["optimise", "trim", "--json"]), 3);
+
+    expect(&home.run(&["history", "r1", "--json"]), 2);
+    assert_eq!(started(&home), "");
+}
+
+#[test]
+fn repairs_are_done_in_their_own_order() {
+    let home = with_repairs("yes\n");
+
+    let args = [
+        "optimise",
+        "trim",
+        "system-files",
+        "component-cleanup",
+        "--json",
+    ];
+    asked(&home.run(&args), 3);
+
+    let run = json(&home.run(&["history", "r1", "--json"]), 0);
+    let targets: Vec<&Value> = run["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| &item["target"])
+        .collect();
+    assert_eq!(targets, REPAIRS);
 }

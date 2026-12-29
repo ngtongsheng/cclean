@@ -11,14 +11,14 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use super::startup::{Wanted, switch_entries};
-use super::{JobReport, update_cache};
+use super::{JobReport, repairs, update_cache};
 use crate::approve::Place;
 use crate::debloat::{
     Setting, SettingChange, SettingsRegistry, put_back, setting, turn_off_as_admin,
 };
 use crate::history::ItemResult;
 use crate::roots::Roots;
-use crate::target::{ADMIN_TEST, STARTUP_PC, UPDATE_CACHE};
+use crate::target::{ADMIN_TEST, COMPONENT_CLEANUP, STARTUP_PC, SYSTEM_FILES, TRIM, UPDATE_CACHE};
 
 /// The error of a job is a sentence that says what went wrong.
 enum Job {
@@ -48,6 +48,8 @@ pub(super) struct Cleared {
     pub in_use: usize,
     /// What went wrong other than files in use.
     pub failure: Option<String>,
+    /// What a person should know also when it is done.
+    pub note: Option<String>,
 }
 
 impl Cleared {
@@ -67,11 +69,12 @@ impl Cleared {
             1 => Some("1 file is in use and stayed.".to_owned()),
             count => Some(format!("{count} files are in use and stayed.")),
         };
-        match (&self.failure, in_use) {
-            (Some(failure), Some(in_use)) => Some(format!("{failure} {in_use}")),
-            (Some(failure), None) => Some(failure.clone()),
-            (None, in_use) => in_use,
-        }
+        let said: Vec<&str> = [&self.failure, &in_use, &self.note]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        (!said.is_empty()).then(|| said.join(" "))
     }
 }
 
@@ -81,6 +84,9 @@ fn job(id: &str) -> Option<Job> {
         ADMIN_TEST => Some(Job::OnPc(open_software_key)),
         UPDATE_CACHE => Some(Job::OnPc(update_cache::clear)),
         STARTUP_PC => Some(Job::SwitchStartup),
+        TRIM => Some(Job::OnPc(repairs::trim)),
+        COMPONENT_CLEANUP => Some(Job::OnPc(repairs::component_cleanup)),
+        SYSTEM_FILES => Some(Job::OnPc(repairs::system_files)),
         _ => setting(id)
             .filter(|setting| setting.admin)
             .map(Job::ChangeSetting),
@@ -187,6 +193,7 @@ mod tests {
                 deleted_something,
                 in_use,
                 failure: failure.map(str::to_owned),
+                note: None,
             };
             (cleared.result(), cleared.error().unwrap_or_default())
         };

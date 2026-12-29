@@ -23,11 +23,14 @@ try {
 }";
 
 /// As above, with the admin prompt of Windows, no window, and the end of the program waited for.
+/// Not with `-Wait`, which also waits for what the program leaves behind, such as a repair tool that
+/// outlasts its time.
 const WITH_ADMIN_RIGHTS: &str = "$ErrorActionPreference = 'Stop'
 try {
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
-    Microsoft.PowerShell.Management\\Start-Process -FilePath $env:CCLEAN_START_PROGRAM `
-        -ArgumentList $env:CCLEAN_START_ARGUMENTS -Verb RunAs -WindowStyle Hidden -Wait
+    $started = Microsoft.PowerShell.Management\\Start-Process -FilePath $env:CCLEAN_START_PROGRAM `
+        -ArgumentList $env:CCLEAN_START_ARGUMENTS -Verb RunAs -WindowStyle Hidden -PassThru
+    $started.WaitForExit()
 } catch {
     [Console]::Error.Write($_.Exception.Message)
     exit 1

@@ -60,9 +60,9 @@ pub use scan::{Findings, Progress, find_items};
 pub use startup::{StartupEntry, StartupList, StartupSource, StartupState, list_startup};
 pub use state::{StateError, StateFolder};
 pub use target::{
-    AI_MODELS, APPS, Approval, ApprovalRule, Effect, FLUSH_DNS, Group, ICON_CACHE, Item, LEFTOVERS,
-    ModelUse, OLD_INSTALLERS, PlannedApp, PlannedStartup, STARTUP, STARTUP_PC, Source, Target,
-    app_item, approval, is_optimise, is_startup, listed_targets, setting_item, source,
-    startup_item, store_app_item, targets,
+    AI_MODELS, APPS, Approval, ApprovalRule, COMPONENT_CLEANUP, Effect, FLUSH_DNS, Group,
+    ICON_CACHE, Item, LEFTOVERS, ModelUse, OLD_INSTALLERS, PlannedApp, PlannedStartup, STARTUP,
+    STARTUP_PC, SYSTEM_FILES, Source, TRIM, Target, app_item, approval, is_optimise, is_startup,
+    listed_targets, setting_item, source, startup_item, store_app_item, targets,
 };
 pub use undo::{NotPutBack, Undo, UndoError, find_undo};
