@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::scan::measure_entry;
 
 pub use limits::can_take;
+pub(crate) use limits::{measure, real_path};
 pub use put_in::{PutIn, put_in};
 
 /// Which bin there is, see `Roots::locate_folders`.

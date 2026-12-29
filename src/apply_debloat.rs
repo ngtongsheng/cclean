@@ -97,6 +97,7 @@ pub(crate) fn remove_store_apps(
             result,
             freed_bytes: 0,
             freed_memory_bytes: None,
+            recycled_bytes: None,
             error,
         });
         save(run)?;
@@ -204,6 +205,7 @@ fn entry(setting: &Setting, result: ItemResult, error: Option<String>) -> RunIte
         result,
         freed_bytes: 0,
         freed_memory_bytes: None,
+        recycled_bytes: None,
         error,
     }
 }

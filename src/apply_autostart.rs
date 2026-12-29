@@ -53,6 +53,7 @@ pub(crate) fn apply_autostart(
             result,
             freed_bytes: 0,
             freed_memory_bytes: None,
+            recycled_bytes: None,
             error,
         });
         save(run)?;

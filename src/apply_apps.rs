@@ -115,6 +115,7 @@ fn remove(workplace: Workplace<'_>, known: &[RemovedApp], planned: &Item) -> Run
         result,
         freed_bytes: folder.map_or(0, |folder| freed(folder, before)),
         freed_memory_bytes: None,
+        recycled_bytes: None,
         error,
     }
 }
@@ -161,6 +162,7 @@ fn entry(planned: &Item, result: ItemResult, error: impl Into<String>) -> RunIte
         result,
         freed_bytes: 0,
         freed_memory_bytes: None,
+        recycled_bytes: None,
         error: Some(error.into()),
     }
 }

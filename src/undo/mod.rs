@@ -21,8 +21,8 @@ use crate::roots::Roots;
 use crate::startup::StartupState;
 use crate::state::{StateError, StateFolder};
 use crate::target::{
-    ADMIN_TEST, APPS, COMPONENT_CLEANUP, Item, LEFTOVERS, MEMORY, SYSTEM_FILES, TRIM, is_optimise,
-    is_startup,
+    ADMIN_TEST, APPS, COMPONENT_CLEANUP, EXPLORE, Item, LEFTOVERS, MEMORY, SYSTEM_FILES, TRIM,
+    is_optimise, is_startup,
 };
 
 /// What an undo of one run would do.
@@ -168,6 +168,8 @@ pub fn find_undo(
             "A removed program cannot come back."
         } else if item.target == MEMORY {
             "cclean does not start a closed program again; its owner does."
+        } else if item.target == EXPLORE {
+            "The files are in the Recycle Bin; Windows restores them there."
         } else if has_record(item) {
             continue;
         } else {
@@ -258,7 +260,7 @@ fn only_deleted(run: &Run) -> bool {
         && run
             .items
             .iter()
-            .any(|item| is_gone(item) && item.target != MEMORY)
+            .any(|item| is_gone(item) && ![EXPLORE, MEMORY].contains(&item.target.as_str()))
 }
 
 /// Whether an optimise run did at least one repair.

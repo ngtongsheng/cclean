@@ -81,6 +81,7 @@ pub(crate) fn run_admin_items(
                 result: report.map_or(ItemResult::Failed, |report| report.result),
                 freed_bytes: report.map_or(0, |report| report.freed_bytes),
                 freed_memory_bytes: None,
+                recycled_bytes: None,
                 error: report.map_or_else(|| Some(missing.clone()), |report| report.error.clone()),
             }
         })

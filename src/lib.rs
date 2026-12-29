@@ -2,6 +2,7 @@ pub mod apply;
 mod apply_apps;
 mod apply_autostart;
 mod apply_debloat;
+mod apply_explore;
 mod apply_memory;
 mod apply_models;
 mod apply_optimise;
@@ -47,8 +48,8 @@ pub use debloat::{
 pub use disk::{Disk, Drive, disk_of};
 pub use elevate::{CopyError, Order, carry_out};
 pub use explore::{
-    EntryKind, FolderEntry, FolderSizes, FoundFile, FoundFiles, ParseSizeError, StartError,
-    find_files, list_folder, parse_size, start_folder,
+    EntryKind, FolderEntry, FolderSizes, FoundFile, FoundFiles, ParseSizeError, Refusals,
+    StartError, find_files, list_folder, parse_size, start_folder,
 };
 pub use history::{
     ChangedSetting, ChangedStartup, History, ItemResult, RemovedApp, RemovedStoreApp, Run, RunItem,
@@ -71,7 +72,7 @@ pub use status::{
     read_status,
 };
 pub use target::{
-    AI_MODELS, APPS, Approval, ApprovalRule, COMPONENT_CLEANUP, Effect, FLUSH_DNS, Group,
+    AI_MODELS, APPS, Approval, ApprovalRule, COMPONENT_CLEANUP, EXPLORE, Effect, FLUSH_DNS, Group,
     ICON_CACHE, Item, LEFTOVERS, MEMORY, ModelUse, OLD_INSTALLERS, PlannedApp, PlannedStartup,
     STARTUP, STARTUP_PC, SYSTEM_FILES, Source, TRIM, Target, app_item, approval, is_optimise,
     is_startup, listed_targets, memory_item, setting_item, source, startup_item, store_app_item,

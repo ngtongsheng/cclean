@@ -40,7 +40,7 @@ pub(crate) fn own_folder<'a>(
 }
 
 /// Whether a folder that is not of one app is `folder` or lies in it.
-pub(super) fn holds_shared(folder: &Path, roots: &Roots, protected: &ProtectedPaths) -> bool {
+pub(crate) fn holds_shared(folder: &Path, roots: &Roots, protected: &ProtectedPaths) -> bool {
     let is_inside = lies_in(folder);
     let programs = roots.local_appdata.join("Programs");
     [

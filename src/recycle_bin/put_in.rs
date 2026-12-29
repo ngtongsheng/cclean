@@ -40,7 +40,7 @@ pub fn put_in(bin: &RecycleBin, path: &Path) -> PutIn {
 /// The real path, and what is in the bin before.
 fn prepare(bin: &RecycleBin, path: &Path) -> Result<(PathBuf, Vec<Listed>), String> {
     let path = real_path(path)?;
-    let contents = measure(&path)?;
+    let contents = measure(&path, |_| None)?;
     can_take(bin, &path, contents.bytes, contents.longest_path)?;
     let before = look(bin).map_err(|err| format!("The Recycle Bin could not be read: {err}"))?;
     Ok((path, before))

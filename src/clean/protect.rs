@@ -57,6 +57,10 @@ impl ProtectedPaths {
         Self { paths }
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Path> {
+        self.paths.iter().map(PathBuf::as_path)
+    }
+
     /// Whether one of these paths fits.
     pub(crate) fn any(&self, fits: impl Fn(&Path) -> bool) -> bool {
         self.paths.iter().any(|path| fits(path))

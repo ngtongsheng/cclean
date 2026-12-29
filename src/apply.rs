@@ -8,6 +8,7 @@ use crate::apply_autostart::apply_autostart;
 use crate::apply_debloat::{
     apply_debloat, changed_by_copy, drop_unchanged_records, prepare_admin_items, remove_store_apps,
 };
+use crate::apply_explore::apply_explore;
 use crate::apply_memory::apply_memory;
 use crate::apply_models::apply_models;
 use crate::apply_optimise::apply_optimise;
@@ -30,7 +31,7 @@ use crate::roots::Roots;
 use crate::scan::find_items;
 use crate::state::{RUNS, StateError, StateFolder, unix_ms};
 use crate::target::{
-    AI_MODELS, APPS, Approval, Item, LEFTOVERS, MEMORY, STARTUP, Source, Target, approval,
+    AI_MODELS, APPS, Approval, EXPLORE, Item, LEFTOVERS, MEMORY, STARTUP, Source, Target, approval,
     is_optimise, is_startup, needs_admin, source, targets, tool_cache,
 };
 use crate::undo::{install_store_apps, restore_entries};
@@ -194,7 +195,8 @@ pub fn apply(
     on_saved(&run);
 
     let mut deleted_something = false;
-    // These six first, so that what is no file never gets to the code that scans and deletes.
+    // These seven first, so that what is no file, and what goes to the Recycle Bin, never gets to
+    // the code that scans and deletes for good.
     let (startup, others): (Vec<Item>, Vec<Item>) = plan
         .items
         .iter()
@@ -202,6 +204,8 @@ pub fn apply(
         .partition(|item| item.target == STARTUP);
     let (memory, others): (Vec<Item>, Vec<Item>) =
         others.into_iter().partition(|item| item.target == MEMORY);
+    let (explore, others): (Vec<Item>, Vec<Item>) =
+        others.into_iter().partition(|item| item.target == EXPLORE);
     let (optimise, others): (Vec<Item>, Vec<Item>) = others
         .into_iter()
         // The repairs go to the copy with admin rights.
@@ -290,6 +294,14 @@ pub fn apply(
 
     if !memory.is_empty() {
         deleted_something |= apply_memory(roots, place, &memory, &mut run, |run| {
+            save_run(state, run)?;
+            on_saved(run);
+            Ok(())
+        })?;
+    }
+
+    if !explore.is_empty() {
+        deleted_something |= apply_explore(workplace, &explore, made, &mut run, |run| {
             save_run(state, run)?;
             on_saved(run);
             Ok(())
@@ -430,11 +442,11 @@ fn can_be_undo(item: &Item) -> bool {
 }
 
 /// Whether a person has to say yes before this item is done. The plan file can be edited, and
-/// admin rights, apps, what they left behind, the extras of Windows, what starts at sign-in and
-/// closing a program are never free.
+/// admin rights, apps, what they left behind, the extras of Windows, what starts at sign-in,
+/// closing a program and what a person named to delete are never free.
 pub fn needs_yes(item: &Item) -> bool {
     item.approval != Approval::Free
-        || [APPS, LEFTOVERS, MEMORY].contains(&item.target.as_str())
+        || [APPS, EXPLORE, LEFTOVERS, MEMORY].contains(&item.target.as_str())
         || needs_admin(&item.target)
         || setting(&item.target).is_some()
         || store_app(&item.target).is_some()
@@ -590,6 +602,7 @@ impl Changes<'_> {
             result: ItemResult::Done,
             freed_bytes: deletion.freed_bytes,
             freed_memory_bytes: None,
+            recycled_bytes: None,
             error: None,
         };
         let mut files = Vec::new();
@@ -610,6 +623,7 @@ impl Changes<'_> {
                 result,
                 freed_bytes: 0,
                 freed_memory_bytes: None,
+                recycled_bytes: None,
                 error: Some(left.message),
             });
         }
@@ -659,6 +673,7 @@ fn empty_bin(planned: &Item, bin: &RecycleBin, made: SystemTime) -> Outcome {
             result,
             freed_bytes: emptied.freed_bytes,
             freed_memory_bytes: None,
+            recycled_bytes: None,
             error,
         }],
         deleted_something: emptied.left < emptied.taken || emptied.freed_bytes > 0,
@@ -691,6 +706,7 @@ fn untouched(planned: &Item, result: ItemResult, error: impl Into<String>) -> Ou
             result,
             freed_bytes: 0,
             freed_memory_bytes: None,
+            recycled_bytes: None,
             error: Some(error.into()),
         }],
         deleted_something: false,

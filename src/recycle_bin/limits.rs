@@ -14,7 +14,7 @@ pub(super) const TURNED_OFF: &str = "The Recycle Bin of this drive is turned off
 const TOO_LONG: usize = 260;
 
 /// What counts for the bin about a file or folder with all that is in it.
-pub(super) struct Contents {
+pub(crate) struct Contents {
     pub bytes: u64,
     /// Characters of the longest full path.
     pub longest_path: usize,
@@ -50,7 +50,7 @@ pub fn can_take(
 
 /// The path as Windows writes it, without links and short names: the length and the drive of
 /// this one count, and the bin remembers it.
-pub(super) fn real_path(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn real_path(path: &Path) -> Result<PathBuf, String> {
     let read = |err| format!("It could not be read: {err}");
     let meta = fs::symlink_metadata(path).map_err(read)?;
     if is_link(&meta) {
@@ -64,8 +64,12 @@ pub(super) fn real_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// Adds up what is in `path`. A link counts as itself and is not followed. Fails when something
-/// cannot be read, because then the size is not known.
-pub(super) fn measure(path: &Path) -> Result<Contents, String> {
+/// cannot be read, because then the size is not known, and with the first reason that `refuse`
+/// gives for something in it.
+pub(crate) fn measure(
+    path: &Path,
+    refuse: impl Fn(&Path) -> Option<String>,
+) -> Result<Contents, String> {
     let unreadable = |path: &Path| format!("{} could not be read.", path.display());
     let meta = fs::symlink_metadata(path).map_err(|_| unreadable(path))?;
     let mut contents = Contents {
@@ -77,15 +81,18 @@ pub(super) fn measure(path: &Path) -> Result<Contents, String> {
         folders.push(path.to_path_buf());
     }
     while let Some(folder) = folders.pop() {
-        let mut managed = None;
+        let mut refused = None;
         let failed = for_each_entry(&folder, |entry, meta| {
             let path = entry.path();
+            if refused.is_none() {
+                refused = refuse(&path);
+            }
             contents.longest_path = contents.longest_path.max(characters(&path));
             if meta.is_file() {
                 contents.bytes += meta.len();
             } else if meta.is_dir() {
                 if is_link(meta) {
-                    managed = Some(path);
+                    refused = Some(format!("A cloud service manages {}.", path.display()));
                 } else {
                     folders.push(path);
                 }
@@ -94,8 +101,8 @@ pub(super) fn measure(path: &Path) -> Result<Contents, String> {
         if !matches!(failed, Ok(0)) {
             return Err(unreadable(&folder));
         }
-        if let Some(path) = managed {
-            return Err(format!("A cloud service manages {}.", path.display()));
+        if let Some(reason) = refused {
+            return Err(reason);
         }
     }
     Ok(contents)

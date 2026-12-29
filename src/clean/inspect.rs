@@ -7,19 +7,23 @@ use super::delete::{Left, PROTECTED_MESSAGE};
 use super::protect::ProtectedPaths;
 use crate::scan::is_link;
 
-/// Checks before the first delete that nobody uses the folder `dir`: nothing in it changed
+/// Checks before the first delete that nobody uses the folder or file `path`: nothing in it changed
 /// after `since`, no program holds a file in it, and nothing in it is protected. Returns the
 /// time of its newest file, or the first thing in the way.
 ///
 /// The times come from the files themselves, because the directory listing of Windows can show
 /// an old time for a file that is still open for writing.
 pub(crate) fn inspect_unused(
-    dir: &Path,
+    path: &Path,
     since: SystemTime,
     protected: &ProtectedPaths,
 ) -> Result<Option<SystemTime>, Left> {
+    let meta = fs::symlink_metadata(path).map_err(|err| Left::from_error(path, &err))?;
+    if meta.is_file() {
+        return inspect_unused_file(path, &meta, since);
+    }
     let mut newest = None;
-    let mut folders = vec![dir.to_path_buf()];
+    let mut folders = vec![path.to_path_buf()];
     while let Some(folder) = folders.pop() {
         let failed = |err: io::Error| Left::from_error(&folder, &err);
         let meta = fs::symlink_metadata(&folder).map_err(failed)?;
@@ -41,16 +45,24 @@ pub(crate) fn inspect_unused(
                 folders.push(path);
                 continue;
             }
-            let meta = open_as_for_delete(&path, &listed)
-                .and_then(|file| file.metadata())
-                .map_err(failed)?;
-            if is_newer(&meta, since) {
-                return Err(Left::changed(&path));
-            }
-            newest = newest.max(meta.modified().ok());
+            newest = newest.max(inspect_unused_file(&path, &listed, since)?);
         }
     }
     Ok(newest)
+}
+
+fn inspect_unused_file(
+    path: &Path,
+    listed: &Metadata,
+    since: SystemTime,
+) -> Result<Option<SystemTime>, Left> {
+    let meta = open_as_for_delete(path, listed)
+        .and_then(|file| file.metadata())
+        .map_err(|err| Left::from_error(path, &err))?;
+    if is_newer(&meta, since) {
+        return Err(Left::changed(path));
+    }
+    Ok(meta.modified().ok())
 }
 
 /// Whether it was changed or created after `since`. A copied file keeps its old time of change,

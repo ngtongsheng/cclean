@@ -3,14 +3,15 @@
 use std::path::Path;
 
 use cclean::{
-    AI_MODELS, APPS, Approval, Effect, FLUSH_DNS, FoundStoreApp, Item, ItemResult, LEFTOVERS,
-    LauncherUpdate, Listing, MEMORY, ModelCleanReport, ModelUse, NotPutBack, OLD_INSTALLERS,
-    OldValue, Plan, PlannedApp, ProtectedPaths, Run, RunItem, RunState, SYSTEM_FILES, Setting,
-    SettingChange, SettingsListing, StartupList, StoreApp, TRIM, Target, Topic, is_autostart_entry,
-    is_startup, setting, store_app, targets,
+    AI_MODELS, APPS, Approval, EXPLORE, Effect, FLUSH_DNS, FoundStoreApp, Item, ItemResult,
+    LEFTOVERS, LauncherUpdate, Listing, MEMORY, ModelCleanReport, ModelUse, NotPutBack,
+    OLD_INSTALLERS, OldValue, Plan, PlannedApp, ProtectedPaths, Run, RunItem, RunState,
+    SYSTEM_FILES, Setting, SettingChange, SettingsListing, StartupList, StoreApp, TRIM, Target,
+    Topic, is_autostart_entry, is_startup, setting, store_app, targets,
 };
 
 use super::answer::WindowWord;
+use super::explore;
 use super::layout::{self, Block, Row};
 use super::memory;
 use super::optimise;
@@ -67,7 +68,7 @@ pub fn by_target<'a>(items: impl Iterator<Item = &'a Item> + Clone) -> Vec<Targe
                 .clone()
                 .filter(|item| {
                     item.target == target.id
-                        && item.target != MEMORY
+                        && ![EXPLORE, MEMORY].contains(&target.id)
                         && planned_app(item).is_none()
                         // An empty leftover takes no space, but it can still be picked.
                         && (item.bytes > 0 || item.target == LEFTOVERS)
@@ -388,6 +389,7 @@ pub fn preview(
         }
         text.push_str(&optimise::block(item));
         text.push_str(&memory::block(item));
+        text.push_str(&explore::block(item));
         if let Some(run) = undo_of {
             if let Some(app) = store_app(&item.target) {
                 text.push_str(&format!(
@@ -463,6 +465,8 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>, paths: bool) -> 
         } else {
             "do this"
         }
+    } else if ids().all(|id| id == EXPLORE) {
+        "move this to the Recycle Bin"
     } else {
         "delete this"
     };
@@ -475,6 +479,10 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>, paths: bool) -> 
         }
         if item.target == MEMORY {
             text.push_str(&format!("{}\n", memory::block(item)));
+            continue;
+        }
+        if item.target == EXPLORE {
+            text.push_str(&format!("{}\n", explore::block(item)));
             continue;
         }
         // The words of cclean, whatever the plan file says.
@@ -615,7 +623,8 @@ fn all_extras<'a>(targets: impl Iterator<Item = &'a str>) -> bool {
     targets.peek().is_some() && targets.all(is_extra)
 }
 
-/// Whether `run` was about more than such extras. One that was cut off has no item yet.
+/// Whether `run` was about more than such extras and moves to the Recycle Bin, which free nothing
+/// yet. One that was cut off has no item yet.
 pub fn is_about_space(run: &Run) -> bool {
     if run.undo_of.is_some() {
         return false;
@@ -624,8 +633,12 @@ pub fn is_about_space(run: &Run) -> bool {
     let changed = run.changed_settings.iter().map(|changed| &changed.target);
     let removed = run.removed_store_apps.iter().map(|removed| &removed.target);
     let switched = run.changed_startup.iter().map(|changed| &changed.target);
-    let all = items.chain(changed).chain(removed).chain(switched);
-    !all_extras(all.map(String::as_str))
+    let mut all = items
+        .chain(changed)
+        .chain(removed)
+        .chain(switched)
+        .peekable();
+    all.peek().is_none() || !all.all(|id| id == EXPLORE || is_extra(id))
 }
 
 /// Empty without `--paths`.
@@ -743,6 +756,10 @@ pub fn run(run: &Run, paths: bool, paint: Paint) -> String {
             text.push_str(&memory::result(item, paint));
             continue;
         }
+        if item.target == EXPLORE {
+            text.push_str(&explore::result(item, paint));
+            continue;
+        }
         if let Some(setting) = setting(&item.target) {
             text.push_str(&setting_result(run, item, setting, paths, paint));
             continue;
@@ -832,7 +849,8 @@ fn left(run: &Run) -> String {
     let mut in_use = 0;
     let mut others: Vec<(String, usize)> = Vec::new();
     for item in &run.items {
-        if item.result != ItemResult::Skipped || is_extra(&item.target) {
+        let has_own_line = item.target == EXPLORE || is_extra(&item.target);
+        if item.result != ItemResult::Skipped || has_own_line {
             continue;
         }
         let error = item.error.as_deref().unwrap_or_default();

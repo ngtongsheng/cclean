@@ -6,6 +6,7 @@ use clap::{Args, Subcommand};
 use super::CliError;
 use super::action::CleanArgs;
 use super::apps::{self, AppsAction};
+use super::explore::{self, ExploreAction};
 use super::memory::{self, MemoryAction};
 use super::optimise::{self, OptimiseArgs};
 use super::session::Session;
@@ -34,6 +35,8 @@ pub enum PlanAction {
     Startup(PlanStartupArgs),
     /// Closing the named programs
     Memory(PlanMemoryArgs),
+    /// Moving the named files and folders to the Recycle Bin
+    Explore(PlanExploreArgs),
     /// The named optimise items, or all that is free
     Optimise(OptimiseArgs),
     /// Putting back the settings that a run changed
@@ -65,6 +68,12 @@ pub struct PlanMemoryArgs {
     pub action: MemoryAction,
 }
 
+#[derive(Debug, Args)]
+pub struct PlanExploreArgs {
+    #[command(subcommand)]
+    pub action: ExploreAction,
+}
+
 pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let session = Session::from_env()?;
     let made = SystemTime::now();
@@ -89,6 +98,7 @@ pub fn run(args: &PlanArgs, json: bool, paths: bool) -> Result<(), CliError> {
             selection
         }
         PlanAction::Memory(PlanMemoryArgs { action }) => memory::selection(action, &session)?,
+        PlanAction::Explore(PlanExploreArgs { action }) => explore::selection(action, &session)?,
         PlanAction::Optimise(args) => optimise::selection(&args.ids, &session)?,
         PlanAction::Undo(args) => return undo::save(args, &session, made, json, paths),
     };

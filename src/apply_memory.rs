@@ -94,6 +94,7 @@ fn run_item(
         result,
         freed_bytes: 0,
         freed_memory_bytes,
+        recycled_bytes: None,
         error,
     }
 }

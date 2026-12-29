@@ -1,17 +1,21 @@
 //! `explore [folder]`: what is in a folder, or with `--files` the biggest files at any depth,
-//! the biggest first. Changes nothing.
+//! the biggest first. `explore delete` moves named files and folders to the Recycle Bin, always
+//! after a yes.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use cclean::{
-    EntryKind, FolderEntry, FolderSizes, FoundFile, StartError, find_files, list_folder,
-    start_folder,
+    EXPLORE, EntryKind, FolderEntry, FolderSizes, FoundFile, Item, ItemResult, Refusals, RunItem,
+    StartError, find_files, list_folder, start_folder,
 };
-use clap::Args;
+use clap::{Args, Subcommand};
 use serde::Serialize;
 
 use super::CliError;
+use super::action;
 use super::output::{self, human_bytes};
+use super::selection::Selection;
 use super::session::Session;
 use super::style::Paint;
 use super::wrap::one_line;
@@ -20,7 +24,11 @@ const DEFAULT_LIMIT: usize = 50;
 const DEFAULT_MIN_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct ExploreArgs {
+    #[command(subcommand)]
+    pub action: Option<ExploreAction>,
+
     /// The folder to list (default: %USERPROFILE%)
     pub folder: Option<PathBuf>,
 
@@ -37,13 +45,34 @@ pub struct ExploreArgs {
     pub limit: usize,
 }
 
+#[derive(Debug, Subcommand)]
+pub enum ExploreAction {
+    /// Move the named files and folders to the Recycle Bin; this always needs a yes
+    Delete(DeleteArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct DeleteArgs {
+    /// Files and folders, without wildcards
+    #[arg(value_name = "PATH", required = true)]
+    pub paths: Vec<PathBuf>,
+}
+
+/// One thing in a list, and why `explore delete` does not take it, as far as its path tells.
+#[derive(Serialize)]
+struct Listed<'a, T> {
+    #[serde(flatten)]
+    found: &'a T,
+    why_not: Option<String>,
+}
+
 #[derive(Serialize)]
 struct FolderDoc<'a> {
     folder: &'a str,
     bytes: u64,
     total_entries: usize,
     skipped_dirs: u64,
-    entries: &'a [FolderEntry],
+    entries: Vec<Listed<'a, FolderEntry>>,
 }
 
 #[derive(Serialize)]
@@ -52,7 +81,7 @@ struct FilesDoc<'a> {
     min_bytes: u64,
     total_matches: usize,
     skipped_dirs: u64,
-    files: &'a [FoundFile],
+    files: Vec<Listed<'a, FoundFile>>,
 }
 
 pub fn run(args: &ExploreArgs, json: bool, paths: bool) -> Result<(), CliError> {
@@ -60,13 +89,20 @@ pub fn run(args: &ExploreArgs, json: bool, paths: bool) -> Result<(), CliError> 
         return Err(CliError::Usage("--min-size needs --files".to_owned()));
     }
     let session = Session::from_env()?;
+    if let Some(action) = &args.action {
+        let made = SystemTime::now();
+        let selection = selection(action, &session)?;
+        return action::carry_out(&session, selection, made, json, paths);
+    }
+    // The text does not show the reasons, and the installed apps have to be read for them.
+    let refusals = json.then(|| refusals(&session));
     let named = args
         .folder
         .as_deref()
         .unwrap_or(&session.roots.user_profile);
     let folder = start_folder(named).map_err(refused)?;
     if args.files {
-        return run_files(&folder, args, json);
+        return run_files(&folder, args, refusals.as_ref());
     }
     let sizes = FolderSizes::read(&folder);
     let entries = list_folder(&folder, &sizes).map_err(|err| unreadable(&folder, &err))?;
@@ -77,12 +113,42 @@ pub fn run(args: &ExploreArgs, json: bool, paths: bool) -> Result<(), CliError> 
         bytes: entries.iter().map(|entry| entry.bytes).sum(),
         total_entries: entries.len(),
         skipped_dirs: sizes.skipped_dirs(),
-        entries: &entries[..shown],
+        entries: listed(&entries[..shown], refusals.as_ref(), |entry| &entry.path),
     };
     if json {
         return output::json(&doc);
     }
     output::line(text(&doc, paths, Paint::stdout()).trim_end())
+}
+
+/// The items that move the named files and folders.
+pub fn selection(action: &ExploreAction, session: &Session) -> Result<Selection, CliError> {
+    let ExploreAction::Delete(DeleteArgs { paths }) = action;
+    let items = refusals(session)
+        .items(paths)
+        .map_err(|reason| CliError::Usage(one_line(&reason)))?;
+    Ok(Selection {
+        items,
+        repoint_to: None,
+    })
+}
+
+fn refusals(session: &Session) -> Refusals<'_> {
+    Refusals::read(&session.roots, &session.protected, &session.program)
+}
+
+fn listed<'a, T>(
+    found: &'a [T],
+    refusals: Option<&Refusals<'_>>,
+    path: impl Fn(&T) -> &Path,
+) -> Vec<Listed<'a, T>> {
+    found
+        .iter()
+        .map(|found| Listed {
+            found,
+            why_not: refusals.and_then(|refusals| refusals.why_not(path(found))),
+        })
+        .collect()
 }
 
 fn shown(limit: usize, total: usize) -> usize {
@@ -92,7 +158,12 @@ fn shown(limit: usize, total: usize) -> usize {
     }
 }
 
-fn run_files(folder: &Path, args: &ExploreArgs, json: bool) -> Result<(), CliError> {
+/// With `refusals` it gives JSON, which has the reasons in it.
+fn run_files(
+    folder: &Path,
+    args: &ExploreArgs,
+    refusals: Option<&Refusals<'_>>,
+) -> Result<(), CliError> {
     // The walk only counts a start that cannot be listed, which would read as no files.
     std::fs::read_dir(folder).map_err(|err| unreadable(folder, &err))?;
     let min_bytes = args.min_size.unwrap_or(DEFAULT_MIN_BYTES);
@@ -103,9 +174,13 @@ fn run_files(folder: &Path, args: &ExploreArgs, json: bool) -> Result<(), CliErr
         min_bytes,
         total_matches: found.files.len(),
         skipped_dirs: found.skipped_dirs,
-        files: &found.files[..shown(args.limit, found.files.len())],
+        files: listed(
+            &found.files[..shown(args.limit, found.files.len())],
+            refusals,
+            |file| &file.path,
+        ),
     };
-    if json {
+    if refusals.is_some() {
         return output::json(&doc);
     }
     output::line(files_text(&doc).trim_end())
@@ -124,7 +199,7 @@ fn files_text(doc: &FilesDoc) -> String {
             heading + "\n"
         }
     };
-    for file in doc.files {
+    for file in doc.files.iter().map(|listed| listed.found) {
         let size = human_bytes(file.bytes);
         let path = one_line(&file.path.to_string_lossy());
         text.push_str(&format!("{size:>10}  {path}\n"));
@@ -174,7 +249,7 @@ fn text(doc: &FolderDoc, paths: bool, paint: Paint) -> String {
         human_bytes(doc.bytes)
     );
     let mut text = format!("{}\n", paint.heading(&heading));
-    for entry in doc.entries {
+    for entry in doc.entries.iter().map(|listed| listed.found) {
         let name = match entry.path.file_name() {
             Some(name) if !paths => name,
             _ => entry.path.as_os_str(),
@@ -193,4 +268,35 @@ fn text(doc: &FolderDoc, paths: bool, paint: Paint) -> String {
     }
     text.push_str(&unread(doc.skipped_dirs));
     text
+}
+
+const HOW_TO_FREE: &str = "The space is free only after `cclean clean recycle-bin`.";
+
+/// What would go to the Recycle Bin, in the words of cclean, whatever the plan file says. Empty for
+/// an item of another kind.
+pub fn block(item: &Item) -> String {
+    if item.target != EXPLORE {
+        return String::new();
+    }
+    format!(
+        "Move to the Recycle Bin: {}\n  Size: {}\n  What changes: You can restore it in the Recycle \
+         Bin. {HOW_TO_FREE}\n",
+        one_line(&item.path.to_string_lossy()),
+        human_bytes(item.bytes)
+    )
+}
+
+/// What became of a named file or folder.
+pub fn result(item: &RunItem, paint: Paint) -> String {
+    let path = one_line(&item.path.to_string_lossy());
+    let error = one_line(item.error.as_deref().unwrap_or("no reason given"));
+    let line = match item.result {
+        ItemResult::Skipped => format!("Left: {path}: {error}"),
+        ItemResult::Failed => paint.bad(&format!("Failed: {path}: {error}")),
+        ItemResult::Done => format!(
+            "In the Recycle Bin: {path}, {}. You can restore it there. {HOW_TO_FREE}",
+            human_bytes(item.recycled_bytes.unwrap_or_default())
+        ),
+    };
+    format!("{line}\n")
 }

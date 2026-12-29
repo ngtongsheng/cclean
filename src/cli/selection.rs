@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cclean::{
-    AI_MODELS, APPS, Approval, Group, Item, LEFTOVERS, MEMORY, ModelCleanReport, ModelError,
-    ModelFile, ModelsReport, OLD_INSTALLERS, ProtectedPaths, Target, delete_models, find_items,
-    is_autostart_entry, is_optimise, is_startup, listed_targets, setting, store_app, targets,
+    AI_MODELS, APPS, Approval, EXPLORE, Group, Item, LEFTOVERS, MEMORY, ModelCleanReport,
+    ModelError, ModelFile, ModelsReport, OLD_INSTALLERS, ProtectedPaths, Target, delete_models,
+    find_items, is_autostart_entry, is_optimise, is_startup, listed_targets, setting, store_app,
+    targets,
 };
 
 use super::CliError;
@@ -260,6 +261,13 @@ pub fn target_ids(
         return Err(CliError::Usage(
             "\"memory\" is not something to check or clean: `cclean memory` lists the programs, and \
              `cclean memory close <app>` closes one"
+                .to_owned(),
+        ));
+    }
+    if names.iter().any(|name| name == EXPLORE) {
+        return Err(CliError::Usage(
+            "\"explore\" is not something to check or clean: `cclean explore` shows what is in a \
+             folder, and `cclean explore delete <path>` moves something to the Recycle Bin"
                 .to_owned(),
         ));
     }

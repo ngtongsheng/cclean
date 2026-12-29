@@ -94,6 +94,7 @@ pub(crate) fn install_store_apps(
             result,
             freed_bytes: 0,
             freed_memory_bytes: None,
+            recycled_bytes: None,
             error,
         });
         save(run)?;

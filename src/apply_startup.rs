@@ -115,6 +115,7 @@ fn run_item(planned: &Item, result: ItemResult, error: Option<String>) -> RunIte
         result,
         freed_bytes: 0,
         freed_memory_bytes: None,
+        recycled_bytes: None,
         error,
     }
 }

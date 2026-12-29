@@ -1,6 +1,7 @@
 //! What is in a folder, with the size of all that is below each entry. Changes nothing.
 
 mod files;
+mod refuse;
 mod sizes;
 
 use std::fs;
@@ -12,6 +13,7 @@ use serde::{Serialize, Serializer};
 use crate::scan::{for_each_entry, is_link};
 
 pub use files::{FoundFile, FoundFiles, ParseSizeError, find_files, parse_size};
+pub use refuse::Refusals;
 pub use sizes::FolderSizes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

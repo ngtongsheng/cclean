@@ -159,6 +159,7 @@ fn entry(path: &Path, result: ItemResult, freed_bytes: u64, error: Option<String
         result,
         freed_bytes,
         freed_memory_bytes: None,
+        recycled_bytes: None,
         error,
     }
 }

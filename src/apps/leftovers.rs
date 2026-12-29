@@ -71,7 +71,7 @@ const SHARED_NAMES: &[&str] = &[
 
 /// Folders of the user profile that hold the settings, models and files of developer and AI tools,
 /// which stay in use when an app of the same name goes.
-const TOOL_FOLDERS: &[&str] = &[
+pub(crate) const TOOL_FOLDERS: &[&str] = &[
     ".agents",
     ".aider",
     ".aitk",
@@ -458,7 +458,7 @@ impl Place {
 
 /// Whether the folder or the uninstaller of an installed app lies in `folder`. An uninstall text
 /// that cclean refuses to start still names its folder.
-fn is_claimed(folder: &Path, installed: &[AppEntry], roots: &Roots) -> bool {
+pub(crate) fn is_claimed(folder: &Path, installed: &[AppEntry], roots: &Roots) -> bool {
     let is_inside = lies_in(folder);
     let inside_text = format!("{}\\", folder.to_string_lossy().to_lowercase());
     installed.iter().any(|app| {
