@@ -5,7 +5,7 @@ mod common;
 
 use std::fs;
 
-use common::{Home, asked, expect, json, text};
+use common::{Home, asked, expect, json, reported, text};
 use serde_json::Value;
 
 #[test]
@@ -89,7 +89,7 @@ fn a_failed_apply_is_exit_one() {
     home.local("Temp/a.tmp", 100);
     json(&home.run(&["plan", "run", "--json"]), 0);
 
-    let run = json(&home.run(&["apply", "p1", "--json"]), 1);
+    let run = reported(&home.run(&["apply", "p1", "--json"]), 1);
     assert_eq!(run["state"], "failed");
 }
 

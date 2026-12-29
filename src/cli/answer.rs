@@ -93,10 +93,13 @@ pub fn finish(
     }
     if let Some(err) = failed {
         let _ = writeln!(io::stderr().lock(), "error: {}", err.message());
-        return Err(CliError::ReportedFailure);
+        return Err(CliError::ReportedFailure(String::new()));
     }
-    run.map_or(Ok(()), apply::outcome)?;
-    Err(CliError::Asked)
+    run.map_or(Ok(()), apply::outcome_with_reason)?;
+    // Only a failed question has no plan that waits, and it returned above.
+    Err(CliError::Asked(waits.map_or_else(String::new, |asked| {
+        format!("plan {0} waits for a yes: cclean answer {0}", asked.plan)
+    })))
 }
 
 pub fn asks(plan: &Plan) -> bool {

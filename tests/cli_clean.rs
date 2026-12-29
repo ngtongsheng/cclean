@@ -3,7 +3,7 @@
 #[allow(dead_code)]
 mod common;
 
-use common::{Home, asked, expect, json, set_age, text};
+use common::{Home, asked, expect, json, reported, set_age, text, why};
 
 #[test]
 fn run_cleans_only_what_is_free() {
@@ -142,16 +142,35 @@ fn piped_input_is_never_a_yes() {
 }
 
 #[test]
+fn a_partial_run_says_why_in_one_line_beside_the_run_document() {
+    let home = Home::protected_temp();
+    home.local("Temp/a.tmp", 100);
+    home.profile("projects/old/Cargo.toml", 0);
+    let old = home.profile("projects/old/target/out", 40);
+    set_age(&old, 8);
+
+    let output = home.run(&["run", "--json"]);
+    assert_eq!(reported(&output, 1)["state"], "partial");
+
+    // stdout is the run document and nothing else; the reason goes to stderr.
+    assert_eq!(text(&output), text(&home.run(&["history", "r1", "--json"])));
+    let line = why(&output, 1);
+    let path = home.local_appdata.join("Temp");
+    assert!(line.contains(path.to_str().unwrap()), "{line}");
+    assert!(line.contains("cclean history r1"), "{line}");
+}
+
+#[test]
 fn a_failed_item_is_exit_one_with_the_report_on_stdout() {
     let home = Home::protected_temp();
     let file = home.local("Temp/a.tmp", 100);
 
-    let doc = json(&home.run(&["run", "--json"]), 1);
+    let doc = reported(&home.run(&["run", "--json"]), 1);
     assert_eq!(doc["state"], "failed");
     assert_eq!(doc["items"][0]["result"], "failed");
 
     let output = home.run(&["clean", "temp"]);
-    expect(&output, 1);
+    assert!(why(&output, 1).starts_with("error: 1 of 1 failed: "));
     assert!(text(&output).contains("protected path"));
     assert!(file.exists());
 }

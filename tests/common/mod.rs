@@ -114,11 +114,33 @@ pub fn expect(output: &Output, code: i32) {
     assert!(stderr.is_empty(), "stderr: {stderr}");
 }
 
-/// As `json`, for a call that asks: stderr says why no window opened.
+/// Checks the exit code and that stderr is one line, the one that says why, and returns it.
+pub fn why(output: &Output, code: i32) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(code), "stderr: {stderr}");
+    assert_eq!(stderr.lines().count(), 1, "stderr: {stderr}");
+    assert_why(&stderr, code);
+    stderr.trim_end().to_owned()
+}
+
+/// As `json`, for a call whose report on stdout ends with exit 1 or 3: stderr says why.
+pub fn reported(output: &Output, code: i32) -> Value {
+    why(output, code);
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn assert_why(stderr: &str, code: i32) {
+    let last = stderr.lines().last().unwrap_or_default();
+    let start = if code == 3 { "plan " } else { "error: " };
+    assert!(last.starts_with(start), "stderr: {stderr}");
+}
+
+/// As `reported`, for a call that asks: stderr first says why no window opened.
 pub fn asked(output: &Output, code: i32) -> Value {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(code), "stderr: {stderr}");
     assert!(stderr.starts_with("no window: "), "stderr: {stderr}");
+    assert_why(&stderr, code);
     serde_json::from_slice(&output.stdout).unwrap()
 }
 

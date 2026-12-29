@@ -11,7 +11,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{Home, asked, expect, json, text};
+use common::{Home, asked, expect, json, reported, text};
 use serde_json::Value;
 
 const EXPLORER: &str = "Microsoft/Windows/Explorer";
@@ -114,7 +114,7 @@ fn a_dns_cache_that_stays_makes_the_run_partial() {
     fs::create_dir_all(home.dir.path().join("stand-ins")).unwrap();
     fs::write(home.dir.path().join("stand-ins/flush-dns.txt"), "denied").unwrap();
 
-    let run = json(&home.run(&["optimise", "--json"]), 1);
+    let run = reported(&home.run(&["optimise", "--json"]), 1);
 
     assert_eq!(run["state"], "partial");
     assert_eq!(item(&run, "flush-dns")["result"], "failed");

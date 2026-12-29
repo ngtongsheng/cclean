@@ -106,6 +106,25 @@ fn a_no_keeps_the_items_and_ends_the_plan() {
 }
 
 #[test]
+fn a_question_ends_stderr_with_the_plan_that_waits() {
+    let home = Home::filled();
+
+    let output = home.run(&["clean", "torch", "--json"]);
+    asked(&output, 3);
+    assert_eq!(
+        stderr(&output).lines().last(),
+        Some("plan p1 waits for a yes: cclean answer p1")
+    );
+
+    let output = home.run(&["answer", "p1"]);
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(
+        stderr(&output).lines().last(),
+        Some("plan p1 waits for a yes: cclean answer p1")
+    );
+}
+
+#[test]
 fn answer_asks_again_until_the_plan_is_used() {
     let home = Home::filled();
     asked(&home.run(&["clean", "torch", "--json"]), 3);
@@ -138,8 +157,12 @@ fn a_failed_free_item_is_exit_one_and_still_asks() {
     home.local("Temp/a.tmp", 100);
     home.profile(".cache/torch/model.pt", 600);
 
-    let doc = clean_both(&home, 1);
+    let output = home.run(&["clean", "temp", "torch", "--json"]);
+    let doc = asked(&output, 1);
 
+    let stderr = stderr(&output);
+    let last = stderr.lines().last().unwrap();
+    assert!(last.starts_with("error: 1 of 1 failed: "), "{stderr}");
     assert_eq!(doc["state"], "failed");
     assert_eq!(doc["asked"]["plan"], "p2");
     assert!(temp(&home) && model(&home));

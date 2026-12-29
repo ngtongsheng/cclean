@@ -97,32 +97,36 @@ pub enum CliError {
     Usage(String),
     Failed(String),
     /// A plan waits for the owner's yes. The report was already printed on stdout; exit 3.
-    Asked,
-    /// The report was already printed on stdout; exit 1 without error output.
-    ReportedFailure,
+    /// Holds the line that says so on stderr.
+    Asked(String),
+    /// The report was already printed on stdout; exit 1. Holds the line that says why on stderr,
+    /// empty when that was said already or a person reads the report.
+    ReportedFailure(String),
 }
 
 impl CliError {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Usage(_) => 2,
-            Self::Failed(_) | Self::ReportedFailure => 1,
-            Self::Asked => 3,
+            Self::Failed(_) | Self::ReportedFailure(_) => 1,
+            Self::Asked(_) => 3,
         }
     }
 
     fn code(&self) -> &'static str {
         match self {
             Self::Usage(_) => "usage",
-            Self::Failed(_) | Self::ReportedFailure => "failed",
-            Self::Asked => "asked",
+            Self::Failed(_) | Self::ReportedFailure(_) => "failed",
+            Self::Asked(_) => "asked",
         }
     }
 
     pub fn message(&self) -> &str {
         match self {
-            Self::Usage(message) | Self::Failed(message) => message,
-            Self::Asked | Self::ReportedFailure => "",
+            Self::Usage(message)
+            | Self::Failed(message)
+            | Self::Asked(message)
+            | Self::ReportedFailure(message) => message,
         }
     }
 }
@@ -229,7 +233,10 @@ pub fn handle_parse_error(err: clap::Error, json_requested: bool) -> ExitCode {
 }
 
 pub fn print_error(err: &CliError, json: bool) -> ExitCode {
-    if matches!(err, CliError::Asked | CliError::ReportedFailure) {
+    if let CliError::Asked(line) | CliError::ReportedFailure(line) = err {
+        if !line.is_empty() {
+            let _ = writeln!(io::stderr().lock(), "{line}");
+        }
         return ExitCode::from(err.exit_code());
     }
     if json {

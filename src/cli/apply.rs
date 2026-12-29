@@ -1,8 +1,8 @@
 use std::time::SystemTime;
 
 use cclean::{
-    ApplyError, Consent, ModelCleanReport, Plan, PlanHash, Run, RunState, Workplace, apply,
-    check_usable, plan_hash, preview_models, read_plan,
+    ApplyError, Consent, ItemResult, ModelCleanReport, Plan, PlanHash, Run, RunState, Workplace,
+    apply, check_usable, plan_hash, preview_models, read_plan,
 };
 use clap::Args;
 
@@ -11,6 +11,7 @@ use super::output::{self, human_bytes};
 use super::progress::ProgressLine;
 use super::session::Session;
 use super::style::Paint;
+use super::wrap::one_line;
 use super::{answer, prompt, report};
 
 #[derive(Debug, Args)]
@@ -96,7 +97,7 @@ pub fn execute(
     } else {
         output::line(report::run(&run, paths, Paint::stdout()).trim_end())?;
     }
-    outcome(&run)
+    outcome_with_reason(&run)
 }
 
 /// Applies a saved plan and shows how far it is.
@@ -137,10 +138,31 @@ pub fn in_session(
     )
 }
 
+/// As `outcome`, for a caller that printed the run on stdout: stderr then ends with why.
+pub fn outcome_with_reason(run: &Run) -> Result<(), CliError> {
+    outcome(run).map_err(|_| CliError::ReportedFailure(why(run)))
+}
+
+/// One line about the first item that failed, whatever is in its name or its reason.
+fn why(run: &Run) -> String {
+    let mut failed = run.items.iter().filter(|i| i.result == ItemResult::Failed);
+    let Some(first) = failed.next() else {
+        return String::new();
+    };
+    one_line(&format!(
+        "error: {} of {} failed: {}: {} (for the rest: cclean history {})",
+        1 + failed.count(),
+        run.items.len(),
+        first.path.display(),
+        first.error.as_deref().unwrap_or("no reason given"),
+        run.run,
+    ))
+}
+
 /// An error when an item failed. The run was printed already.
 pub fn outcome(run: &Run) -> Result<(), CliError> {
     match run.state {
-        RunState::Partial | RunState::Failed => Err(CliError::ReportedFailure),
+        RunState::Partial | RunState::Failed => Err(CliError::ReportedFailure(String::new())),
         RunState::Running | RunState::Done | RunState::Interrupted => Ok(()),
     }
 }
@@ -153,7 +175,32 @@ mod tests {
 
     use cclean::{Place, ProtectedPaths, Roots, StateFolder, find_items, save_plan};
 
-    use super::{CliError, Paint, Session, question};
+    use super::{CliError, Paint, Session, question, why};
+
+    #[test]
+    fn a_name_with_a_line_break_stays_on_one_line() {
+        let run = serde_json::from_value(serde_json::json!({
+            "run": "r1",
+            "plan": "p1",
+            "state": "failed",
+            "started_at_ms": 0,
+            "ended_at_ms": 0,
+            "freed_bytes": 0,
+            "items": [{
+                "target": "temp",
+                "path": "a\nb",
+                "result": "failed",
+                "freed_bytes": 0,
+                "error": "no\r\nway"
+            }]
+        }))
+        .unwrap();
+
+        assert_eq!(
+            why(&run),
+            "error: 1 of 1 failed: a b: no  way (for the rest: cclean history r1)"
+        );
+    }
 
     #[test]
     fn a_preview_that_fails_stops_before_the_question() {
