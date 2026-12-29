@@ -3,8 +3,9 @@
 use std::path::Path;
 
 use cclean::{
-    AI_MODELS, APPS, Approval, Effect, Item, ItemResult, LauncherUpdate, Listing, ModelCleanReport,
-    OLD_INSTALLERS, Plan, PlannedApp, ProtectedPaths, Run, RunItem, RunState, Target, targets,
+    AI_MODELS, APPS, Approval, Effect, Item, ItemResult, LEFTOVERS, LauncherUpdate, Listing,
+    ModelCleanReport, OLD_INSTALLERS, Plan, PlannedApp, ProtectedPaths, Run, RunItem, RunState,
+    Target, targets,
 };
 
 use super::answer::WindowWord;
@@ -17,16 +18,16 @@ use super::wrap::one_line;
 #[derive(Debug, Clone, Copy)]
 pub struct Show {
     pub paths: bool,
-    /// Models and old installers are picked by path, so a person has to see them.
-    pub models: bool,
+    /// Models, leftovers and old installers are picked by path, so a person has to see them.
+    pub picks: bool,
 }
 
-/// Each file once: a model inside a cache folder that is listed too counts with the folder.
+/// Each file once: a model inside another folder that is listed too counts with the folder.
 pub fn counted(items: &[Item]) -> Vec<&Item> {
     let caches = ProtectedPaths::new(
         items
             .iter()
-            .filter(|item| matches!(item.target.as_str(), "huggingface" | "torch"))
+            .filter(|item| matches!(item.target.as_str(), "huggingface" | "torch" | LEFTOVERS))
             .map(|item| item.path.clone())
             .collect(),
     );
@@ -39,7 +40,7 @@ pub fn counted(items: &[Item]) -> Vec<&Item> {
 /// What is free and what needs a yes, biggest first. Empty when nothing takes space.
 pub fn items(items: &[Item], show: Show, paint: Paint) -> String {
     // A chosen model is listed even when its cache folder is, because it was picked by path.
-    let listed: Vec<&Item> = if show.models {
+    let listed: Vec<&Item> = if show.picks {
         items.iter().collect()
     } else {
         counted(items)
@@ -70,14 +71,14 @@ fn rows<'a>(items: impl Iterator<Item = &'a Item> + Clone, show: Show) -> Vec<Ro
                 return None;
             }
             found.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
-            let is_models = target.id == AI_MODELS;
-            let is_files = is_models || target.id == OLD_INSTALLERS;
+            let is_files = [AI_MODELS, OLD_INSTALLERS].contains(&target.id);
+            let is_picked = is_files || target.id == LEFTOVERS;
             let note = match found.len() {
                 1 => String::new(),
                 count if is_files => format!("{count} files"),
                 count => format!("{count} folders"),
             };
-            let details = if show.paths || (show.models && is_files) {
+            let details = if show.paths || (show.picks && is_picked) {
                 found.iter().flat_map(|item| details(item)).collect()
             } else {
                 Vec::new()
@@ -173,10 +174,7 @@ pub fn preview(
     paths: bool,
     paint: Paint,
 ) -> String {
-    let show = Show {
-        paths,
-        models: true,
-    };
+    let show = Show { paths, picks: true };
     let mut text = items(chosen, show, paint);
     for item in chosen {
         if let Some(app) = planned_app(item) {

@@ -59,13 +59,15 @@ A file in use stays: `result` `skipped`, the run is `done`, exit 0. Say how many
 ## Targets
 - Free: `temp`, `crashdumps`, `dxcache`, `npm-cache`, `agent-browser`, `pnpm-store`, `browser-cache` (never cookies, history or passwords), `editor-cache`, `pip-cache`, `uv-cache`, `cargo-registry`.
 - Free when the newest file is 7 or more days old, else ask: `cargo-target`, `node-modules`, `next-build`.
-- Always ask: `huggingface`, `torch`, `ai-models`, `python-venv`, `build-output` (`dist`, `build`), `old-installers`, `recycle-bin`, `windows-update-cache` (also needs the Windows admin prompt).
+- Always ask: `huggingface`, `torch`, `ai-models`, `python-venv`, `build-output` (`dist`, `build`), `old-installers`, `recycle-bin`, `leftovers`, `windows-update-cache` (also needs the Windows admin prompt).
 
 Say that after `python-venv` the project needs an install, and after `build-output` a build, before it works again.
 
 `uv-cache` and `cargo-registry` are `skipped` while uv or Cargo runs: report it, do not stop them.
 
 Old installers: show the owner the files first (`cclean check old-installers --json`), after the free part is cleaned. All of them: `cclean clean old-installers --json`. A part, or to keep one: name each file that goes, `cclean clean old-installers --item <path> [--item <path>] --json`. Without `--item` every one is taken.
+
+Leftovers are folders that apps removed by cclean left behind, and they can hold settings and files of the owner: `cclean check leftovers --json` lists them with the app in `reason`; then `cclean clean leftovers --item <path> [--item <path>] --json` asks the owner. Only name folders the user chose. One that is `skipped` is used by an installed app or a running program: leave it.
 
 AI models are picked one by one: `cclean check ai-models --json` lists them with `active` and `launchers`; then `cclean plan clean ai-models --item <path> [--item <path>] [--repoint-to <model>] --json`, and `cclean apply <plan> --json` asks the owner. Only choose models the user named.
 

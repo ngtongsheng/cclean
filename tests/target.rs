@@ -151,6 +151,7 @@ fn json_has_the_agreed_fields() {
         path: PathBuf::from("Temp"),
         bytes: 5,
         newest: None,
+        unlisted: false,
         approval: Approval::Free,
         model: None,
         app: None,

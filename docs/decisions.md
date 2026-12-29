@@ -233,3 +233,9 @@ It goes once the owner test of an admin item has passed.
 
 Why: that test still uses it, and no real admin delete is proven before it.
 Rejected: removing it with the first real admin target.
+
+## 2026-12-29 · What a leftover is
+A folder directly in one of five known places whose whole name is a name of an app that cclean removed, and that no installed app claims. Each one is named with `--item`, and the proof is made again right before the delete. The run remembers whether a removed app was entertainment, so that `check` does not name what it left.
+
+Why: such a folder can hold settings and work, and a name alone proves little while another version or a program of the same maker is installed.
+Rejected: publisher folders; apps that were removed without cclean; a match on part of a name.

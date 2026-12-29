@@ -1,0 +1,338 @@
+//! The folders that apps removed by cclean left behind: which names prove that a folder was of
+//! such an app, and what speaks against it.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use super::command::{is_guid, uninstall_command};
+use super::folder::holds_shared;
+use super::registry::{AppEntry, AppRegistry};
+use crate::clean::{ProtectedPaths, lies_in};
+use crate::history::{RemovedApp, history};
+use crate::roots::Roots;
+use crate::scan::is_link;
+
+/// Folder names that many programs share or that say nothing about one app, in lower case.
+const SHARED_NAMES: &[&str] = &[
+    "adobe",
+    "amd",
+    "app",
+    "appdata",
+    "apple",
+    "application",
+    "application data",
+    "apps",
+    "bin",
+    "cache",
+    "caches",
+    "common",
+    "common files",
+    "crashdumps",
+    "current",
+    "data",
+    "desktop",
+    "documents",
+    "google",
+    "install",
+    "installer",
+    "intel",
+    "jetbrains",
+    "local",
+    "locallow",
+    "microsoft",
+    "mozilla",
+    "npm",
+    "npm-cache",
+    "nuget",
+    "nvidia",
+    "nvidia corporation",
+    "package cache",
+    "packages",
+    "pip",
+    "pnpm",
+    "program",
+    "programs",
+    "roaming",
+    "setup",
+    "start menu",
+    "system",
+    "temp",
+    "templates",
+    "tmp",
+    "update",
+    "updater",
+    "uv",
+    "virtualstore",
+    "windows",
+];
+
+/// Folders of the user profile that hold the settings of command-line tools, which stay in use
+/// when an app of the same name goes.
+const TOOL_FOLDERS: &[&str] = &[
+    ".agents", ".android", ".aws", ".azure", ".cache", ".cargo", ".claude", ".codex", ".config",
+    ".docker", ".dotnet", ".gemini", ".git", ".gnupg", ".gradle", ".kube", ".local", ".m2", ".npm",
+    ".nuget", ".rustup", ".ssh", ".vscode",
+];
+
+const ARCHITECTURES: &[&str] = &[
+    "x64", "x86", "x86_64", "amd64", "arm64", "aarch64", "win32", "win64", "64-bit", "32-bit",
+    "64bit", "32bit",
+];
+
+pub(crate) struct Leftover {
+    pub path: PathBuf,
+    /// The name of the removed app.
+    pub left_by: String,
+    pub is_entertainment: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Leftovers {
+    pub found: Vec<Leftover>,
+    /// How many places could not be looked into.
+    pub unreadable: u64,
+}
+
+/// What the apps that cclean removed left behind, by the history and the registry as they are
+/// now. When either cannot be read nothing is proven, so nothing is found.
+pub(crate) fn leftovers(roots: &Roots) -> Leftovers {
+    let unknown = Leftovers {
+        found: Vec::new(),
+        unreadable: 1,
+    };
+    let Some(state) = &roots.state else {
+        return Leftovers::default();
+    };
+    // Without a registry every app would look removed.
+    if roots.apps == AppRegistry::None {
+        return Leftovers::default();
+    }
+    let Ok(history) = history(state) else {
+        return unknown;
+    };
+    let mut removed: Vec<RemovedApp> = history.runs.into_iter().flat_map(|run| run.apps).collect();
+    if removed.is_empty() {
+        return Leftovers::default();
+    }
+    let Ok(installed) = roots.apps.entries() else {
+        return unknown;
+    };
+    removed.retain(|app| installed.iter().all(|entry| entry.id != app.id));
+
+    let removed: Vec<(RemovedApp, Vec<String>)> = removed
+        .into_iter()
+        .map(|app| {
+            let mut names = names(&app.name, &app.key, app.folder.as_deref());
+            names
+                .retain(|name| name.chars().count() >= 3 && !SHARED_NAMES.contains(&name.as_str()));
+            (app, names)
+        })
+        .collect();
+    let claimed_names: Vec<String> = installed
+        .iter()
+        .flat_map(|app| {
+            let name = app.name.as_deref().unwrap_or_default();
+            names(name, app.key(), app.folder.as_deref())
+        })
+        .collect();
+    let protected = ProtectedPaths::from_env(roots);
+
+    let mut leftovers = Leftovers::default();
+    for place in places(roots) {
+        let Ok(folders) = place.folders() else {
+            leftovers.unreadable += 1;
+            continue;
+        };
+        for (path, name) in folders {
+            let mut left_by = removed
+                .iter()
+                .filter(|(_, names)| names.contains(&name))
+                .map(|(app, _)| app)
+                .peekable();
+            let Some(newest) = left_by.peek().map(|app| app.name.clone()) else {
+                continue;
+            };
+            if claimed_names.contains(&name)
+                || is_claimed(&path, &installed, roots)
+                || protected.protects(&path)
+                || holds_shared(&path, roots, &protected)
+                || lies_in(&path)(state.path())
+            {
+                continue;
+            }
+            if fs::read_dir(&path).is_err() {
+                leftovers.unreadable += 1;
+                continue;
+            }
+            leftovers.found.push(Leftover {
+                path,
+                left_by: newest,
+                is_entertainment: left_by.any(|app| app.entertainment),
+            });
+        }
+    }
+    leftovers
+}
+
+/// A folder in which apps make a folder of their own.
+struct Place {
+    path: PathBuf,
+    /// Only the folders whose names start with a dot count.
+    dotted: bool,
+}
+
+fn places(roots: &Roots) -> Vec<Place> {
+    let place = |path: &Path| Place {
+        path: path.to_path_buf(),
+        dotted: false,
+    };
+    let mut places = vec![
+        place(&roots.local_appdata),
+        place(&roots.roaming_appdata),
+        place(&roots.local_appdata.join("Programs")),
+        Place {
+            path: roots.user_profile.clone(),
+            dotted: true,
+        },
+    ];
+    places.extend(roots.program_data.as_deref().map(place));
+    places
+}
+
+impl Place {
+    /// The real folders directly in it, each with the name that an app would have, in lower case.
+    /// A place that is missing or a link has none.
+    fn folders(&self) -> std::io::Result<Vec<(PathBuf, String)>> {
+        match fs::symlink_metadata(&self.path) {
+            Ok(meta) if is_link(&meta) => return Ok(Vec::new()),
+            Ok(_) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        }
+        let mut folders = Vec::new();
+        for entry in fs::read_dir(&self.path)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let name = if self.dotted {
+                match name.strip_prefix('.') {
+                    Some(rest) if !TOOL_FOLDERS.contains(&name.as_str()) => rest.to_owned(),
+                    _ => continue,
+                }
+            } else {
+                name
+            };
+            let meta = entry.metadata()?;
+            if meta.is_dir() && !is_link(&meta) {
+                folders.push((entry.path(), name));
+            }
+        }
+        Ok(folders)
+    }
+}
+
+/// Whether the folder or the uninstaller of an installed app lies in `folder`. An uninstall text
+/// that cclean refuses to start still names its folder.
+fn is_claimed(folder: &Path, installed: &[AppEntry], roots: &Roots) -> bool {
+    let is_inside = lies_in(folder);
+    let inside_text = format!("{}\\", folder.to_string_lossy().to_lowercase());
+    installed.iter().any(|app| {
+        app.folder.as_deref().is_some_and(&is_inside)
+            || uninstall_command(app, roots).is_ok_and(|command| is_inside(&command.program))
+            || [&app.uninstall, &app.quiet_uninstall]
+                .into_iter()
+                .flatten()
+                .any(|text| text.to_lowercase().contains(&inside_text))
+    })
+}
+
+/// What the folders of an app may be called, in lower case.
+fn names(name: &str, key: &str, folder: Option<&Path>) -> Vec<String> {
+    let mut names = vec![name.trim(), without_version(name)];
+    if !is_guid(key) {
+        names.push(key);
+    }
+    let last_folder = folder
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy());
+    names.extend(last_folder.as_deref());
+    let mut names: Vec<String> = names.into_iter().map(str::to_lowercase).collect();
+    names.sort();
+    names.dedup();
+    names.retain(|name| !name.is_empty());
+    names
+}
+
+/// `name` without the version and the architecture at its end. A name that is only a version stays.
+fn without_version(name: &str) -> &str {
+    let mut rest = name.trim();
+    loop {
+        let shorter = if rest.ends_with(')')
+            && let Some(start) = rest.rfind('(')
+        {
+            let mut words = rest[start + 1..rest.len() - 1].split_whitespace();
+            words
+                .any(is_version_or_architecture)
+                .then(|| &rest[..start])
+        } else {
+            let start = rest.rfind(char::is_whitespace).unwrap_or(0);
+            let word = rest[start..].trim();
+            let goes = is_version_or_architecture(word)
+                || word == "-"
+                || word.eq_ignore_ascii_case("version");
+            goes.then(|| &rest[..start])
+        };
+        match shorter.map(str::trim_end) {
+            Some(shorter) if !shorter.is_empty() => rest = shorter,
+            _ => return rest,
+        }
+    }
+}
+
+fn is_version_or_architecture(word: &str) -> bool {
+    let word = word.trim_matches(',').to_lowercase();
+    if ARCHITECTURES.contains(&word.as_str()) {
+        return true;
+    }
+    let version = word.strip_prefix('v').unwrap_or(&word);
+    version.starts_with(|first: char| first.is_ascii_digit())
+        && (version.chars().all(|letter| letter.is_ascii_digit()) || version.contains('.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_and_architecture_at_the_end_go() {
+        for (name, short) in [
+            ("Python 3.11.9 (64-bit)", "Python"),
+            (
+                "Ultimate Vocal Remover version 5.6.1",
+                "Ultimate Vocal Remover",
+            ),
+            ("7-Zip 24.08 (x64)", "7-Zip"),
+            ("Mozilla Firefox (x64 en-US)", "Mozilla Firefox"),
+            ("Tool - v2.0.1-beta x64", "Tool"),
+            ("Paint 3D", "Paint 3D"),
+            ("Tool (Preview)", "Tool (Preview)"),
+            ("Python 3.13 Launcher", "Python 3.13 Launcher"),
+            ("2048", "2048"),
+            ("(x64)", "(x64)"),
+        ] {
+            assert_eq!(without_version(name), short, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_guid_is_no_name() {
+        let folder = Path::new("Programs").join("ToolApp");
+        let guid = "{374DE290-123F-4565-9164-39C4925E467B}";
+
+        assert_eq!(
+            names("Tool 1.2", guid, Some(&folder)),
+            ["tool", "tool 1.2", "toolapp"]
+        );
+        assert_eq!(names("Tool", "ToolKey", None), ["tool", "toolkey"]);
+    }
+}

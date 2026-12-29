@@ -13,6 +13,8 @@ pub fn roots(local_appdata: PathBuf, user_profile: PathBuf) -> Roots {
         user_profile,
         recycle_bin: RecycleBin::None,
         windows: None,
+        program_data: None,
+        state: None,
         processes: cclean::running_model_paths,
         apps: AppRegistry::None,
     }

@@ -34,12 +34,13 @@ What `cclean` promises to a caller. Rules shared by the owner's tools are in [cl
 | `windows-update-cache` | `SoftwareDistribution\Download` in the Windows folder; admin | ask |
 | `pnpm-store` | `%LOCALAPPDATA%\pnpm\store` | free |
 | `ai-models` | model files, see [AI models](#ai-models) | ask |
+| `leftovers` | folders that apps removed by cclean left behind, see [Leftovers](#leftovers) | ask |
 
 `admin-test` is a hidden target that only `clean admin-test` and `plan clean admin-test` take. It is not in `list`, `check` or `run`, and exists to try the way to admin rights: its job opens `HKLM\SOFTWARE` for writing, writes nothing and closes it. It asks.
 
 **By age**: free when the newest file in the folder is 7 or more days old. Newer, unknown (no file, or a folder that could not be read) or a date in the future: ask.
 
-`python-venv`, `build-output`, `old-installers`, `recycle-bin` and `windows-update-cache` have `effect` `cannot_undo`. A `.venv`, `dist` or `build` is back only after an install or a build.
+`python-venv`, `build-output`, `old-installers`, `recycle-bin`, `windows-update-cache`, `ai-models` and `leftovers` have `effect` `cannot_undo`. A `.venv`, `dist` or `build` is back only after an install or a build.
 
 ### Proof for build output
 A folder is an item only with proof that a tool makes it again. The name alone counts only for `node_modules`.
@@ -71,6 +72,20 @@ What proves a part complete is deleted before the part. A crate folder loses `.c
 A file directly in Downloads (not in a subfolder) of type `.msi`, `.msix`, `.msixbundle`, `.appx`, `.appxbundle`, or `.exe` with `setup` or `install` in its name and without `uninstall` in it, whose created and changed times are both 30 or more days old. Downloads is where Windows says it is. A Downloads folder that is a link gives no item.
 
 `--item <path>` (repeatable) takes only those files of `old-installers`; without it all of them are taken. It needs the target to be named. A path that `check old-installers` does not list is a usage error.
+
+### Leftovers
+A folder that an app left behind when cclean removed it. Only apps in the saved runs count, and only while their registry entry is gone: an app that was removed without cclean, or that is installed again, has none.
+
+The folder lies directly in `%LOCALAPPDATA%`, `%APPDATA%`, `%LOCALAPPDATA%\Programs` or `%PROGRAMDATA%`, or in the user profile with a dot before its name. Its whole name, in any case, is one of these: the name of the app, that name without the version and architecture at its end, the registry key unless it is a GUID, or the last folder of its install folder. Names shorter than 3 letters do not count.
+
+Never a leftover:
+- A folder that an installed app claims: it has the same name by the rules above, or its install folder or uninstaller lies in the folder. Hidden apps count too.
+- Folders that many programs share, such as `Microsoft`, `Google`, `NVIDIA`, `Packages`, `Package Cache`, `Common` and `Temp`, and the folders of command-line tools, such as `.claude`, `.cargo` and `.config`.
+- Links, protected folders, the folder with cclean's own state, and folders that cannot be read.
+
+Each folder is named with `--item <path>` (repeatable). `leftovers` without it, or with a path that is no leftover, is a usage error. What an entertainment app left behind is not in `check`; its exact path takes it.
+
+The proof is made again right before the delete: a folder that an app claims by then is `skipped`, as is one from which a program runs. A folder that holds a model in use is `failed` as a whole. When the history or the registry cannot be read there are no leftovers, and `skipped_dirs` counts it.
 
 ### Recycle Bin
 Emptying removes only what was put in before the second in which the plan was made. When everything in it is newer, the item is `skipped`; when something stays, it is `failed`. An empty bin gives no item.
@@ -137,10 +152,10 @@ A **test home** is `CCLEAN_HOME` set and the folders of `USERPROFILE`, `LOCALAPP
 - No window opens and nothing is elevated.
 - `<CCLEAN_HOME>\stand-ins\answer.txt`, when it exists, is what a person types in the window. The call still answers `waiting` and exit 3; read `history <plan>` for the outcome. Without the file the question waits.
 - `<CCLEAN_HOME>\stand-ins\<id>.txt` (`admin-test.txt`, `windows-update-cache.txt`) holding `done` makes that admin job succeed without doing anything; else the item fails.
-- `<CCLEAN_HOME>\stand-ins\running.txt`, one program path or name per line, is the list of running programs for `uv-cache` and `cargo-registry`. Without the file nothing runs.
-- Downloads is `Downloads` in the profile, the Recycle Bin is the folder `<CCLEAN_HOME>\RecycleBin` (what is directly in it was put in when last changed) and the Windows folder of the update cache is `<CCLEAN_HOME>\Windows`.
+- `<CCLEAN_HOME>\stand-ins\running.txt`, one program path or name per line, is the list of running programs for `uv-cache`, `cargo-registry` and `leftovers`. Without the file nothing runs.
+- Downloads is `Downloads` in the profile, the Recycle Bin is the folder `<CCLEAN_HOME>\RecycleBin` (what is directly in it was put in when last changed) the Windows folder of the update cache is `<CCLEAN_HOME>\Windows` and `%PROGRAMDATA%` is `<CCLEAN_HOME>\ProgramData`.
 
-When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin and no update cache item, no window opens, no stand-in is read, nothing is elevated and admin items fail with a sentence.
+When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin item, no update cache item and no leftover, no window opens, no stand-in is read, nothing is elevated and admin items fail with a sentence.
 
 ## What a plan guarantees
 - `apply` acts only on paths that are in the plan. It looks for them again first; a path that is gone or no longer qualifies is `skipped`. What appeared as a new item is ignored.
@@ -150,6 +165,7 @@ When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin and no
 - A build folder (`target`, `node_modules`, `.next`, `.venv`, `dist`, `build`) goes as a whole or not at all: if something in it changed after the plan, is in use or is protected, all of it stays.
 - A model changed after the plan is `skipped`. A model that a running program was started with is never deleted.
 - An old installer changed after the plan is `skipped`.
+- In a leftover each file that changed after the plan stays, and the folder with it. The folder goes when nothing is left in it.
 - In the update cache a file newer than the plan stays without a word. When the time of the plan is missing or in the future, nothing there is deleted and the item is `failed`.
 - Protected, in code: `vault`, `.ssh`, `Pictures`, `Documents` and `Desktop` in the user profile, the Windows folder, `Windows.old` and both Program Files folders. Links and junctions are never followed or deleted. Two targets reach further: the admin job of `windows-update-cache` deletes in that one folder of Windows, and emptying the Recycle Bin removes what is in it wherever it came from, links as links.
 - `freed_bytes` counts only files that are gone after their delete.
@@ -165,7 +181,7 @@ When `CCLEAN_HOME` is set and it is no test home, there is no Recycle Bin and no
 - "Active" for a model means a running process has `--model` or `-m` with its path. A model loaded any other way is not seen as active.
 - A relative path of a process whose working folder is unknown counts as in use for every model whose path ends with it.
 - A single process whose command line cannot be read (normal for system processes) is passed over and refuses nothing, so a model it uses is not seen as active.
-- When the list of running processes cannot be read, `check` and `plan` still work and show `active` as null, and every delete of a model, of `huggingface` and of `torch` fails with that reason.
+- When the list of running processes cannot be read, `check` and `plan` still work and show `active` as null, and every delete of a model, of `huggingface`, of `torch` and of a leftover fails with that reason.
 - `bytes` in `check` and `plan` is what was measured then, not a promise of what will be freed. A file still open for writing can be measured too small or look older than it is.
 - Links inside `node_modules` stay, so a pnpm project keeps empty folders, and the item still says `done`.
 
@@ -197,7 +213,7 @@ Error documents:
 ```
 
 ### check
-Every target asked for, each with its `items`. `total_bytes` counts each file once (a model inside a listed cache counts with the cache). `free_bytes` is what `run` would clean. `disk` is the drive of the user profile, or null. `skipped_dirs` counts folders that could not be read.
+Every target asked for, each with its `items`. `total_bytes` counts each file once (a model inside a listed cache counts with the cache, and what lies in a leftover counts with the leftover). `free_bytes` is what `run` would clean. `disk` is the drive of the user profile, or null. `skipped_dirs` counts folders that could not be read.
 
 ```json
 {"targets":[

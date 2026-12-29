@@ -499,6 +499,7 @@ fn only_the_newest_plans_are_kept() {
         path: PathBuf::from("Temp"),
         bytes: 1,
         newest: None,
+        unlisted: false,
         approval: Approval::Free,
         model: None,
         app: None,

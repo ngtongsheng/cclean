@@ -29,8 +29,21 @@ pub(crate) fn own_folder<'a>(
     }
 
     let is_inside = lies_in(folder);
+    let holds_other = entries
+        .iter()
+        .filter(|other| other.id != app.id)
+        .any(|other| {
+            other.folder.as_deref().is_some_and(&is_inside)
+                || uninstall_command(other, roots).is_ok_and(|command| is_inside(&command.program))
+        });
+    (!holds_shared(folder, roots, protected) && !holds_other).then_some(folder)
+}
+
+/// Whether a folder that is not of one app is `folder` or lies in it.
+pub(super) fn holds_shared(folder: &Path, roots: &Roots, protected: &ProtectedPaths) -> bool {
+    let is_inside = lies_in(folder);
     let programs = roots.local_appdata.join("Programs");
-    let holds_shared = [
+    [
         &roots.user_profile,
         &roots.local_appdata,
         &roots.roaming_appdata,
@@ -39,16 +52,8 @@ pub(crate) fn own_folder<'a>(
     ]
     .into_iter()
     .any(|shared| is_inside(shared))
-        || windows.is_some_and(&is_inside)
-        || protected.any(&is_inside);
-    let holds_other = entries
-        .iter()
-        .filter(|other| other.id != app.id)
-        .any(|other| {
-            other.folder.as_deref().is_some_and(&is_inside)
-                || uninstall_command(other, roots).is_ok_and(|command| is_inside(&command.program))
-        });
-    (!holds_shared && !holds_other).then_some(folder)
+        || roots.windows.as_deref().is_some_and(&is_inside)
+        || protected.any(&is_inside)
 }
 
 /// Where the uninstaller of `app` lies, or `None` when a program of Windows removes it.
@@ -80,6 +85,8 @@ mod tests {
             downloads: home.join("Downloads"),
             recycle_bin: RecycleBin::None,
             windows: Some(home.join("Windows")),
+            program_data: None,
+            state: None,
             processes: crate::models::running_model_paths,
             apps: AppRegistry::None,
         }

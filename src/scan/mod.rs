@@ -8,11 +8,12 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::SystemTime;
 
+use crate::apps::leftovers;
 use crate::models::list_running_models;
 use crate::recycle_bin::{self, RecycleBin};
 use crate::roots::Roots;
 use crate::target::{
-    AI_MODELS, Item, ModelUse, Source, Target, approval, old_installers, source, targets,
+    AI_MODELS, Approval, Item, ModelUse, Source, Target, approval, old_installers, source, targets,
 };
 
 pub(crate) use links::{is_link, is_link_entry};
@@ -61,6 +62,10 @@ enum Search {
         folder: PathBuf,
         now: SystemTime,
     },
+    Leftovers {
+        target: &'static Target,
+        roots: Roots,
+    },
     RecycleBin {
         target: &'static Target,
         bin: RecycleBin,
@@ -82,6 +87,9 @@ struct Found {
     path: PathBuf,
     size: FolderSize,
     model: Option<ModelUse>,
+    /// Why this one item asks, when the target alone does not say it.
+    reason: Option<String>,
+    unlisted: bool,
 }
 
 impl Found {
@@ -91,6 +99,8 @@ impl Found {
             path,
             size,
             model: None,
+            reason: None,
+            unlisted: false,
         }
     }
 }
@@ -124,7 +134,7 @@ pub fn find_items(
                 bytes += result
                     .found
                     .iter()
-                    .filter(|found| found.target.id == finished.id)
+                    .filter(|found| found.target.id == finished.id && !found.unlisted)
                     .map(|found| found.size.bytes)
                     .sum::<u64>();
                 on_progress(Progress { finished, bytes });
@@ -156,6 +166,8 @@ fn item(found: &Found, now: SystemTime) -> Item {
         path,
         size,
         model,
+        reason,
+        unlisted,
     } = found;
     // A folder that could not be read may hold a newer file.
     let newest = size.newest.filter(|_| size.unreadable_dirs == 0);
@@ -164,7 +176,13 @@ fn item(found: &Found, now: SystemTime) -> Item {
         path: path.clone(),
         bytes: size.bytes,
         newest,
-        approval: approval(target, newest, now),
+        unlisted: *unlisted,
+        approval: match reason {
+            Some(reason) => Approval::Ask {
+                reason: reason.clone(),
+            },
+            None => approval(target, newest, now),
+        },
         model: model.clone(),
         app: None,
     }
@@ -214,6 +232,12 @@ fn searches(roots: &Roots, ids: &[&str], now: SystemTime) -> Vec<Search> {
                     target,
                     folder,
                     now,
+                });
+            }
+            Some(Source::Leftovers) if chosen => {
+                searches.push(Search::Leftovers {
+                    target,
+                    roots: roots.clone(),
                 });
             }
             Some(Source::RecycleBin { bin }) if chosen => {
@@ -293,6 +317,7 @@ impl Search {
                 folder,
                 now,
             } => installers(target, &folder, now),
+            Self::Leftovers { target, roots } => left_folders(target, &roots),
             Self::RecycleBin { target, bin } => recycle_bin_item(target, &bin),
             Self::Thing { target, name } => SearchResult {
                 finished: vec![target],
@@ -381,6 +406,29 @@ fn installers(target: &'static Target, folder: &Path, now: SystemTime) -> Search
     }
 }
 
+fn left_folders(target: &'static Target, roots: &Roots) -> SearchResult {
+    let leftovers = leftovers(roots);
+    let mut result = SearchResult {
+        finished: vec![target],
+        found: Vec::new(),
+        skipped_dirs: leftovers.unreadable,
+    };
+    for leftover in leftovers.found {
+        let (found, skipped_dirs) = folder(target, leftover.path, &[]);
+        result.skipped_dirs += skipped_dirs;
+        result.found.extend(found.map(|found| Found {
+            reason: Some(format!(
+                "{} left it behind when it was removed. It can hold your settings and files, and \
+                 nothing in it can be brought back.",
+                leftover.left_by
+            )),
+            unlisted: leftover.is_entertainment,
+            ..found
+        }));
+    }
+    result
+}
+
 fn models(target: &'static Target, roots: &Roots) -> SearchResult {
     let report = list_running_models(roots);
     let found = report
@@ -400,6 +448,8 @@ fn models(target: &'static Target, roots: &Roots) -> SearchResult {
                 active: model.active,
                 launchers: model.launchers,
             }),
+            reason: None,
+            unlisted: false,
         })
         .collect();
     SearchResult {

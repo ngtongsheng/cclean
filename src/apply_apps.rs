@@ -55,6 +55,7 @@ fn known_apps(roots: &Roots, items: &[Item]) -> Result<Vec<RemovedApp>, Registry
             key: entry.key().to_owned(),
             folder: entry.folder.clone(),
             uninstaller_folder: uninstaller_folder(entry, roots),
+            entertainment: offer(entry) == Offer::Entertainment,
         })
         .collect())
 }

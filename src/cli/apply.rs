@@ -141,6 +141,8 @@ mod tests {
             downloads: dir.path().join("Profile").join("Downloads"),
             recycle_bin: cclean::RecycleBin::None,
             windows: None,
+            program_data: None,
+            state: None,
             processes: || Ok(Vec::new()),
             apps: cclean::AppRegistry::None,
         };

@@ -1,7 +1,10 @@
 use std::path::{Component, Path};
 use std::time::SystemTime;
 
-use cclean::{AI_MODELS, Approval, Disk, Group, Item, Target, disk_of, find_items, listed_targets};
+use cclean::{
+    AI_MODELS, Approval, Disk, Group, Item, LEFTOVERS, ProtectedPaths, Target, disk_of, find_items,
+    listed_targets,
+};
 use clap::Args;
 use serde::Serialize;
 
@@ -41,7 +44,7 @@ struct Checked {
 pub fn run(args: &CheckArgs, json: bool, paths: bool) -> Result<(), CliError> {
     let ids = selection::target_ids(&args.targets, listed_targets())?;
     let session = Session::from_env()?;
-    let findings = {
+    let mut findings = {
         let mut line = ProgressLine::new(json);
         find_items(&session.roots, &ids, SystemTime::now(), |progress| {
             line.show(&format!(
@@ -51,6 +54,7 @@ pub fn run(args: &CheckArgs, json: bool, paths: bool) -> Result<(), CliError> {
             ));
         })
     };
+    findings.items.retain(|item| !item.unlisted);
     let checked: Vec<Checked> = listed_targets()
         .filter(|target| ids.contains(&target.id))
         .map(|target| Checked {
@@ -81,9 +85,21 @@ pub fn run(args: &CheckArgs, json: bool, paths: bool) -> Result<(), CliError> {
     output::line(render(&check, &args.targets, &drive, paths).trim_end())
 }
 
-/// Each file once, see `report::counted`.
+/// Each file once, see `report::counted`. A cache inside a leftover counts with the leftover.
 fn total_bytes(items: &[Item]) -> u64 {
-    report::counted(items).iter().map(|item| item.bytes).sum()
+    let (leftovers, others): (Vec<&Item>, Vec<&Item>) = report::counted(items)
+        .into_iter()
+        .partition(|item| item.target == LEFTOVERS);
+    let folders = ProtectedPaths::new(leftovers.iter().map(|item| item.path.clone()).collect());
+    let others = others
+        .into_iter()
+        .filter(|item| !item.path.is_absolute() || !folders.protects(&item.path));
+    leftovers
+        .iter()
+        .copied()
+        .chain(others)
+        .map(|item| item.bytes)
+        .sum()
 }
 
 fn bytes(items: &[Item], free: bool) -> u64 {
@@ -116,9 +132,10 @@ fn render(check: &Check, named: &[String], drive: &str, paths: bool) -> String {
         .iter()
         .flat_map(|checked| checked.items.iter().cloned())
         .collect();
+    let is_named = |id: &str| named.iter().any(|name| name == id);
     let show = Show {
         paths,
-        models: named.iter().any(|name| name == AI_MODELS),
+        picks: is_named(AI_MODELS) || is_named(LEFTOVERS),
     };
     let found = report::items(&items, show, Paint::stdout());
     if found.is_empty() {
@@ -136,9 +153,16 @@ fn render(check: &Check, named: &[String], drive: &str, paths: bool) -> String {
     if found.is_empty() {
         return text;
     }
-    if show.models {
+    if is_named(AI_MODELS) {
         text.push_str("Delete a model: cclean clean ai-models --item <path>\n");
-    } else if !named.is_empty() {
+    }
+    if is_named(LEFTOVERS) {
+        text.push_str("Delete a leftover: cclean clean leftovers --item <path>\n");
+    }
+    if show.picks {
+        return text;
+    }
+    if !named.is_empty() {
         text.push_str(&format!("Clean these: cclean clean {}\n", named.join(" ")));
     } else if check.free_bytes > 0 {
         text.push_str("Clean the free part: cclean run\n");

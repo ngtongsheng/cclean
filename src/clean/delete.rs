@@ -3,6 +3,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::apps::leftovers;
 use crate::clean::inspect::{is_created_after, is_newer};
 use crate::clean::protect::{ProtectedPaths, normalize_path};
 use crate::roots::Roots;
@@ -156,6 +157,11 @@ pub(crate) fn delete_target(
                 delete_installer(path, &folder, deletion);
             }
         }
+        Some(Source::Leftovers) => {
+            for path in planned_paths {
+                delete_leftover(path, roots, deletion);
+            }
+        }
         // `apply` empties the bin itself: what is in it has no planned path.
         Some(Source::RecycleBin { .. } | Source::Thing { .. }) | None => {}
     }
@@ -286,6 +292,25 @@ fn delete_installer(path: &Path, folder: &Path, deletion: &mut Deletion<'_>) {
         deletion.left.push(Left::changed(path));
     } else if !is_old_installer(path, &meta, SystemTime::now()) {
         deletion.refuse(path, "not an old installer");
+    } else {
+        delete_path(path, deletion);
+    }
+}
+
+/// Deletes one planned folder, when the history and the registry still prove that a removed app
+/// left it behind.
+fn delete_leftover(path: &Path, roots: &Roots, deletion: &mut Deletion<'_>) {
+    let is_leftover = leftovers(roots).found.iter().any(|left| left.path == path);
+    let since = deletion.unchanged_since;
+    if !is_leftover {
+        if !is_gone(path) {
+            deletion.left.push(Left {
+                message: "an installed app may use it now".to_owned(),
+                ..Left::changed(path)
+            });
+        }
+    } else if fs::symlink_metadata(path).is_ok_and(|meta| is_created_after(&meta, since)) {
+        deletion.left.push(Left::changed(path));
     } else {
         delete_path(path, deletion);
     }

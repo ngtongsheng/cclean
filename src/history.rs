@@ -39,6 +39,9 @@ pub struct RemovedApp {
     pub folder: Option<PathBuf>,
     /// `None` when a program of Windows removes it.
     pub uninstaller_folder: Option<PathBuf>,
+    /// What it leaves behind is not listed either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub entertainment: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

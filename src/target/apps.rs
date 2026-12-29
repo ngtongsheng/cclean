@@ -45,6 +45,7 @@ pub fn app_item(entry: &AppEntry, roots: &Roots) -> Result<Item, String> {
         path: PathBuf::from(entry.name.as_deref().unwrap_or_default()),
         bytes: entry.bytes.unwrap_or(0),
         newest: None,
+        unlisted: false,
         approval: Approval::Ask {
             reason: WHY_IT_ASKS.to_owned(),
         },

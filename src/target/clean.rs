@@ -12,6 +12,9 @@ pub const AI_MODELS: &str = "ai-models";
 /// Its items are files, and `--item` can narrow them.
 pub const OLD_INSTALLERS: &str = "old-installers";
 
+/// Folders of apps that cclean removed. Each is named with `--item`.
+pub const LEFTOVERS: &str = "leftovers";
+
 /// Proves that admin items work. See `docs/debt.md`.
 pub(crate) const ADMIN_TEST: &str = "admin-test";
 
@@ -20,7 +23,7 @@ pub(crate) const UPDATE_CACHE: &str = "windows-update-cache";
 
 const TEMP_SKIP_CHILD_DIRS: &[&str] = &["claude", "opencode"];
 
-pub(super) const TARGETS: [Target; 23] = [
+pub(super) const TARGETS: [Target; 24] = [
     Target {
         id: "temp",
         group: Group::Clean,
@@ -264,6 +267,17 @@ pub(super) const TARGETS: [Target; 23] = [
         rule: ApprovalRule::Ask(MODEL_GONE),
     },
     Target {
+        id: LEFTOVERS,
+        group: Group::Clean,
+        title: "Leftovers of removed apps",
+        why: "These folders stayed behind when cclean removed an app, and you pick them one by one.",
+        effect: Effect::CannotUndo,
+        undo: false,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::Ask(SETTINGS_GONE),
+    },
+    Target {
         id: ADMIN_TEST,
         group: Group::Clean,
         title: "Admin rights test",
@@ -277,6 +291,8 @@ pub(super) const TARGETS: [Target; 23] = [
 ];
 
 const MODEL_GONE: &str = "A model is deleted for good, and getting it back means a large download.";
+
+const SETTINGS_GONE: &str = "It can hold settings and files of an app that was removed, and nothing in it can be brought back.";
 
 const INSTALLER_GONE: &str =
     "It is deleted for good. The program that it installed stays installed.";
@@ -312,6 +328,8 @@ pub enum Source {
     },
     /// The old installers directly in this folder, each file its own item.
     Installers { folder: PathBuf },
+    /// What removed apps left behind, each folder its own item.
+    Leftovers,
     /// What is in the Recycle Bin, as one item. An empty bin gives none.
     RecycleBin { bin: RecycleBin },
     /// Not a folder, so it takes no space and is always there.
@@ -413,6 +431,7 @@ pub fn source(target: &Target, roots: &Roots) -> Option<Source> {
         OLD_INSTALLERS => Some(Source::Installers {
             folder: roots.downloads.clone(),
         }),
+        LEFTOVERS => Some(Source::Leftovers),
         "recycle-bin" => Some(Source::RecycleBin {
             bin: roots.recycle_bin.clone(),
         }),

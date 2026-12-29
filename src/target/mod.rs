@@ -14,7 +14,7 @@ pub use approval::{Approval, approval};
 pub use apps::{APPS, PlannedApp, app_item};
 pub use build_proof::BuildFolder;
 pub(crate) use clean::{ADMIN_TEST, DeleteOrder, UPDATE_CACHE, tool_cache, update_cache_folder};
-pub use clean::{AI_MODELS, OLD_INSTALLERS};
+pub use clean::{AI_MODELS, LEFTOVERS, OLD_INSTALLERS};
 pub use clean::{Source, source};
 pub(crate) use installers::{is_old_installer, old_installers};
 
@@ -71,6 +71,9 @@ pub struct Item {
     /// Time of the newest file, or `None` when it is unknown. Not part of the JSON.
     #[serde(skip)]
     pub newest: Option<SystemTime>,
+    /// `check` keeps quiet about it, and only its exact path takes it. Not part of the JSON.
+    #[serde(skip)]
+    pub unlisted: bool,
     #[serde(flatten)]
     pub approval: Approval,
     /// Only for the items of `ai-models`.

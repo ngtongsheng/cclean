@@ -160,6 +160,7 @@ fn full_plan() -> Plan {
             path: PathBuf::from("a.gguf"),
             bytes: 1,
             newest: None,
+            unlisted: false,
             approval: Approval::Ask {
                 reason: "a reason".to_owned(),
             },

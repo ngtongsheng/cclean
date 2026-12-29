@@ -314,6 +314,31 @@ fn after_yes_the_app_is_gone_and_after_no_it_stays() {
 }
 
 #[test]
+fn what_a_removed_app_leaves_is_found_and_an_entertainment_app_stays_unnamed() {
+    let home = Home::new();
+    let apps = TestApps::new(&home);
+    install(&home, &apps, "Tool");
+    install(&home, &apps, "Vocal Remover");
+    let left = home.local("Tool/settings.json", 10);
+    let hidden = home.local("Vocal Remover/settings.json", 10);
+    stand_in(
+        &home,
+        "uninstall.txt",
+        "user/Tool=done\nuser/Vocal Remover=done\n",
+    );
+    remove(&home, &["Tool", "Vocal Remover"], 0);
+
+    let doc = json(&home.run(&["check", "leftovers", "--json"]), 0).to_string();
+
+    let path = |file: &Path| serde_json::to_string(file.parent().unwrap()).unwrap();
+    assert!(doc.contains(&path(&left)), "{doc}");
+    assert!(!doc.contains("Vocal"), "{doc}");
+    let folder = hidden.parent().unwrap().to_str().unwrap();
+    let plan = ["plan", "clean", "leftovers", "--item", folder, "--json"];
+    json(&home.run(&plan), 0);
+}
+
+#[test]
 fn a_restart_is_told_with_the_result() {
     let home = Home::new();
     let apps = TestApps::new(&home);

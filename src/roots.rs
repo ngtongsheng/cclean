@@ -7,6 +7,7 @@ use crate::approve::launch::system_root;
 use crate::apps::{AppRegistry, test_key};
 use crate::models::{ProcessList, running_model_paths};
 use crate::recycle_bin::RecycleBin;
+use crate::state::StateFolder;
 
 #[derive(Debug, Clone)]
 pub struct Roots {
@@ -19,6 +20,11 @@ pub struct Roots {
     pub recycle_bin: RecycleBin,
     /// The Windows folder. None until `locate_folders` knows where cclean runs.
     pub windows: Option<PathBuf>,
+    /// Where apps keep files for all users. None until `locate_folders` knows where cclean runs.
+    pub program_data: Option<PathBuf>,
+    /// The plans and runs of cclean, which name the apps that it removed. None until
+    /// `locate_folders` knows where cclean runs.
+    pub state: Option<StateFolder>,
     /// Which models running programs use.
     pub processes: ProcessList,
     /// `None` until `locate_folders` knows where cclean runs.
@@ -55,6 +61,8 @@ impl Roots {
             user_profile,
             recycle_bin: RecycleBin::None,
             windows: None,
+            program_data: None,
+            state: None,
             processes: running_model_paths,
             apps: AppRegistry::None,
         })
@@ -67,6 +75,8 @@ impl Roots {
             Place::Pc => {
                 self.recycle_bin = RecycleBin::Pc;
                 self.windows = system_root().ok();
+                self.program_data = env::var_os("ProgramData").map(PathBuf::from);
+                self.state = Some(StateFolder::from_env(self));
                 self.apps = AppRegistry::Pc;
                 if let Some(downloads) = moved_downloads(&self.user_profile) {
                     self.downloads = downloads;
@@ -75,11 +85,15 @@ impl Roots {
             Place::TestHome(home) => {
                 self.recycle_bin = RecycleBin::Folder(home.join("RecycleBin"));
                 self.windows = Some(home.join("Windows"));
+                self.program_data = Some(home.join("ProgramData"));
+                self.state = Some(StateFolder::new(home));
                 self.apps = AppRegistry::TestKey(test_key(home));
             }
             Place::MovedState => {
                 self.recycle_bin = RecycleBin::None;
                 self.windows = None;
+                self.program_data = None;
+                self.state = None;
                 self.apps = AppRegistry::None;
             }
         }

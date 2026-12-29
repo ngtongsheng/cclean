@@ -7,8 +7,8 @@ use crate::apply_apps::apply_apps;
 use crate::apply_models::apply_models;
 use crate::approve::Place;
 use crate::clean::{
-    Deletion, Left, LeftReason, ProtectedPaths, delete_target, inspect_unused, program_using,
-    running_programs,
+    Deletion, Left, LeftReason, ProtectedPaths, delete_target, inspect_unused, lies_in,
+    program_using, running_programs,
 };
 use crate::elevate::run_admin_items;
 use crate::history::{
@@ -21,8 +21,8 @@ use crate::roots::Roots;
 use crate::scan::find_items;
 use crate::state::{RUNS, StateError, StateFolder, unix_ms};
 use crate::target::{
-    AI_MODELS, APPS, Approval, Item, Source, Target, approval, needs_admin, source, targets,
-    tool_cache,
+    AI_MODELS, APPS, Approval, Item, LEFTOVERS, Source, Target, approval, needs_admin, source,
+    targets, tool_cache,
 };
 
 /// Who agreed to the plan.
@@ -295,9 +295,11 @@ pub fn check_usable(
 }
 
 /// Whether a person has to say yes before this item is done. The plan file can be edited, and
-/// admin rights and apps are never free.
+/// admin rights, apps and what they left behind are never free.
 pub fn needs_yes(item: &Item) -> bool {
-    item.approval != Approval::Free || item.target == APPS || needs_admin(&item.target)
+    item.approval != Approval::Free
+        || [APPS, LEFTOVERS].contains(&item.target.as_str())
+        || needs_admin(&item.target)
 }
 
 /// The state folder, also in the spelling it has when it is reached through an item:
@@ -397,8 +399,8 @@ impl Changes<'_> {
 
     fn delete(&self, target: &Target, planned: &Item, is_free: bool) -> Outcome {
         let own_state = ProtectedPaths::new(self.own_state.clone());
-        // These two caches hold models, so what a process uses is looked up right before.
-        let active = if matches!(target.id, "huggingface" | "torch") {
+        // These hold models, or can hold one, so what a process uses is looked up right before.
+        let active = if matches!(target.id, "huggingface" | "torch" | LEFTOVERS) {
             match active_model_paths(self.roots) {
                 Ok(paths) => paths,
                 Err(err) => {
@@ -409,7 +411,16 @@ impl Changes<'_> {
         } else {
             Vec::new()
         };
-        if let Some(cache) = tool_cache(target) {
+        // Half of what an app left is of no use to the program that has the model loaded.
+        if target.id == LEFTOVERS && active.iter().any(|path| lies_in(&planned.path)(path)) {
+            return untouched(planned, ItemResult::Failed, ACTIVE_ERROR);
+        }
+        let tools = match tool_cache(target) {
+            Some(cache) => Some(cache.programs),
+            None if target.id == LEFTOVERS => Some([].as_slice()),
+            None => None,
+        };
+        if let Some(tools) = tools {
             let running = match running_programs(self.place) {
                 Ok(running) => running,
                 Err(err) => {
@@ -417,7 +428,7 @@ impl Changes<'_> {
                     return untouched(planned, ItemResult::Failed, reason);
                 }
             };
-            if let Some(program) = program_using(&running, cache.programs, &planned.path) {
+            if let Some(program) = program_using(&running, tools, &planned.path) {
                 let reason = format!(
                     "{} is running and can need it. Try again when it has ended.",
                     program.display()

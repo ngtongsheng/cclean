@@ -48,6 +48,11 @@ fn catalog(roots: &Roots, items: &[Item]) -> ModelsReport {
         .flat_map(|target| match source(target, roots) {
             Some(Source::Root { path, .. }) => vec![path],
             Some(Source::Folders { paths, .. }) => paths,
+            Some(Source::Leftovers) => items
+                .iter()
+                .filter(|item| item.target == target.id)
+                .map(|item| item.path.clone())
+                .collect(),
             Some(
                 Source::Nested { .. }
                 | Source::Installers { .. }

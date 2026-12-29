@@ -216,7 +216,7 @@ fn msi_code(arguments: &str) -> Option<String> {
 }
 
 /// `{8-4-4-4-12}` hexadecimal digits.
-fn is_guid(text: &str) -> bool {
+pub(super) fn is_guid(text: &str) -> bool {
     text.len() == 38
         && text.char_indices().all(|(at, letter)| match at {
             0 => letter == '{',
@@ -302,6 +302,8 @@ mod tests {
                 downloads: at("Downloads"),
                 recycle_bin: RecycleBin::None,
                 windows: Some(at("Windows")),
+                program_data: None,
+                state: None,
                 processes: crate::models::running_model_paths,
                 apps: AppRegistry::None,
             }

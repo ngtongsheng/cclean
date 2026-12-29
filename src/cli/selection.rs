@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cclean::{
-    AI_MODELS, APPS, Approval, Group, Item, ModelFile, ModelsReport, OLD_INSTALLERS, Target,
-    delete_models, find_items, listed_targets, targets,
+    AI_MODELS, APPS, Approval, Group, Item, LEFTOVERS, ModelFile, ModelsReport, OLD_INSTALLERS,
+    Target, delete_models, find_items, listed_targets, targets,
 };
 
 use super::CliError;
@@ -23,7 +23,8 @@ pub struct Selection {
 
 /// The items of `args`. Without a name these are the free items of the clean group; a named
 /// target brings all its items, those that need a yes too. Models are only those that `--item`
-/// names, or that a person picks from the list. `--item` also narrows the old installers.
+/// names, or that a person picks from the list. Leftovers are only those that `--item` names, and
+/// it narrows the old installers.
 pub fn items(
     args: &CleanArgs,
     session: &Session,
@@ -33,20 +34,24 @@ pub fn items(
     let names = &args.targets;
     let mut ids = target_ids(names, targets())?;
     if names.is_empty() {
-        ids.retain(|id| *id != AI_MODELS);
+        ids.retain(|id| ![AI_MODELS, LEFTOVERS].contains(id));
     }
     let with_models = ids.contains(&AI_MODELS);
     // Only when it is named: without a name no item that needs a yes is taken.
     let with_installers = !names.is_empty() && ids.contains(&OLD_INSTALLERS);
-    if !with_models && !with_installers && !args.item.is_empty() {
+    let with_leftovers = ids.contains(&LEFTOVERS);
+    if !with_models && !with_installers && !with_leftovers && !args.item.is_empty() {
         return Err(CliError::Usage(
-            "--item goes with the ai-models and old-installers targets".to_owned(),
+            "--item goes with the ai-models, leftovers and old-installers targets".to_owned(),
         ));
     }
     if !with_models && args.repoint_to.is_some() {
         return Err(CliError::Usage(
             "--repoint-to goes with the ai-models target".to_owned(),
         ));
+    }
+    if with_leftovers && args.item.is_empty() {
+        return Err(leftovers_need_items());
     }
     let picks = args.item.is_empty() && with_models;
     if picks && !prompt::can_ask(json) {
@@ -71,22 +76,22 @@ pub fn items(
         items.retain(|item| item.approval == Approval::Free);
     }
     let mut named = args.item.clone();
-    if with_installers && !named.is_empty() {
+    if !named.is_empty() {
+        let is_narrowed = |item: &Item| [OLD_INSTALLERS, LEFTOVERS].contains(&item.target.as_str());
         items.retain(|item| {
-            item.target != OLD_INSTALLERS || named.iter().any(|path| same_file(path, &item.path))
+            !is_narrowed(item) || named.iter().any(|path| same_file(path, &item.path))
         });
         named.retain(|path| {
             !items
                 .iter()
-                .any(|item| item.target == OLD_INSTALLERS && same_file(path, &item.path))
+                .any(|item| is_narrowed(item) && same_file(path, &item.path))
         });
         if !with_models && let Some(path) = named.first() {
-            return Err(CliError::Usage(format!(
-                "{} is not an old installer in Downloads; `cclean check old-installers --paths` \
-                 lists them",
-                path.display()
-            )));
+            return Err(not_listed(path, with_installers, with_leftovers));
         }
+    }
+    if with_leftovers && !items.iter().any(|item| item.target == LEFTOVERS) {
+        return Err(leftovers_need_items());
     }
     if !with_models {
         return Ok(Selection {
@@ -130,6 +135,32 @@ pub fn items(
     });
     items.extend(found.iter().filter(|item| chosen(item)).cloned());
     Ok(Selection { items, repoint_to })
+}
+
+fn leftovers_need_items() -> CliError {
+    CliError::Usage(
+        "leftovers needs --item <path> for each folder; `cclean check leftovers` lists them"
+            .to_owned(),
+    )
+}
+
+/// The error for a path of `--item` that is no item of the named targets.
+fn not_listed(path: &Path, with_installers: bool, with_leftovers: bool) -> CliError {
+    let known = [
+        (
+            with_installers,
+            "not an old installer in Downloads; `cclean check old-installers --paths` lists them",
+        ),
+        (
+            with_leftovers,
+            "not a folder that a removed app left behind; `cclean check leftovers` lists them",
+        ),
+    ];
+    let why: Vec<&str> = known
+        .into_iter()
+        .filter_map(|(named, why)| named.then_some(why))
+        .collect();
+    CliError::Usage(format!("{} is {}", path.display(), why.join(", and ")))
 }
 
 /// Whether both name the same file that is there, however they are spelled.
