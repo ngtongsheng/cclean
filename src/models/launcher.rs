@@ -1,9 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jwalk::WalkDir;
-
-use crate::scan::{is_link, is_link_entry, is_skip_child_dir};
+use crate::scan::{find_files_below, is_link};
 
 const SKIP_DIRS: &[&str] = &[".venv", ".git", "node_modules"];
 const LAUNCHER_EXTENSIONS: &[&str] = &["bat", "cmd", "ps1"];
@@ -23,47 +21,17 @@ pub(crate) fn discover(ai_root: &Path) -> Vec<Launcher> {
         Err(_) => return Vec::new(),
     }
 
-    let walker = WalkDir::new(ai_root)
-        .skip_hidden(false)
-        .follow_links(false)
-        .process_read_dir(|_depth, _path, _state, children| {
-            children.retain(|child| {
-                let Ok(entry) = child else {
-                    return true;
-                };
-                if entry.file_type().is_dir() && is_skip_child_dir(entry.file_name(), SKIP_DIRS) {
-                    return false;
-                }
-                !is_link_entry(entry)
-            });
-        });
-
-    let mut launchers = Vec::new();
-    for entry in walker {
-        let Ok(entry) = entry else {
-            continue;
-        };
-        if entry.depth == 0 || !entry.file_type().is_file() {
-            continue;
-        }
-        let entry_path = entry.path();
-        if !has_launcher_extension(&entry_path) {
-            continue;
-        }
-        let Ok(meta) = fs::symlink_metadata(&entry_path) else {
-            continue;
-        };
-        if is_link(&meta) {
-            continue;
-        }
-        let Ok(bytes) = fs::read(&entry_path) else {
-            continue;
-        };
-        launchers.push(Launcher {
-            path: entry_path,
-            text: String::from_utf8_lossy(&bytes).into_owned(),
-        });
-    }
+    let (files, _) = find_files_below(ai_root, SKIP_DIRS, |path, _| has_launcher_extension(path));
+    let mut launchers: Vec<Launcher> = files
+        .into_iter()
+        .filter_map(|(path, _)| {
+            let bytes = fs::read(&path).ok()?;
+            Some(Launcher {
+                path,
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+            })
+        })
+        .collect();
     launchers.sort_by(|a, b| a.path.cmp(&b.path));
     launchers
 }

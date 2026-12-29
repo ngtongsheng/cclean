@@ -75,6 +75,7 @@ The scan has its own walk (`src/scan/walk.rs`) that takes size and modification 
 Why: a full scan on the owner's PC went from 11.7 s to 0.8 s with the same bytes for every target. `jwalk` drops the metadata of the listing, so it needs one more call per file. Windows updates the listing of a file that is still open for writing only later, so its time can be too old there; anything that deletes by age has to expect that.
 
 Rejected: `jwalk` with a metadata call per file; a direct `rayon` dependency, because `jwalk` already exports it.
+Replaced by: 2026-12-29 · Models are found with the walk of cclean, jwalk is gone (only the rejection of `rayon`).
 
 ## 2026-12-29 · A saved plan is what gets deleted
 `apply` runs a saved plan once, within 24 hours. It scans again and acts only on planned paths that still qualify. In a cache folder it decides per file: a file created after the plan stays without a word, one changed after it is `skipped`, the rest goes. A build folder goes as a whole or not at all: a newer file, a changed folder or a file in use leaves all of it. `freed_bytes` adds up the files that are gone after their delete. A run is saved before the first change and after each item. A lock file held by the process tells a running run from an interrupted one.
@@ -572,3 +573,8 @@ The skill and the contract say that agents use the commands and never open or st
 Why: Only a person says yes.
 
 Rejected: Agents steering the app.
+
+## 2026-12-29 · Models are found with the walk of cclean, jwalk is gone
+`ai-models`, its launchers and `explore --files` use the walk in `src/scan/walk.rs`; `rayon` is a direct dependency.
+Why: `jwalk` gave up on a folder when the shared pool stayed busy for more than 1 s, so `check` listed 26 of 41 models.
+Rejected: keeping `jwalk` with a longer busy timeout.

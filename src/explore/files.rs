@@ -2,19 +2,15 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use jwalk::rayon::{self, Scope};
 use serde::Serialize;
 
 use super::lossy;
-use crate::scan::{for_each_entry, is_link};
+use crate::scan::find_files_below;
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
 const GIB: u64 = 1024 * MIB;
-const PANICKED: &str = "a reading thread panicked";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FoundFile {
@@ -31,48 +27,18 @@ pub struct FoundFiles {
     pub skipped_dirs: u64,
 }
 
-struct Search {
-    min_bytes: u64,
-    found: Mutex<Vec<FoundFile>>,
-    unreadable: AtomicU64,
-}
-
 /// Every file of at least `min_bytes` below `start`. No link or junction below it is followed.
 pub fn find_files(start: &Path, min_bytes: u64) -> FoundFiles {
-    let search = Search {
-        min_bytes,
-        found: Mutex::default(),
-        unreadable: AtomicU64::new(0),
-    };
-    rayon::in_place_scope(|scope| spawn_folder(scope, start.to_path_buf(), &search));
-    let mut files = search.found.into_inner().expect(PANICKED);
+    let (found, skipped_dirs) = find_files_below(start, &[], |_, bytes| bytes >= min_bytes);
+    let mut files: Vec<FoundFile> = found
+        .into_iter()
+        .map(|(path, bytes)| FoundFile { path, bytes })
+        .collect();
     files.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
     FoundFiles {
         files,
-        skipped_dirs: search.unreadable.into_inner(),
+        skipped_dirs,
     }
-}
-
-// Each folder is its own job, as in the walk of the sizes.
-fn spawn_folder<'s>(scope: &Scope<'s>, dir: PathBuf, search: &'s Search) {
-    scope.spawn(move |scope| {
-        let failed = for_each_entry(&dir, |entry, meta| {
-            if is_link(meta) {
-                return;
-            }
-            if meta.is_dir() {
-                spawn_folder(scope, entry.path(), search);
-            } else if meta.is_file() && meta.len() >= search.min_bytes {
-                let file = FoundFile {
-                    path: entry.path(),
-                    bytes: meta.len(),
-                };
-                search.found.lock().expect(PANICKED).push(file);
-            }
-        })
-        .unwrap_or(1);
-        search.unreadable.fetch_add(failed, Ordering::Relaxed);
-    });
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

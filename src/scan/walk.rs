@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use jwalk::rayon::{self, Scope};
+use rayon::Scope;
 
 use super::links::is_link;
 use crate::target::{BuildFolder, Target};
@@ -194,6 +194,58 @@ fn spawn_search<'s>(scope: &Scope<'s>, dir: PathBuf, search: &'s NestedSearch<'s
                     spawn_measure(scope, path, &[], size);
                 }
                 Some(_) => {}
+            }
+        });
+        search
+            .unreadable_dirs
+            .fetch_add(unreadable, Ordering::Relaxed);
+    });
+}
+
+struct FileSearch<'a, K> {
+    skip_dirs: &'a [&'a str],
+    keep: K,
+    found: Mutex<Vec<(PathBuf, u64)>>,
+    unreadable_dirs: AtomicU64,
+}
+
+/// Every file below `start` that `keep` takes, with its length and in no order, and how many
+/// folders could not be read. A folder named in `skip_dirs` is passed over at any depth.
+pub(crate) fn find_files_below(
+    start: &Path,
+    skip_dirs: &[&str],
+    keep: impl Fn(&Path, u64) -> bool + Sync,
+) -> (Vec<(PathBuf, u64)>, u64) {
+    let search = FileSearch {
+        skip_dirs,
+        keep,
+        found: Mutex::default(),
+        unreadable_dirs: AtomicU64::new(0),
+    };
+    rayon::in_place_scope(|scope| spawn_file_search(scope, start.to_path_buf(), &search));
+    (
+        search.found.into_inner().expect(PANICKED),
+        search.unreadable_dirs.into_inner(),
+    )
+}
+
+fn spawn_file_search<'s, K: Fn(&Path, u64) -> bool + Sync>(
+    scope: &Scope<'s>,
+    dir: PathBuf,
+    search: &'s FileSearch<'s, K>,
+) {
+    scope.spawn(move |scope| {
+        let unreadable = for_each_child(&dir, |entry, meta| {
+            if meta.is_dir() {
+                if !is_skip_child_dir(&entry.file_name(), search.skip_dirs) {
+                    spawn_file_search(scope, entry.path(), search);
+                }
+            } else if meta.is_file() {
+                let path = entry.path();
+                if (search.keep)(&path, meta.len()) {
+                    let mut found = search.found.lock().expect(PANICKED);
+                    found.push((path, meta.len()));
+                }
             }
         });
         search

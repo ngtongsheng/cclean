@@ -1,5 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Barrier};
+use std::thread;
+use std::time::Duration;
 
 use cclean::{ModelFile, ModelsReport, Roots, list_models};
 use shared_roots::roots;
@@ -296,6 +299,29 @@ fn symlinks_are_not_followed_or_listed() {
     assert_eq!(model_paths(&report), vec![real]);
     assert!(!model_paths(&report).contains(&link_file));
     assert!(!model_paths(&report).contains(&hidden));
+}
+
+/// The pool is shared by every scan, so the list must wait for it and not give up.
+#[test]
+fn a_busy_pool_does_not_cut_the_list() {
+    let fixture = Fixture::new();
+    let one = fixture.write_profile("ai/a/One.basalt", 200);
+    let two = fixture.write_profile(".cache/torch/checkpoints/two.pt", 100);
+    let threads = rayon::current_num_threads();
+    let all_busy = Arc::new(Barrier::new(threads + 1));
+    for _ in 0..threads {
+        let all_busy = Arc::clone(&all_busy);
+        rayon::spawn(move || {
+            all_busy.wait();
+            thread::sleep(Duration::from_millis(1500));
+        });
+    }
+    all_busy.wait();
+
+    let report = fixture.list(&[]);
+
+    assert_eq!(model_paths(&report), vec![one, two]);
+    assert_eq!(report.skipped_dirs, 0);
 }
 
 #[cfg(unix)]

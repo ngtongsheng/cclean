@@ -1,18 +1,4 @@
-use std::fs::{self, Metadata};
-
-use jwalk::DirEntry;
-
-pub(crate) fn is_link_entry(entry: &DirEntry<((), ())>) -> bool {
-    if entry.file_type().is_symlink() {
-        return true;
-    }
-    if entry.file_type().is_dir() {
-        return fs::symlink_metadata(entry.path())
-            .map(|meta| is_link(&meta))
-            .unwrap_or(false);
-    }
-    false
-}
+use std::fs::Metadata;
 
 pub(crate) fn is_link(meta: &Metadata) -> bool {
     meta.file_type().is_symlink() || is_reparse_point(meta)

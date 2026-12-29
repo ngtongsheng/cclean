@@ -3,13 +3,11 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use jwalk::WalkDir;
-
 use crate::models::active::{names_model, normalize_path, paths_match, real_paths};
 use crate::models::launcher;
 use crate::models::{ModelFile, ModelsReport};
 use crate::roots::Roots;
-use crate::scan::{is_link, is_link_entry, is_skip_child_dir};
+use crate::scan::{find_files_below, is_link};
 
 const SKIP_DIRS: &[&str] = &[".venv", ".git", "node_modules"];
 const MODEL_EXTENSIONS: &[&str] = &[
@@ -111,52 +109,16 @@ fn collect_root(kind: RootKind, root: &Path, models: &mut Vec<ModelFile>, skippe
         }
     }
 
-    let walker = WalkDir::new(root)
-        .skip_hidden(false)
-        .follow_links(false)
-        .process_read_dir(|_depth, _path, _state, children| {
-            children.retain(|child| {
-                let Ok(entry) = child else {
-                    return true;
-                };
-                if entry.file_type().is_dir() && is_skip_child_dir(entry.file_name(), SKIP_DIRS) {
-                    return false;
-                }
-                !is_link_entry(entry)
-            });
-        });
-
-    for entry in walker {
-        match entry {
-            Ok(entry) => {
-                if entry.read_children_error.is_some() {
-                    *skipped_dirs += 1;
-                    continue;
-                }
-                if entry.depth == 0 || entry.file_type().is_dir() {
-                    continue;
-                }
-                let Ok(meta) = fs::symlink_metadata(entry.path()) else {
-                    continue;
-                };
-                if is_link(&meta) || !meta.is_file() {
-                    continue;
-                }
-                let entry_path = entry.path();
-                let relative = entry_path.strip_prefix(root).unwrap_or(&entry_path);
-                if !is_model_file(kind, relative) {
-                    continue;
-                }
-                models.push(ModelFile {
-                    path: entry_path,
-                    bytes: meta.len(),
-                    active: Some(false),
-                    launchers: Vec::new(),
-                });
-            }
-            Err(_) => *skipped_dirs += 1,
-        }
-    }
+    let (files, unreadable) = find_files_below(root, SKIP_DIRS, |path, _| {
+        is_model_file(kind, path.strip_prefix(root).unwrap_or(path))
+    });
+    *skipped_dirs += unreadable;
+    models.extend(files.into_iter().map(|(path, bytes)| ModelFile {
+        path,
+        bytes,
+        active: Some(false),
+        launchers: Vec::new(),
+    }));
 }
 
 fn is_model_file(kind: RootKind, relative: &Path) -> bool {
