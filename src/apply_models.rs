@@ -47,7 +47,7 @@ fn catalog(roots: &Roots, items: &[Item]) -> ModelsReport {
         .filter(|target| items.iter().any(|item| item.target == target.id))
         .filter_map(|target| match source(target, roots)? {
             crate::target::Source::Root { path, .. } => Some(path),
-            crate::target::Source::Nested { .. } => None,
+            crate::target::Source::Nested { .. } | crate::target::Source::Thing { .. } => None,
         })
         .collect();
     let removed = ProtectedPaths::new(folders);

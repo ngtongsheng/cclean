@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use cclean::{
     AI_MODELS, Approval, Group, Item, ModelFile, ModelsReport, Target, delete_models, find_items,
-    targets,
+    listed_targets, targets,
 };
 
 use super::CliError;
@@ -30,7 +30,7 @@ pub fn items(
     json: bool,
 ) -> Result<Selection, CliError> {
     let names = &args.targets;
-    let mut ids = target_ids(names)?;
+    let mut ids = target_ids(names, targets())?;
     if names.is_empty() {
         ids.retain(|id| *id != AI_MODELS);
     }
@@ -126,26 +126,33 @@ fn report(found: &[Item]) -> ModelsReport {
     }
 }
 
-pub fn target_ids(names: &[String]) -> Result<Vec<&'static str>, CliError> {
+/// The ids of `names`, which have to be among `known`. Without a name all listed targets that are
+/// for cleaning.
+pub fn target_ids(
+    names: &[String],
+    known: impl Iterator<Item = &'static Target>,
+) -> Result<Vec<&'static str>, CliError> {
     if names.is_empty() {
-        return Ok(targets()
+        return Ok(listed_targets()
             .filter(|target| target.group == Group::Clean)
             .map(|target| target.id)
             .collect());
     }
+    let known: Vec<&str> = known.map(|target| target.id).collect();
     names
         .iter()
         .map(|name| {
-            targets()
-                .find(|target| target.id == name)
-                .map(|target: &Target| target.id)
+            known
+                .iter()
+                .copied()
+                .find(|id| id == name)
                 .ok_or_else(|| unknown(name))
         })
         .collect()
 }
 
 fn unknown(name: &str) -> CliError {
-    let closest = targets()
+    let closest = listed_targets()
         .map(|target| target.id)
         .min_by_key(|id| distance(name, id))
         .map_or_else(String::new, |id| format!("; did you mean \"{id}\"?"));

@@ -57,10 +57,9 @@ pub fn make_ticket(
     let plan = read_plan(state, plan_id)?;
     let hash = plan_hash(&plan)?;
     check_usable(&plan, Consent::Person(hash), now)?;
-    let mut bytes = [0; 16];
-    getrandom::fill(&mut bytes)
-        .map_err(|err| io_error(&state.file(&TICKETS, plan_id))(err.into()))?;
-    let ticket = Ticket(hex(&bytes));
+    let secret =
+        random_hex().map_err(|err| io_error(&state.file(&TICKETS, plan_id))(err.into()))?;
+    let ticket = Ticket(secret);
     let record = TicketRecord {
         plan_hash: hash.to_string(),
         ticket_hash: Some(ticket.hash()),
@@ -110,6 +109,13 @@ fn read_record(state: &StateFolder, plan_id: &str) -> Result<Option<TicketRecord
 
 fn is_for(record: &TicketRecord, plan: &Plan) -> Result<bool, StateError> {
     Ok(record.plan_hash == plan_hash(plan)?.to_string())
+}
+
+/// 16 bytes that nobody can guess, as 32 letters and digits.
+pub(crate) fn random_hex() -> Result<String, getrandom::Error> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes)?;
+    Ok(hex(&bytes))
 }
 
 fn hex(bytes: &[u8]) -> String {

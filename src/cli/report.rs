@@ -147,9 +147,11 @@ pub fn preview(
         models: true,
     };
     let mut text = items(chosen, show, paint);
-    if text.is_empty() {
+    let admin = admin_note(chosen);
+    if text.is_empty() && admin.is_empty() {
         text.push_str("Nothing that takes space.\n");
     }
+    text.push_str(&admin);
     if let Some(models) = models {
         for update in &models.launcher_updates {
             text.push_str(&launcher_line("Repoint", update));
@@ -195,14 +197,7 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>) -> String {
             ));
         }
     }
-    let titles = |fits: fn(&Target) -> bool| {
-        let titles: Vec<&str> = targets()
-            .filter(|target| fits(target) && plan.items.iter().any(|i| i.target == target.id))
-            .map(|target| target.title)
-            .collect();
-        titles.join(", ")
-    };
-    let gone = titles(|target| target.effect == Effect::CannotUndo);
+    let gone = titles(&plan.items, |target| target.effect == Effect::CannotUndo);
     if models.is_some_and(|models| !models.launcher_updates.is_empty() || !models.failed.is_empty())
     {
         text.push('\n');
@@ -210,14 +205,26 @@ pub fn question(plan: &Plan, models: Option<&ModelCleanReport>) -> String {
     if !gone.is_empty() {
         text.push_str(&format!("Cannot be brought back: {gone}.\n"));
     }
-    let admin = titles(|target| target.admin);
-    if !admin.is_empty() {
-        text.push_str(&format!(
-            "After your yes Windows asks for admin rights: {admin}.\n"
-        ));
-    }
+    text.push_str(&admin_note(&plan.items));
     text.push_str(&format!("Total: {}.\n", amount(&plan.items)));
     text
+}
+
+/// The titles of the targets of `items` that fit, each once.
+fn titles(items: &[Item], fits: fn(&Target) -> bool) -> String {
+    let titles: Vec<&str> = targets()
+        .filter(|target| fits(target) && items.iter().any(|item| item.target == target.id))
+        .map(|target| target.title)
+        .collect();
+    titles.join(", ")
+}
+
+/// Empty when nothing needs admin rights.
+fn admin_note(items: &[Item]) -> String {
+    match titles(items, |target| target.admin).as_str() {
+        "" => String::new(),
+        admin => format!("After your yes Windows asks for admin rights: {admin}.\n"),
+    }
 }
 
 fn launcher_line(word: &str, update: &LauncherUpdate) -> String {

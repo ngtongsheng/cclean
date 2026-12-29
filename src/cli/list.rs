@@ -1,4 +1,4 @@
-use cclean::{Target, targets};
+use cclean::{Target, listed_targets};
 use serde::Serialize;
 
 use super::CliError;
@@ -11,7 +11,7 @@ struct List {
 
 pub fn run(json: bool) -> Result<(), CliError> {
     let list = List {
-        targets: targets().collect(),
+        targets: listed_targets().collect(),
     };
     if json {
         return output::json(&list);

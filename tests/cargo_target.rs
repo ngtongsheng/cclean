@@ -4,7 +4,8 @@ use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
 use cclean::{
-    Consent, ProtectedPaths, Roots, RunState, StateFolder, apply, find_items, plan_hash, save_plan,
+    Consent, Place, ProtectedPaths, Roots, RunState, StateFolder, Workplace, apply, find_items,
+    plan_hash, save_plan,
 };
 
 fn write_file(base: &Path, relative: &str, bytes: usize) {
@@ -39,8 +40,12 @@ fn only_cargo_output_counts_as_a_target_dir() {
     let protected = ProtectedPaths::from_roots(&roots, &[]);
     let run = apply(
         &state,
-        &roots,
-        &protected,
+        Workplace {
+            roots: &roots,
+            protected: &protected,
+            place: &Place::MovedState,
+            program: Path::new("cclean"),
+        },
         &plan.plan,
         Consent::Person(plan_hash(&plan).unwrap()),
         SystemTime::now(),

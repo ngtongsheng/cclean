@@ -1,6 +1,6 @@
 //! Questions to a person. A question is a plan that waits for a yes; it has no record of its own.
 
-mod launch;
+pub(crate) mod launch;
 mod test_home;
 mod ticket;
 mod window;
@@ -14,6 +14,7 @@ use crate::state::{PLANS, StateError, StateFolder};
 use crate::target::Approval;
 
 pub use test_home::Place;
+pub(crate) use ticket::random_hex;
 pub use ticket::{Ticket, make_ticket, take_ticket};
 pub use window::{TICKET_VARIABLE, Window, WindowLock, hold_window, open_window};
 

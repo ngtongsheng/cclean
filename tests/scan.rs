@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use cclean::{Approval, Findings, Item, Roots, find_items, targets};
+use cclean::{Approval, Findings, Item, Roots, find_items, listed_targets};
 use tempfile::TempDir;
 
 /// The findings of all targets, summed per target.
@@ -49,9 +49,9 @@ impl Fixture {
     }
 
     fn scan(&self) -> Report {
-        let ids: Vec<&str> = targets().map(|target| target.id).collect();
+        let ids: Vec<&str> = listed_targets().map(|target| target.id).collect();
         let findings = find_items(&self.roots, &ids, SystemTime::now(), |_| {});
-        let categories: Vec<Category> = targets()
+        let categories: Vec<Category> = listed_targets()
             .map(|target| {
                 let found = items(&findings, target.id);
                 Category {

@@ -6,6 +6,7 @@ use super::{ApprovalRule, Target};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const FREE_AFTER_DAYS: u32 = 7;
+const NEEDS_ADMIN: &str = "It needs admin rights.";
 
 /// Whether an item may be acted on without the owner's yes. In JSON this is two fields:
 /// `approval` (`free` or `ask`) and `reason` (null when free).
@@ -61,8 +62,9 @@ impl TryFrom<ApprovalFields> for Approval {
 /// that is unknown.
 pub fn approval(target: &Target, newest: Option<SystemTime>, now: SystemTime) -> Approval {
     match target.rule {
-        ApprovalRule::Free => Approval::Free,
         ApprovalRule::Ask(reason) => ask(reason),
+        _ if target.admin => ask(NEEDS_ADMIN),
+        ApprovalRule::Free => Approval::Free,
         ApprovalRule::FreeWhenOld => approval_by_age(newest, now),
     }
 }

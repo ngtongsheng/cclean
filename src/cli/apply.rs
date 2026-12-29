@@ -1,8 +1,8 @@
 use std::time::SystemTime;
 
 use cclean::{
-    ApplyError, Consent, ModelCleanReport, Plan, PlanHash, Run, RunState, apply, check_usable,
-    plan_hash, preview_models, read_plan,
+    ApplyError, Consent, ModelCleanReport, Plan, PlanHash, Run, RunState, Workplace, apply,
+    check_usable, plan_hash, preview_models, read_plan,
 };
 use clap::Args;
 
@@ -98,8 +98,12 @@ pub fn with_progress(
     let mut line = ProgressLine::new(json);
     apply(
         &session.state,
-        &session.roots,
-        &session.protected,
+        Workplace {
+            roots: &session.roots,
+            protected: &session.protected,
+            place: &session.place,
+            program: &session.program,
+        },
         plan,
         consent,
         SystemTime::now(),
@@ -120,6 +124,7 @@ pub fn outcome(run: &Run) -> Result<(), CliError> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
     use std::time::SystemTime;
 
     use cclean::{Place, ProtectedPaths, Roots, StateFolder, find_items, save_plan};
@@ -142,6 +147,7 @@ mod tests {
             protected: ProtectedPaths::from_roots(&roots, &[]),
             state: StateFolder::new(&dir.path().join("cclean")),
             place: Place::MovedState,
+            program: PathBuf::new(),
             roots,
         };
         let now = SystemTime::now();

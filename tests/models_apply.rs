@@ -7,8 +7,8 @@ use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
 use cclean::{
-    Consent, ItemResult, Plan, ProcessError, ProtectedPaths, Roots, Run, RunItem, RunState,
-    StateFolder, apply, find_items, plan_hash, preview_models, read_run, save_plan,
+    Consent, ItemResult, Place, Plan, ProcessError, ProtectedPaths, Roots, Run, RunItem, RunState,
+    StateFolder, Workplace, apply, find_items, plan_hash, preview_models, read_run, save_plan,
 };
 use tempfile::TempDir;
 
@@ -66,8 +66,12 @@ impl Home {
         let protected = ProtectedPaths::from_roots(&self.roots, &[]);
         apply(
             &self.state,
-            &self.roots,
-            &protected,
+            Workplace {
+                roots: &self.roots,
+                protected: &protected,
+                place: &Place::MovedState,
+                program: Path::new("cclean"),
+            },
             &plan.plan,
             Consent::Person(plan_hash(plan).unwrap()),
             SystemTime::now(),

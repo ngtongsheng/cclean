@@ -1,7 +1,7 @@
 use std::path::{Component, Path};
 use std::time::SystemTime;
 
-use cclean::{AI_MODELS, Approval, Disk, Group, Item, Target, disk_of, find_items, targets};
+use cclean::{AI_MODELS, Approval, Disk, Group, Item, Target, disk_of, find_items, listed_targets};
 use clap::Args;
 use serde::Serialize;
 
@@ -39,7 +39,7 @@ struct Checked {
 }
 
 pub fn run(args: &CheckArgs, json: bool, paths: bool) -> Result<(), CliError> {
-    let ids = selection::target_ids(&args.targets)?;
+    let ids = selection::target_ids(&args.targets, listed_targets())?;
     let session = Session::from_env()?;
     let findings = {
         let mut line = ProgressLine::new(json);
@@ -51,7 +51,7 @@ pub fn run(args: &CheckArgs, json: bool, paths: bool) -> Result<(), CliError> {
             ));
         })
     };
-    let checked: Vec<Checked> = targets()
+    let checked: Vec<Checked> = listed_targets()
         .filter(|target| ids.contains(&target.id))
         .map(|target| Checked {
             target,

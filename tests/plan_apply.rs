@@ -7,9 +7,9 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
 use cclean::{
-    ApplyError, Approval, Consent, Item, ItemResult, Plan, ProtectedPaths, Roots, Run, RunItem,
-    RunState, StateError, StateFolder, apply, find_items, history, plan_hash, read_plan, read_run,
-    save_plan,
+    ApplyError, Approval, Consent, Item, ItemResult, Place, Plan, ProtectedPaths, Roots, Run,
+    RunItem, RunState, StateError, StateFolder, Workplace, apply, find_items, history, plan_hash,
+    read_plan, read_run, save_plan,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -61,8 +61,12 @@ impl Home {
         let protected = ProtectedPaths::from_roots(&self.roots, &[]);
         apply(
             &self.state,
-            &self.roots,
-            &protected,
+            Workplace {
+                roots: &self.roots,
+                protected: &protected,
+                place: &Place::MovedState,
+                program: Path::new("cclean"),
+            },
             plan,
             consent,
             now,
@@ -525,8 +529,12 @@ fn helper_stops_in_the_middle_of_a_run() {
     let now = SystemTime::now();
     let _ = apply(
         &state,
-        &roots,
-        &protected,
+        Workplace {
+            roots: &roots,
+            protected: &protected,
+            place: &Place::MovedState,
+            program: Path::new("cclean"),
+        },
         "p1",
         Consent::FreeOnly,
         now,

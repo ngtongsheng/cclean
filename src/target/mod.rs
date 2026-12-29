@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 pub use approval::{Approval, approval};
 pub use clean::AI_MODELS;
-pub(crate) use clean::is_nested_match;
+pub(crate) use clean::{ADMIN_TEST, is_nested_match};
 pub use clean::{Source, source};
 
 /// Something cclean knows how to deal with. It need not be a folder.
@@ -21,7 +21,11 @@ pub struct Target {
     pub why: &'static str,
     pub effect: Effect,
     pub undo: bool,
+    /// Its items run in the copy of cclean with admin rights, by the job in `elevate::jobs`.
     pub admin: bool,
+    /// Works only when it is named in `clean` or `plan clean`.
+    #[serde(skip)]
+    pub hidden: bool,
     /// How `approval` decides for the items of this target.
     #[serde(skip)]
     pub rule: ApprovalRule,
@@ -75,7 +79,17 @@ pub struct ModelUse {
     pub launchers: Vec<PathBuf>,
 }
 
-/// Every target, in the order it is listed.
+/// Every target, also the hidden ones, in the order it is listed.
 pub fn targets() -> impl Iterator<Item = &'static Target> {
     clean::TARGETS.iter()
+}
+
+/// The targets that cclean tells about.
+pub fn listed_targets() -> impl Iterator<Item = &'static Target> {
+    targets().filter(|target| !target.hidden)
+}
+
+/// Whether `id` names a target that needs admin rights.
+pub(crate) fn needs_admin(id: &str) -> bool {
+    targets().any(|target| target.id == id && target.admin)
 }

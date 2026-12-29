@@ -6,9 +6,9 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use cclean::{
-    ApplyError, Approval, Consent, Item, ModelUse, Plan, ProtectedPaths, QuestionState, Roots, Run,
-    StateError, StateFolder, Ticket, apply, decline, find_items, history, make_ticket, plan_hash,
-    question_state, read_plan, save_plan, take_ticket, waiting_plans,
+    ApplyError, Approval, Consent, Item, ModelUse, Place, Plan, ProtectedPaths, QuestionState,
+    Roots, Run, StateError, StateFolder, Ticket, Workplace, apply, decline, find_items, history,
+    make_ticket, plan_hash, question_state, read_plan, save_plan, take_ticket, waiting_plans,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -56,8 +56,12 @@ impl Home {
         let now = SystemTime::now();
         apply(
             &self.state,
-            &self.roots,
-            &protected,
+            Workplace {
+                roots: &self.roots,
+                protected: &protected,
+                place: &Place::MovedState,
+                program: Path::new("cclean"),
+            },
             &plan.plan,
             consent,
             now,

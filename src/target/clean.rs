@@ -7,11 +7,14 @@ use crate::roots::Roots;
 /// The one target whose items are chosen one by one, not found as a folder.
 pub const AI_MODELS: &str = "ai-models";
 
+/// Proves that admin items work. See `docs/debt.md`.
+pub(crate) const ADMIN_TEST: &str = "admin-test";
+
 const CARGO_TARGET_DIR: &str = "target";
 
 const TEMP_SKIP_CHILD_DIRS: &[&str] = &["claude", "opencode"];
 
-pub(super) const TARGETS: [Target; 11] = [
+pub(super) const TARGETS: [Target; 12] = [
     Target {
         id: "temp",
         group: Group::Clean,
@@ -20,6 +23,7 @@ pub(super) const TARGETS: [Target; 11] = [
         effect: Effect::Changes,
         undo: false,
         admin: false,
+        hidden: false,
         rule: ApprovalRule::Free,
     },
     Target {
@@ -30,6 +34,7 @@ pub(super) const TARGETS: [Target; 11] = [
         effect: Effect::Changes,
         undo: false,
         admin: false,
+        hidden: false,
         rule: ApprovalRule::Free,
     },
     Target {
@@ -40,6 +45,7 @@ pub(super) const TARGETS: [Target; 11] = [
         effect: Effect::Changes,
         undo: false,
         admin: false,
+        hidden: false,
         rule: ApprovalRule::Free,
     },
     Target {
@@ -50,6 +56,7 @@ pub(super) const TARGETS: [Target; 11] = [
         effect: Effect::Changes,
         undo: false,
         admin: false,
+        hidden: false,
         rule: ApprovalRule::Free,
     },
     Target {
@@ -60,6 +67,7 @@ pub(super) const TARGETS: [Target; 11] = [
         effect: Effect::Changes,
         undo: false,
         admin: false,
+        hidden: false,
         rule: ApprovalRule::Free,
     },
     Target {
@@ -70,6 +78,7 @@ pub(super) const TARGETS: [Target; 11] = [
         effect: Effect::CannotUndo,
         undo: false,
         admin: false,
+        hidden: false,
         rule: ApprovalRule::Ask(DOWNLOAD_AGAIN),
     },
     Target {
@@ -80,6 +89,7 @@ pub(super) const TARGETS: [Target; 11] = [
         effect: Effect::CannotUndo,
         undo: false,
         admin: false,
+        hidden: false,
         rule: ApprovalRule::Ask(DOWNLOAD_AGAIN),
     },
     Target {
@@ -90,6 +100,7 @@ pub(super) const TARGETS: [Target; 11] = [
         effect: Effect::Changes,
         undo: false,
         admin: false,
+        hidden: false,
         rule: ApprovalRule::FreeWhenOld,
     },
     Target {
@@ -100,6 +111,7 @@ pub(super) const TARGETS: [Target; 11] = [
         effect: Effect::Changes,
         undo: false,
         admin: false,
+        hidden: false,
         rule: ApprovalRule::FreeWhenOld,
     },
     Target {
@@ -110,6 +122,7 @@ pub(super) const TARGETS: [Target; 11] = [
         effect: Effect::Changes,
         undo: false,
         admin: false,
+        hidden: false,
         rule: ApprovalRule::Free,
     },
     Target {
@@ -120,7 +133,19 @@ pub(super) const TARGETS: [Target; 11] = [
         effect: Effect::CannotUndo,
         undo: false,
         admin: false,
+        hidden: false,
         rule: ApprovalRule::Ask(MODEL_GONE),
+    },
+    Target {
+        id: ADMIN_TEST,
+        group: Group::Clean,
+        title: "Admin rights test",
+        why: "This opens a part of the Windows registry that needs admin rights and changes nothing.",
+        effect: Effect::Reads,
+        undo: false,
+        admin: true,
+        hidden: true,
+        rule: ApprovalRule::Ask("It asks Windows for admin rights and changes nothing."),
     },
 ];
 
@@ -139,6 +164,8 @@ pub enum Source {
         roots: Vec<PathBuf>,
         dir_name: &'static str,
     },
+    /// Not a folder, so it takes no space and is always there.
+    Thing { name: &'static str },
 }
 
 /// Whether the directory at `path` is one a nested target may delete. A folder that is only
@@ -162,7 +189,7 @@ fn dev_search_roots(roots: &Roots) -> Vec<PathBuf> {
     ]
 }
 
-/// Where the folders of a target are, or `None` for a target that is not found as a folder.
+/// Where the items of a target are, or `None` for a target whose items are chosen one by one.
 pub fn source(target: &Target, roots: &Roots) -> Option<Source> {
     let local = &roots.local_appdata;
     let profile = &roots.user_profile;
@@ -206,6 +233,9 @@ pub fn source(target: &Target, roots: &Roots) -> Option<Source> {
         "node-modules" => Some(Source::Nested {
             roots: dev_search_roots(roots),
             dir_name: "node_modules",
+        }),
+        ADMIN_TEST => Some(Source::Thing {
+            name: r"HKLM\SOFTWARE",
         }),
         _ => None,
     }

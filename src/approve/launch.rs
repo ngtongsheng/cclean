@@ -9,11 +9,22 @@ const ARGUMENTS: &str = "CCLEAN_START_ARGUMENTS";
 
 /// Every value comes from the environment, so nothing is ever read as script text. The module is
 /// named because PowerShell else looks through all of them first, which can take seconds.
-const SCRIPT: &str = "$ErrorActionPreference = 'Stop'
+const NEW_CONSOLE: &str = "$ErrorActionPreference = 'Stop'
 try {
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
     Microsoft.PowerShell.Management\\Start-Process -FilePath $env:CCLEAN_START_PROGRAM `
         -ArgumentList $env:CCLEAN_START_ARGUMENTS
+} catch {
+    [Console]::Error.Write($_.Exception.Message)
+    exit 1
+}";
+
+/// As above, with the admin prompt of Windows, no window, and the end of the program waited for.
+const WITH_ADMIN_RIGHTS: &str = "$ErrorActionPreference = 'Stop'
+try {
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    Microsoft.PowerShell.Management\\Start-Process -FilePath $env:CCLEAN_START_PROGRAM `
+        -ArgumentList $env:CCLEAN_START_ARGUMENTS -Verb RunAs -WindowStyle Hidden -Wait
 } catch {
     [Console]::Error.Write($_.Exception.Message)
     exit 1
@@ -26,6 +37,21 @@ pub(super) fn start_in_new_console(
     arguments: &[&str],
     secret: (&str, &str),
 ) -> Result<(), String> {
+    start(NEW_CONSOLE, program, arguments, Some(secret))
+}
+
+/// Shows the admin prompt of Windows, starts `program` after a yes there and returns when it has
+/// ended. The program gets nothing of our environment. An error is a sentence for a person.
+pub(crate) fn run_with_admin_rights(program: &Path, arguments: &[&str]) -> Result<(), String> {
+    start(WITH_ADMIN_RIGHTS, program, arguments, None)
+}
+
+fn start(
+    script: &str,
+    program: &Path,
+    arguments: &[&str],
+    secret: Option<(&str, &str)>,
+) -> Result<(), String> {
     let cannot = |why: &str| format!("could not start {}: {why}", program.display());
     // `Start-Process` puts quotes around nothing.
     if let Some(argument) = arguments.iter().find(|argument| !is_plain(argument)) {
@@ -36,12 +62,12 @@ pub(super) fn start_in_new_console(
         .filter(|_| program.is_absolute())
         .ok_or_else(|| cannot("its path is not a full one"))?;
     let arguments = arguments.join(" ");
-    let values = [
+    let mut values = vec![
         (PROGRAM, program.as_os_str()),
         (ARGUMENTS, OsStr::new(&arguments)),
-        (secret.0, OsStr::new(secret.1)),
     ];
-    powershell(folder, values).map_err(|why| cannot(&why))
+    values.extend(secret.map(|(name, value)| (name, OsStr::new(value))));
+    powershell(script, folder, &values).map_err(|why| cannot(&why))
 }
 
 fn is_plain(argument: &str) -> bool {
@@ -52,7 +78,7 @@ fn is_plain(argument: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn powershell<const N: usize>(folder: &Path, values: [(&str, &OsStr); N]) -> Result<(), String> {
+fn powershell(script: &str, folder: &Path, values: &[(&str, &OsStr)]) -> Result<(), String> {
     use std::process::{Command, Stdio};
 
     let program = system_root()
@@ -60,8 +86,8 @@ fn powershell<const N: usize>(folder: &Path, values: [(&str, &OsStr); N]) -> Res
         .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
     let mut command = Command::new(&program);
     command
-        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
-        .envs(values)
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .envs(values.iter().copied())
         // The one of PowerShell 7 hides the modules of this one.
         .env_remove("PSModulePath")
         // The new program starts here too, so it does not hold the folder of our caller.
@@ -82,13 +108,13 @@ fn powershell<const N: usize>(folder: &Path, values: [(&str, &OsStr); N]) -> Res
 }
 
 #[cfg(not(windows))]
-fn powershell<const N: usize>(_: &Path, _: [(&str, &OsStr); N]) -> Result<(), String> {
+fn powershell(_: &str, _: &Path, _: &[(&str, &OsStr)]) -> Result<(), String> {
     Err("this works only on Windows".to_owned())
 }
 
 /// The environment is no source for it: a caller can set it.
 #[cfg(windows)]
-fn system_root() -> std::io::Result<std::path::PathBuf> {
+pub(crate) fn system_root() -> std::io::Result<std::path::PathBuf> {
     use winreg::RegKey;
     use winreg::enums::HKEY_LOCAL_MACHINE;
 
@@ -100,7 +126,7 @@ fn system_root() -> std::io::Result<std::path::PathBuf> {
 
 /// The program runs without any window.
 #[cfg(windows)]
-pub(super) fn hide_console(command: &mut std::process::Command) {
+pub(crate) fn hide_console(command: &mut std::process::Command) {
     use std::os::windows::process::CommandExt;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -108,7 +134,7 @@ pub(super) fn hide_console(command: &mut std::process::Command) {
 }
 
 #[cfg(not(windows))]
-pub(super) fn hide_console(_: &mut std::process::Command) {}
+pub(crate) fn hide_console(_: &mut std::process::Command) {}
 
 #[cfg(test)]
 mod tests {

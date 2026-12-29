@@ -5,6 +5,7 @@ mod ask;
 mod big;
 mod check;
 mod choose;
+mod elevated;
 mod history;
 mod layout;
 mod list;
@@ -59,6 +60,9 @@ pub enum Command {
     /// What the yes window runs; it needs the ticket that only cclean gives it
     #[command(hide = true)]
     Ask(ask::AskArgs),
+    /// What the copy of cclean with admin rights runs
+    #[command(hide = true)]
+    Elevated(elevated::ElevatedArgs),
     /// Show what earlier runs did and what waits for a yes
     History(history::HistoryArgs),
     /// List the targets without looking for files
@@ -158,6 +162,7 @@ pub fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Apply(ref args) => apply::run(args, cli.json, cli.paths),
         Command::Answer(ref args) => answer::run(args, cli.json, cli.paths),
         Command::Ask(ref args) => ask::run(args, cli.json),
+        Command::Elevated(ref args) => elevated::run(args),
         Command::History(ref args) => history::run(args, cli.json, cli.paths),
         Command::List => list::run(cli.json),
         Command::Big(ref args) => big::run(args, cli.json),

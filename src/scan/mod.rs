@@ -47,6 +47,10 @@ enum Search {
         target: &'static Target,
         roots: Roots,
     },
+    Thing {
+        target: &'static Target,
+        name: &'static str,
+    },
 }
 
 struct SearchResult {
@@ -63,7 +67,7 @@ struct Found {
 }
 
 impl Found {
-    fn folder(target: &'static Target, path: PathBuf, size: FolderSize) -> Self {
+    fn without_model(target: &'static Target, path: PathBuf, size: FolderSize) -> Self {
         Self {
             target,
             path,
@@ -178,6 +182,9 @@ fn searches(roots: &Roots, ids: &[&str]) -> Vec<Search> {
                     chosen,
                 });
             }
+            Some(Source::Thing { name }) if chosen => {
+                searches.push(Search::Thing { target, name });
+            }
             _ => {}
         }
     }
@@ -216,7 +223,7 @@ impl Search {
                     finished: vec![target],
                     skipped_dirs: size.as_ref().map_or(0, |size| size.unreadable_dirs),
                     found: size
-                        .map(|size| Found::folder(target, path, size))
+                        .map(|size| Found::without_model(target, path, size))
                         .into_iter()
                         .collect(),
                 }
@@ -235,12 +242,21 @@ impl Search {
                         .collect(),
                     found: folders
                         .into_iter()
-                        .map(|folder| Found::folder(folder.target, folder.path, folder.size))
+                        .map(|folder| Found::without_model(folder.target, folder.path, folder.size))
                         .collect(),
                     skipped_dirs: unreadable_dirs + inside,
                 }
             }
             Self::Models { target, roots } => models(target, &roots),
+            Self::Thing { target, name } => SearchResult {
+                finished: vec![target],
+                found: vec![Found::without_model(
+                    target,
+                    name.into(),
+                    FolderSize::default(),
+                )],
+                skipped_dirs: 0,
+            },
         }
     }
 }

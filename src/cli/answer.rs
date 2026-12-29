@@ -1,7 +1,6 @@
 //! Questions from a caller that is no person: the window is opened, the caller hears `asked` at
 //! once, and `answer` opens it again.
 
-use std::env;
 use std::io::{self, Write};
 use std::time::SystemTime;
 
@@ -98,12 +97,10 @@ pub fn asks(plan: &Plan) -> bool {
 
 /// Opens the window for `plan`. Why none opened goes to stderr.
 pub fn ask(session: &Session, plan: Plan) -> Result<Asked, CliError> {
-    let program = env::current_exe()
-        .map_err(|err| CliError::Failed(format!("could not find cclean itself: {err}")))?;
     let window = open_window(
         &session.state,
         &session.place,
-        &program,
+        &session.program,
         &plan.plan,
         SystemTime::now(),
     )?;

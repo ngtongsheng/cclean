@@ -117,7 +117,7 @@ pub(crate) fn delete_target(
                 delete_nested(path, &search_roots, dir_name, deletion);
             }
         }
-        None => {}
+        Some(Source::Thing { .. }) | None => {}
     }
 }
 

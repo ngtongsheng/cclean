@@ -1,0 +1,424 @@
+//! Admin items and the copy of cclean that does them. In a test home the copy is a normal child
+//! and its jobs answer from a file, so no test asks Windows for admin rights.
+
+#[allow(dead_code)]
+mod common;
+
+use std::env;
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Output, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime};
+
+use cclean::{
+    ApplyError, Approval, Consent, Item, ItemResult, Place, ProtectedPaths, Roots, Run, RunState,
+    StateFolder, Workplace, apply, find_items, plan_hash, read_plan, save_plan,
+};
+use common::{Home, asked, expect, json, text};
+use serde_json::{Value, json};
+
+const CCLEAN: &str = env!("CARGO_BIN_EXE_cclean");
+const NUMBER: &str = "00112233445566778899aabbccddeeff";
+
+fn stand_in(home: &Home, name: &str, content: &str) {
+    let folder = home.dir.path().join("stand-ins");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(name), content).unwrap();
+}
+
+/// Plans `admin-test` and returns the plan with its hash.
+fn plan_admin(home: &Home) -> (String, String) {
+    let plan = json(&home.run(&["plan", "clean", "admin-test", "--json"]), 0);
+    let id = plan["plan"].as_str().unwrap().to_owned();
+    let state = StateFolder::new(home.dir.path());
+    let hash = plan_hash(&read_plan(&state, &id).unwrap()).unwrap();
+    (id, hash.to_string())
+}
+
+fn edit_json(path: &Path, change: impl FnOnce(&mut Value)) {
+    let mut record: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    change(&mut record);
+    fs::write(path, record.to_string()).unwrap();
+}
+
+/// Makes it look as if a run of the plan goes on, as long as the file is held.
+fn start_run(home: &Home, plan: &str) -> fs::File {
+    let state = home.state();
+    edit_json(&state.join("plans").join(format!("{plan}.json")), |plan| {
+        plan["used_by"] = json!("r1");
+    });
+    fs::create_dir_all(state.join("runs")).unwrap();
+    let run = json!({
+        "version": 1, "run": "r1", "plan": plan, "state": "running", "started_at_ms": 1,
+        "ended_at_ms": null, "freed_bytes": 0, "items": []
+    });
+    fs::write(state.join("runs/r1.json"), run.to_string()).unwrap();
+    let lock = fs::File::create(state.join("change.lock")).unwrap();
+    lock.lock().unwrap();
+    lock
+}
+
+/// The side of the normal cclean.
+fn listen() -> (TcpListener, String) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    (listener, port)
+}
+
+fn accept(listener: &TcpListener, copy: &mut Child) -> TcpStream {
+    let started = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(err) => assert_eq!(err.kind(), ErrorKind::WouldBlock),
+        }
+        assert!(copy.try_wait().unwrap().is_none(), "the copy ended");
+        assert!(started.elapsed() < Duration::from_secs(20));
+        sleep(Duration::from_millis(10));
+    }
+}
+
+fn nobody_came(listener: &TcpListener) -> bool {
+    listener
+        .accept()
+        .is_err_and(|err| err.kind() == ErrorKind::WouldBlock)
+}
+
+fn start_copy(home: &Home, arguments: &[&str]) -> Child {
+    home.command(&[&["elevated"], arguments].concat())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn read_number(stream: &mut TcpStream) -> String {
+    let mut number = [0; NUMBER.len() + 1];
+    stream.read_exact(&mut number).unwrap();
+    String::from_utf8(number.to_vec()).unwrap()
+}
+
+fn refused(output: &Output, code: i32, why: &str) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(code), "{stderr}");
+    assert!(stderr.contains(why), "{stderr}");
+    assert_eq!(text(output), "");
+}
+
+/// Applies a plan with a yes, in the place and with the program that a test wants.
+fn apply_with(home: &Home, items: Vec<Item>, place: &Place, program: &Path) -> Run {
+    let roots = roots(home);
+    let state = StateFolder::new(home.dir.path());
+    let plan = save_plan(&state, items, None, SystemTime::now()).unwrap();
+    // So that the plan is later than the files on any clock.
+    sleep(Duration::from_millis(30));
+    let workplace = Workplace {
+        roots: &roots,
+        protected: &ProtectedPaths::from_roots(&roots, &[]),
+        place,
+        program,
+    };
+    let consent = Consent::Person(plan_hash(&plan).unwrap());
+    let now = SystemTime::now();
+    apply(&state, workplace, &plan.plan, consent, now, |_| {}).unwrap()
+}
+
+fn roots(home: &Home) -> Roots {
+    Roots {
+        local_appdata: home.local_appdata.clone(),
+        user_profile: home.user_profile.clone(),
+        processes: || Ok(Vec::new()),
+    }
+}
+
+fn find(home: &Home, ids: &[&str]) -> Vec<Item> {
+    find_items(&roots(home), ids, SystemTime::now(), |_| {}).items
+}
+
+fn test_home(home: &Home) -> Place {
+    Place::TestHome(home.dir.path().to_path_buf())
+}
+
+#[test]
+fn after_a_yes_the_admin_item_is_done_by_the_copy() {
+    let home = Home::new();
+    stand_in(&home, "answer.txt", "yes\n");
+    stand_in(&home, "admin-test.txt", "done\n");
+
+    let waits = asked(&home.run(&["clean", "admin-test", "--json"]), 3);
+    let item = &waits["asked"]["items"][0];
+    assert_eq!(item["path"], r"HKLM\SOFTWARE");
+    assert_eq!(item["bytes"], 0);
+    assert_eq!(item["approval"], "ask");
+
+    let run = json(&home.run(&["history", "r1", "--json"]), 0);
+    assert_eq!(run["state"], "done");
+    assert_eq!(
+        run["items"],
+        json!([{
+            "target": "admin-test", "path": r"HKLM\SOFTWARE", "result": "done",
+            "freed_bytes": 0, "error": null
+        }])
+    );
+}
+
+#[test]
+fn a_job_that_fails_says_why_in_the_run() {
+    let home = Home::new();
+    stand_in(&home, "answer.txt", "yes\n");
+    stand_in(&home, "admin-test.txt", "Windows said no.");
+
+    asked(&home.run(&["clean", "admin-test", "--json"]), 3);
+
+    let run = json(&home.run(&["history", "r1", "--json"]), 0);
+    assert_eq!(run["state"], "failed");
+    assert_eq!(run["items"][0]["error"], "Windows said no.");
+}
+
+#[test]
+fn the_copy_works_only_after_the_number_was_taken() {
+    let home = Home::new();
+    stand_in(&home, "admin-test.txt", "done");
+    let (plan, hash) = plan_admin(&home);
+    let _run = start_run(&home, &plan);
+    let (listener, port) = listen();
+    let arguments = [hash.as_str(), &port, NUMBER, "admin-test"];
+
+    let mut copy = start_copy(&home, &arguments);
+    let mut stream = accept(&listener, &mut copy);
+    assert_eq!(read_number(&mut stream), format!("{NUMBER}\n"));
+    stream.write_all(b"go\n").unwrap();
+    let mut said = String::new();
+    stream.read_to_string(&mut said).unwrap();
+    let said: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(said["target"], "admin-test");
+    assert_eq!(said["result"], "done");
+    expect(&copy.wait_with_output().unwrap(), 0);
+
+    // Another program that listens there gets the number and no result.
+    let mut copy = start_copy(&home, &arguments);
+    let mut stream = accept(&listener, &mut copy);
+    read_number(&mut stream);
+    stream.write_all(b"no\n").unwrap();
+    let mut said = String::new();
+    // Windows may end such a connection with an error.
+    let _ = stream.read_to_string(&mut said);
+    assert_eq!(said, "");
+    refused(&copy.wait_with_output().unwrap(), 1, "another program");
+}
+
+#[test]
+fn the_copy_refuses_what_nobody_agreed_to() {
+    let home = Home::new();
+    stand_in(&home, "admin-test.txt", "done");
+    let (plan, hash) = plan_admin(&home);
+    let (listener, port) = listen();
+    let call = |hash: &str, ids: &[&str]| {
+        let arguments = [&[hash, port.as_str(), NUMBER], ids].concat();
+        start_copy(&home, &arguments).wait_with_output().unwrap()
+    };
+
+    refused(&call(&hash, &["admin-test"]), 1, "no run of this plan");
+
+    let run = start_run(&home, &plan);
+    let only_admin = "only targets that need admin rights";
+    refused(&call(&hash, &["no-such-target"]), 2, only_admin);
+    refused(&call(&hash, &["temp"]), 2, only_admin);
+    refused(&call(&hash, &["admin-test", "temp"]), 2, only_admin);
+    refused(&call(&hash, &["admin-test", "admin-test"]), 2, "twice");
+    refused(&call(&"0".repeat(64), &["admin-test"]), 1, "no such plan");
+    refused(&call("p1", &["admin-test"]), 2, "not the hash");
+    refused(&call(&hash, &[]), 2, "required");
+
+    // Its run was cut off.
+    drop(run);
+    refused(&call(&hash, &["admin-test"]), 1, "no run of this plan");
+
+    assert!(nobody_came(&listener));
+}
+
+#[test]
+fn the_copy_refuses_a_target_that_is_not_in_the_plan() {
+    let home = Home::new();
+    home.local("Temp/a.tmp", 100);
+    stand_in(&home, "admin-test.txt", "done");
+    let plan = json(&home.run(&["plan", "clean", "temp", "--json"]), 0);
+    let plan = plan["plan"].as_str().unwrap();
+    let state = StateFolder::new(home.dir.path());
+    let hash = plan_hash(&read_plan(&state, plan).unwrap()).unwrap();
+    let _run = start_run(&home, plan);
+    let (listener, port) = listen();
+
+    let copy = start_copy(&home, &[&hash.to_string(), &port, NUMBER, "admin-test"]);
+
+    refused(&copy.wait_with_output().unwrap(), 1, "other targets");
+    assert!(nobody_came(&listener));
+}
+
+#[test]
+fn the_copy_refuses_a_moved_state_folder() {
+    let home = Home::new();
+    let (plan, hash) = plan_admin(&home);
+    let _run = start_run(&home, &plan);
+    let (listener, port) = listen();
+    let elsewhere = tempfile::tempdir().unwrap();
+
+    let output = home
+        .command(&["elevated", &hash, &port, NUMBER, "admin-test"])
+        .env("APPDATA", elsewhere.path())
+        .output()
+        .unwrap();
+
+    refused(&output, 1, "CCLEAN_HOME is set");
+    assert!(nobody_came(&listener));
+}
+
+#[test]
+fn a_copy_that_never_gets_in_touch_fails_after_the_other_items() {
+    let home = Home::new();
+    let temp = home.local("Temp/a.tmp", 100);
+    let mut items = find(&home, &["admin-test", "temp"]);
+    items.sort_by(|a, b| a.target.cmp(&b.target));
+    assert_eq!(items[0].target, "admin-test");
+    // It ends at once, as it does not know these arguments.
+    let system = PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32");
+
+    let run = apply_with(&home, items, &test_home(&home), &system.join("whoami.exe"));
+
+    assert!(!temp.exists());
+    assert_eq!(run.state, RunState::Partial);
+    let targets: Vec<&str> = run.items.iter().map(|item| item.target.as_str()).collect();
+    assert_eq!(targets, ["temp", "admin-test"]);
+    assert_eq!(run.items[1].result, ItemResult::Failed);
+    let error = run.items[1].error.as_deref().unwrap();
+    assert!(error.contains("did not get in touch"), "{error}");
+}
+
+#[test]
+fn a_program_that_does_not_start_fails() {
+    let home = Home::new();
+    let program = home.dir.path().join("gone.exe");
+
+    let items = find(&home, &["admin-test"]);
+    let run = apply_with(&home, items, &test_home(&home), &program);
+
+    assert_eq!(run.state, RunState::Failed);
+    let error = run.items[0].error.as_deref().unwrap();
+    assert!(error.contains("gone.exe"), "{error}");
+}
+
+#[test]
+fn with_a_moved_state_folder_nothing_is_started() {
+    let home = Home::new();
+
+    let items = find(&home, &["admin-test"]);
+    let run = apply_with(&home, items, &Place::MovedState, Path::new(CCLEAN));
+
+    assert_eq!(run.state, RunState::Failed);
+    let error = run.items[0].error.as_deref().unwrap();
+    assert!(error.contains("CCLEAN_HOME is set"), "{error}");
+}
+
+/// The words after `elevated` when cclean started this test program as its copy.
+fn arguments_of_a_copy() -> Option<Vec<String>> {
+    let mut arguments = env::args().skip(1);
+    (arguments.next()? == "elevated").then(|| arguments.collect())
+}
+
+/// The only test here with this word in its name, so it runs alone when this program is the copy.
+/// It claims success with a wrong number, then takes the right one and dies in its answer.
+#[test]
+fn elevated_copy_that_lies_and_dies() {
+    const DONE: &str = r#"{"target":"admin-test","result":"done","freed_bytes":7,"error":null}"#;
+    if let Some(arguments) = arguments_of_a_copy() {
+        let port: u16 = arguments[1].parse().unwrap();
+        let connect = || TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        let mut liar = connect();
+        write!(liar, "{NUMBER}\n{DONE}\n").unwrap();
+        let _silent = connect();
+
+        let mut copy = connect();
+        writeln!(copy, "{}", arguments[2]).unwrap();
+        let mut answer = [0; 3];
+        copy.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"go\n");
+        copy.write_all(&DONE.as_bytes()[..30]).unwrap();
+        return;
+    }
+    let home = Home::new();
+    let program = env::current_exe().unwrap();
+
+    let items = find(&home, &["admin-test"]);
+    let run = apply_with(&home, items, &test_home(&home), &program);
+
+    assert_eq!(run.state, RunState::Failed);
+    assert_eq!(run.freed_bytes, 0);
+    let error = run.items[0].error.as_deref().unwrap();
+    assert!(error.contains("ended without saying"), "{error}");
+}
+
+#[test]
+fn an_admin_item_that_was_edited_to_be_free_still_needs_a_yes() {
+    let home = Home::new();
+    stand_in(&home, "admin-test.txt", "done");
+    let mut items = find(&home, &["admin-test"]);
+    items[0].approval = Approval::Free;
+    let roots = roots(&home);
+    let state = StateFolder::new(home.dir.path());
+    let now = SystemTime::now();
+    let plan = save_plan(&state, items, None, now).unwrap();
+    let workplace = Workplace {
+        roots: &roots,
+        protected: &ProtectedPaths::from_roots(&roots, &[]),
+        place: &test_home(&home),
+        program: Path::new(CCLEAN),
+    };
+
+    let refused = apply(
+        &state,
+        workplace,
+        &plan.plan,
+        Consent::FreeOnly,
+        now,
+        |_| {},
+    );
+
+    assert!(matches!(refused, Err(ApplyError::NeedsYes { .. })));
+}
+
+#[test]
+fn only_clean_and_plan_know_the_admin_test() {
+    let home = Home::new();
+    home.local("Temp/a.tmp", 100);
+
+    for arguments in [["list", "--json"], ["check", "--json"], ["run", "--json"]] {
+        let output = home.run(&arguments);
+        expect(&output, 0);
+        let said = text(&output);
+        assert!(said.contains("temp"), "{said}");
+        assert!(!said.contains("admin-test"), "{said}");
+    }
+    let help = text(&home.run(&["--help"]));
+    assert!(!help.contains("elevated"), "{help}");
+    refused(&home.run(&["check", "admin-test"]), 2, "unknown target");
+    let typo = home.run(&["clean", "admin-tes"]);
+    refused(&typo, 2, "unknown target");
+    assert!(!String::from_utf8_lossy(&typo.stderr).contains("\"admin-test\""));
+
+    let plan = home.run(&["plan", "clean", "admin-test"]);
+    expect(&plan, 0);
+    let said = text(&plan);
+    assert!(
+        said.contains("Windows asks for admin rights: Admin rights test."),
+        "{said}"
+    );
+    assert!(!said.contains("Nothing that takes space"), "{said}");
+}

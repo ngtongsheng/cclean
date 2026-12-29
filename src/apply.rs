@@ -1,10 +1,12 @@
 use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::apply_models::apply_models;
+use crate::approve::Place;
 use crate::clean::{Deletion, Left, LeftReason, ProtectedPaths, delete_target, inspect_unused};
+use crate::elevate::run_admin_items;
 use crate::history::{
     ItemResult, Run, RunItem, RunState, close_interrupted, running_run, save_run,
 };
@@ -13,7 +15,9 @@ use crate::plan::{Plan, PlanHash, mark_used, plan_hash, read_plan};
 use crate::roots::Roots;
 use crate::scan::find_items;
 use crate::state::{RUNS, StateError, StateFolder, unix_ms};
-use crate::target::{AI_MODELS, Approval, Item, Source, Target, approval, source, targets};
+use crate::target::{
+    AI_MODELS, Approval, Item, Source, Target, approval, needs_admin, source, targets,
+};
 
 /// Who agreed to the plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +26,17 @@ pub enum Consent {
     FreeOnly,
     /// A person saw the plan with this hash and said yes to it.
     Person(PlanHash),
+}
+
+/// Where `apply` works.
+#[derive(Debug, Clone, Copy)]
+pub struct Workplace<'a> {
+    pub roots: &'a Roots,
+    pub protected: &'a ProtectedPaths,
+    /// Decides whether Windows may be asked for admin rights.
+    pub place: &'a Place,
+    /// The full path of cclean, for its copy with admin rights.
+    pub program: &'a Path,
 }
 
 #[derive(Debug)]
@@ -108,13 +123,18 @@ impl From<StateError> for ApplyError {
 /// and at the end.
 pub fn apply(
     state: &StateFolder,
-    roots: &Roots,
-    protected: &ProtectedPaths,
+    workplace: Workplace<'_>,
     plan_id: &str,
     consent: Consent,
     now: SystemTime,
     mut on_saved: impl FnMut(&Run),
 ) -> Result<Run, ApplyError> {
+    let Workplace {
+        roots,
+        protected,
+        place,
+        program,
+    } = workplace;
     let Some(_lock) = state.lock_for_change()? else {
         return Err(ApplyError::Busy {
             run: running_run(state)?,
@@ -138,10 +158,13 @@ pub fn apply(
     on_saved(&run);
 
     let mut deleted_something = false;
-    let (models, folders): (Vec<Item>, Vec<Item>) = plan
+    let (admin, others): (Vec<Item>, Vec<Item>) = plan
         .items
         .iter()
         .cloned()
+        .partition(|item| needs_admin(&item.target));
+    let (models, folders): (Vec<Item>, Vec<Item>) = others
+        .into_iter()
         .partition(|item| item.target == AI_MODELS);
     if !models.is_empty() {
         // The whole plan, so that no launcher is pointed into a folder that goes next.
@@ -175,6 +198,17 @@ pub fn apply(
         deleted_something |= outcome.deleted_something;
         run.freed_bytes += outcome.entries.iter().map(|e| e.freed_bytes).sum::<u64>();
         run.items.extend(outcome.entries);
+        save_run(state, &run)?;
+        on_saved(&run);
+    }
+
+    // Last and in one call, so that Windows asks once. What they do is compiled into cclean, so
+    // nothing here goes through the code that deletes planned paths.
+    if !admin.is_empty() {
+        let entries = run_admin_items(place, program, plan_hash(&plan)?, &admin);
+        deleted_something |= entries.iter().any(|e| e.result == ItemResult::Done);
+        run.freed_bytes += entries.iter().map(|e| e.freed_bytes).sum::<u64>();
+        run.items.extend(entries);
         save_run(state, &run)?;
         on_saved(&run);
     }
@@ -226,7 +260,8 @@ pub fn check_usable(
         let asks: Vec<Item> = plan
             .items
             .iter()
-            .filter(|item| item.approval != Approval::Free)
+            // The plan file can be edited, and admin rights are never free.
+            .filter(|item| item.approval != Approval::Free || needs_admin(&item.target))
             .cloned()
             .collect();
         if !asks.is_empty() {

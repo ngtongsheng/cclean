@@ -4,8 +4,8 @@ use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
 use cclean::{
-    Consent, ItemResult, ProtectedPaths, Roots, Run, RunItem, RunState, StateFolder, apply,
-    find_items, plan_hash, save_plan,
+    Consent, ItemResult, Place, ProtectedPaths, Roots, Run, RunItem, RunState, StateFolder,
+    Workplace, apply, find_items, plan_hash, save_plan,
 };
 use tempfile::TempDir;
 
@@ -63,8 +63,12 @@ fn clean(roots: &Roots, home: &Path, ids: &[&str]) -> Run {
     sleep(Duration::from_millis(30));
     apply(
         &state,
-        roots,
-        &ProtectedPaths::from_roots(roots, &[]),
+        Workplace {
+            roots,
+            protected: &ProtectedPaths::from_roots(roots, &[]),
+            place: &Place::MovedState,
+            program: Path::new("cclean"),
+        },
         &plan.plan,
         Consent::Person(plan_hash(&plan).unwrap()),
         SystemTime::now(),
