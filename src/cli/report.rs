@@ -222,10 +222,13 @@ pub fn startup(list: &StartupList, paths: bool, paint: Paint) -> String {
             }
         }
     }
-    text.push_str(&format!(
-        "\nNot listed: {} parts of Windows.\n",
-        list.not_listed
-    ));
+    text.push_str(&format!("\n{}", not_listed_startup(list)));
+    text
+}
+
+/// How many startup entries are parts of Windows or could not be read.
+pub fn not_listed_startup(list: &StartupList) -> String {
+    let mut text = format!("Not listed: {} parts of Windows.\n", list.not_listed);
     if list.unreadable > 0 {
         text.push_str(&format!("Could not be read: {}.\n", list.unreadable));
     }

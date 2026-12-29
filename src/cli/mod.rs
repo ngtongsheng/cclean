@@ -11,7 +11,7 @@ mod elevated;
 mod history;
 mod layout;
 mod list;
-mod memory;
+pub mod memory;
 pub(crate) mod optimise;
 pub(crate) mod output;
 mod plan;

@@ -68,10 +68,7 @@ pub fn selection(action: &MemoryAction, session: &Session) -> Result<Selection, 
     for name in names {
         let app = find(name, &apps)?;
         if let Some(why) = app.why_not {
-            let why = match why {
-                WhyNot::AiModel => "runs an AI model",
-                WhyNot::Caller => "started this command, or it is a terminal or an agent",
-            };
+            let why = why_not(why);
             let text = format!("\"{name}\" {why}, so cclean does not close it");
             return Err(CliError::Usage(one_line(&text)));
         }
@@ -84,6 +81,22 @@ pub fn selection(action: &MemoryAction, session: &Session) -> Result<Selection, 
         items,
         repoint_to: None,
     })
+}
+
+/// Why a program is never closed, after its name.
+pub fn why_not(why: WhyNot) -> &'static str {
+    match why {
+        WhyNot::AiModel => "runs an AI model",
+        WhyNot::Caller => "started this command, or it is a terminal or an agent",
+    }
+}
+
+/// What is not in the list.
+pub fn not_listed(list: &MemoryList) -> String {
+    format!(
+        "Not listed: Windows and programs whose file is unknown, {}.",
+        human_bytes(list.windows_bytes)
+    )
 }
 
 /// The one program with this id or this whole name, in any case.
@@ -144,10 +157,7 @@ fn text(list: &MemoryList, paths: bool, paint: Paint) -> String {
         1 => text.push_str("  and 1 more program\n"),
         more => text.push_str(&format!("  and {more} more programs\n")),
     }
-    text.push_str(&format!(
-        "\nNot listed: Windows and programs whose file is unknown, {}.\n",
-        human_bytes(list.windows_bytes)
-    ));
+    text.push_str(&format!("\n{}\n", not_listed(list)));
     text
 }
 

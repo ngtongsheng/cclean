@@ -15,11 +15,13 @@ use super::debloat;
 use super::jobs::{self, Answer, Work};
 use super::kept_model::{self, KeptModel, Next};
 use super::look::{self, Look};
+use super::memory::{self, Memory};
 use super::menu::{self, Opens, Row};
 use super::optimise;
 use super::pick::{self, Picker};
 use super::result::{Ended, Leave, Working};
 use super::review::{Chosen, Reply, Review, Step};
+use super::startup::Startup;
 use crate::cli::output::human_bytes;
 use crate::cli::selection;
 use crate::cli::session::Session;
@@ -27,6 +29,8 @@ use crate::cli::session::Session;
 enum Screen {
     Clean(Clean),
     Apps(Apps),
+    Startup(Startup),
+    Memory(Memory),
     /// Debloat or Optimise.
     Pick(Picker),
     /// The ticked ids become items, then the review takes its place.
@@ -119,6 +123,16 @@ impl App {
             Answer::Apps { reading, found } => {
                 if let Some(Screen::Apps(apps)) = self.reader(reading) {
                     apps.found(found);
+                }
+            }
+            Answer::Startup { reading, found } => {
+                if let Some(Screen::Startup(startup)) = self.reader(reading) {
+                    startup.found(found);
+                }
+            }
+            Answer::Memory { reading, found } => {
+                if let Some(Screen::Memory(memory)) = self.reader(reading) {
+                    memory.found(found);
                 }
             }
             Answer::Debloat {
@@ -230,6 +244,20 @@ impl App {
                 Step::Stay => {}
                 Step::Back => self.back(),
                 Step::Review(chosen) => self.review(chosen, String::new()),
+            },
+            Screen::Startup(startup) => match startup.key(key.code) {
+                Step::Stay => {}
+                Step::Back => self.back(),
+                Step::Review(chosen) => self.review(chosen, String::new()),
+            },
+            Screen::Memory(memory) => match memory.key(key.code) {
+                memory::Reply::Stay => {}
+                memory::Reply::Back => self.back(),
+                memory::Reply::Again => {
+                    self.back();
+                    self.open(Opens::Memory);
+                }
+                memory::Reply::Review(chosen) => self.review(chosen, String::new()),
             },
             Screen::Pick(picker) => match picker.key(key.code) {
                 pick::Reply::Stay => {}
@@ -389,6 +417,16 @@ impl App {
                     .push(Box::new(move |_| jobs::read_apps(&session, reading)));
                 Screen::Apps(Apps::new())
             }
+            Opens::Startup => {
+                self.work
+                    .push(Box::new(move |_| jobs::read_startup(&session, reading)));
+                Screen::Startup(Startup::new())
+            }
+            Opens::Memory => {
+                self.work
+                    .push(Box::new(move |_| jobs::read_memory(&session, reading)));
+                Screen::Memory(Memory::new())
+            }
             Opens::Debloat => {
                 self.work
                     .push(Box::new(move |_| jobs::read_debloat(&session, reading)));
@@ -420,6 +458,8 @@ impl App {
             Some(opened) => match &mut opened.screen {
                 Screen::Clean(clean) => clean.draw(frame, self.look),
                 Screen::Apps(apps) => apps.draw(frame, self.look),
+                Screen::Startup(startup) => startup.draw(frame, self.look),
+                Screen::Memory(memory) => memory.draw(frame, self.look),
                 Screen::Pick(picker) => picker.draw(frame, self.look),
                 Screen::Making => {
                     let body = look::frame(frame, self.look, "Review", "", "Esc back");

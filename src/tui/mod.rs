@@ -8,12 +8,14 @@ mod debloat;
 mod jobs;
 mod kept_model;
 mod look;
+mod memory;
 mod menu;
 mod optimise;
 mod pick;
 mod result;
 mod review;
 mod scroll;
+mod startup;
 #[cfg(test)]
 mod test_home;
 mod tick_list;

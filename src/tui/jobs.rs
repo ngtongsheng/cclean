@@ -12,8 +12,10 @@ use cclean::{
 
 use super::apps;
 use super::debloat::StoreApps;
+use super::memory;
 use super::optimise;
 use super::pick::Select;
+use super::startup;
 use crate::cli::check;
 use crate::cli::optimise::selection as optimise_selection;
 use crate::cli::session::Session;
@@ -35,6 +37,13 @@ pub enum Answer {
     Apps {
         reading: u64,
         found: Result<apps::Found, String>,
+    },
+    /// What starts at sign-in.
+    Startup { reading: u64, found: startup::Found },
+    /// The running programs, or why they could not be read.
+    Memory {
+        reading: u64,
+        found: Result<memory::Found, String>,
     },
     /// The settings and the installed Store apps.
     Debloat {
@@ -188,6 +197,16 @@ pub fn read_clean(session: &Session, reading: u64, ids: &[&str], updates: &Updat
 pub fn read_apps(session: &Session, reading: u64) -> Answer {
     let found = apps::find(session);
     Answer::Apps { reading, found }
+}
+
+pub fn read_startup(session: &Session, reading: u64) -> Answer {
+    let found = startup::find(session);
+    Answer::Startup { reading, found }
+}
+
+pub fn read_memory(session: &Session, reading: u64) -> Answer {
+    let found = memory::find(session);
+    Answer::Memory { reading, found }
 }
 
 pub fn read_debloat(session: &Session, reading: u64) -> Answer {

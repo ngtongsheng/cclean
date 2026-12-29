@@ -92,6 +92,13 @@ impl TickList {
         }
     }
 
+    /// Takes over the right column of a row whose tick changed what it says.
+    pub fn set_right(&mut self, row: usize, right: String) {
+        if let Some(row) = self.rows.get_mut(row) {
+            row.right = right;
+        }
+    }
+
     /// How much is ticked, for the header.
     pub fn selected(&self) -> String {
         let ticked = || self.parts().filter(|part| part.ticked);

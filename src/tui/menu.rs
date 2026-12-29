@@ -17,6 +17,8 @@ pub enum Opens {
     Apps,
     Debloat,
     Optimise,
+    Startup,
+    Memory,
 }
 
 pub struct Row {
@@ -46,6 +48,16 @@ pub const ROWS: &[Row] = &[
         title: "Optimise",
         hint: "caches of Windows, repairs",
         opens: Opens::Optimise,
+    },
+    Row {
+        title: "Startup",
+        hint: "what starts at sign-in",
+        opens: Opens::Startup,
+    },
+    Row {
+        title: "Memory",
+        hint: "running programs, and closing them",
+        opens: Opens::Memory,
     },
 ];
 
