@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use super::build_proof::BuildFolder;
 use super::cache_folders::{browser_caches, cargo_registry, editor_caches};
 use super::{ApprovalRule, Effect, Group, Target};
+use crate::recycle_bin::RecycleBin;
 use crate::roots::Roots;
 
 /// The one target whose items are chosen one by one, not found as a folder.
@@ -16,7 +17,7 @@ pub(crate) const ADMIN_TEST: &str = "admin-test";
 
 const TEMP_SKIP_CHILD_DIRS: &[&str] = &["claude", "opencode"];
 
-pub(super) const TARGETS: [Target; 21] = [
+pub(super) const TARGETS: [Target; 22] = [
     Target {
         id: "temp",
         group: Group::Clean,
@@ -216,6 +217,17 @@ pub(super) const TARGETS: [Target; 21] = [
         rule: ApprovalRule::Ask(INSTALLER_GONE),
     },
     Target {
+        id: "recycle-bin",
+        group: Group::Clean,
+        title: "Recycle Bin",
+        why: "Windows keeps what you deleted here, on all drives, until the bin is emptied.",
+        effect: Effect::CannotUndo,
+        undo: false,
+        admin: false,
+        hidden: false,
+        rule: ApprovalRule::Ask(BIN_EMPTIED),
+    },
+    Target {
         id: "pnpm-store",
         group: Group::Clean,
         title: "pnpm store",
@@ -255,6 +267,9 @@ const MODEL_GONE: &str = "A model is deleted for good, and getting it back means
 const INSTALLER_GONE: &str =
     "It is deleted for good. The program that it installed stays installed.";
 
+const BIN_EMPTIED: &str =
+    "You may still want something in it back, and nothing in it can be brought back afterwards.";
+
 const INSTALL_AGAIN: &str = "The project does not run without it until you install the project again, which brings it back.";
 
 const BUILD_AGAIN: &str =
@@ -281,6 +296,8 @@ pub enum Source {
     },
     /// The old installers directly in this folder, each file its own item.
     Installers { folder: PathBuf },
+    /// What is in the Recycle Bin, as one item. An empty bin gives none.
+    RecycleBin { bin: RecycleBin },
     /// Not a folder, so it takes no space and is always there.
     Thing { name: &'static str },
 }
@@ -374,6 +391,9 @@ pub fn source(target: &Target, roots: &Roots) -> Option<Source> {
         }),
         OLD_INSTALLERS => Some(Source::Installers {
             folder: roots.downloads.clone(),
+        }),
+        "recycle-bin" => Some(Source::RecycleBin {
+            bin: roots.recycle_bin.clone(),
         }),
         "cargo-target" => Some(Source::Nested {
             roots: dev_search_roots(roots),

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::approve::Place;
 use crate::models::{ProcessList, running_model_paths};
+use crate::recycle_bin::RecycleBin;
 
 #[derive(Debug, Clone)]
 pub struct Roots {
@@ -12,6 +13,8 @@ pub struct Roots {
     pub user_profile: PathBuf,
     /// Can be moved on a real PC, see `locate_folders`.
     pub downloads: PathBuf,
+    /// None until `locate_folders` knows where cclean runs.
+    pub recycle_bin: RecycleBin,
     /// Which models running programs use.
     pub processes: ProcessList,
 }
@@ -44,6 +47,7 @@ impl Roots {
             roaming_appdata: PathBuf::from(roaming_appdata),
             downloads: user_profile.join("Downloads"),
             user_profile,
+            recycle_bin: RecycleBin::None,
             processes: running_model_paths,
         })
     }
@@ -51,10 +55,17 @@ impl Roots {
     /// Fills in the folders that depend on where cclean runs. Only on the real PC is Windows
     /// asked: its answer does not follow the environment, so a test would reach real folders.
     pub fn locate_folders(&mut self, place: &Place) {
-        if *place == Place::Pc
-            && let Some(downloads) = moved_downloads(&self.user_profile)
-        {
-            self.downloads = downloads;
+        match place {
+            Place::Pc => {
+                self.recycle_bin = RecycleBin::Pc;
+                if let Some(downloads) = moved_downloads(&self.user_profile) {
+                    self.downloads = downloads;
+                }
+            }
+            Place::TestHome(home) => {
+                self.recycle_bin = RecycleBin::Folder(home.join("RecycleBin"));
+            }
+            Place::MovedState => self.recycle_bin = RecycleBin::None,
         }
     }
 }

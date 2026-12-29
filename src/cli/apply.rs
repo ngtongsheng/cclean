@@ -139,6 +139,7 @@ mod tests {
             roaming_appdata: dir.path().join("Roaming"),
             user_profile: dir.path().join("Profile"),
             downloads: dir.path().join("Profile").join("Downloads"),
+            recycle_bin: cclean::RecycleBin::None,
             processes: || Ok(Vec::new()),
         };
         let model = roots.user_profile.join("ai").join("Name.gguf");

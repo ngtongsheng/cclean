@@ -7,9 +7,9 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
 use cclean::{
-    ApplyError, Approval, Consent, Item, ItemResult, Place, Plan, ProtectedPaths, Roots, Run,
-    RunItem, RunState, StateError, StateFolder, Workplace, apply, find_items, history, plan_hash,
-    read_plan, read_run, save_plan,
+    ApplyError, Approval, Consent, Item, ItemResult, Place, Plan, ProtectedPaths, RecycleBin,
+    Roots, Run, RunItem, RunState, StateError, StateFolder, Workplace, apply, find_items, history,
+    plan_hash, read_plan, read_run, save_plan,
 };
 use serde_json::{Value, json};
 use shared_roots::roots;
@@ -941,4 +941,88 @@ fn a_tool_cache_stays_when_the_running_programs_are_unknown() {
     assert_eq!(run.state, RunState::Failed);
     assert!(error(&run.items[0]).contains("could not be read"));
     assert!(packages.iter().all(|file| file.exists()));
+}
+
+/// A home with a made-up Recycle Bin, and the folder that stands for it.
+fn home_with_bin() -> (Home, PathBuf) {
+    let mut home = Home::new();
+    let bin = home.dir.path().join("RecycleBin");
+    fs::create_dir_all(&bin).unwrap();
+    home.roots.recycle_bin = RecycleBin::Folder(bin.clone());
+    (home, bin)
+}
+
+/// The bin keeps whole seconds: a plan of the same second would leave the entry.
+fn next_second() {
+    sleep(Duration::from_millis(1100));
+}
+
+#[test]
+fn the_bin_is_one_item_and_what_came_after_the_plan_stays() {
+    let (home, bin) = home_with_bin();
+    let file = write_file(&bin.join("a.txt"));
+    write_file(&bin.join("folder/b.txt"));
+    write_file(&bin.join("folder/deeper/c.txt"));
+    next_second();
+    let plan = home.plan(&["recycle-bin"]);
+    assert_eq!(plan.items.len(), 1);
+    assert_eq!(plan.items[0].bytes, 30);
+    assert!(matches!(plan.items[0].approval, Approval::Ask { .. }));
+    let added = write_file(&bin.join("added.txt"));
+
+    let run = home.apply(&plan, home.yes(&plan));
+
+    assert_eq!(run.state, RunState::Done, "{run:?}");
+    assert_eq!(run.freed_bytes, 30);
+    assert!(!file.exists() && !bin.join("folder").exists());
+    assert!(added.exists());
+}
+
+#[test]
+fn an_empty_bin_gives_no_item() {
+    let (home, _bin) = home_with_bin();
+
+    assert!(home.plan(&["recycle-bin"]).items.is_empty());
+}
+
+#[test]
+fn a_plan_edited_to_free_does_not_empty_the_bin() {
+    let (home, bin) = home_with_bin();
+    let file = write_file(&bin.join("a.txt"));
+    next_second();
+    let plan = home.plan(&["recycle-bin"]);
+    home.edit_plan(&plan, |plan| {
+        plan["items"][0]["approval"] = json!("free");
+        plan["items"][0]["reason"] = Value::Null;
+    });
+
+    let run = home.apply(&plan, Consent::FreeOnly);
+
+    assert_eq!(run.items[0].result, ItemResult::Skipped, "{run:?}");
+    assert!(file.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn what_stays_in_the_bin_fails_the_item_and_is_not_counted() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (home, bin) = home_with_bin();
+    let gone = write_file(&bin.join("gone.txt"));
+    let held = write_file(&bin.join("held.txt"));
+    next_second();
+    let plan = home.plan(&["recycle-bin"]);
+    let _handle = File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&held)
+        .unwrap();
+
+    let run = home.apply(&plan, home.yes(&plan));
+
+    let item = &run.items[0];
+    assert_eq!(item.result, ItemResult::Failed);
+    assert!(error(item).contains("Entries still in the Recycle Bin: 1."));
+    assert_eq!(run.freed_bytes, 10);
+    assert!(!gone.exists() && held.exists());
 }

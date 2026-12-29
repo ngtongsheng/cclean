@@ -48,7 +48,12 @@ fn catalog(roots: &Roots, items: &[Item]) -> ModelsReport {
         .flat_map(|target| match source(target, roots) {
             Some(Source::Root { path, .. }) => vec![path],
             Some(Source::Folders { paths, .. }) => paths,
-            Some(Source::Nested { .. } | Source::Installers { .. } | Source::Thing { .. })
+            Some(
+                Source::Nested { .. }
+                | Source::Installers { .. }
+                | Source::RecycleBin { .. }
+                | Source::Thing { .. },
+            )
             | None => Vec::new(),
         })
         .collect();

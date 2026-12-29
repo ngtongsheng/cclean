@@ -3,7 +3,7 @@
 #[allow(dead_code)]
 mod common;
 
-use common::{Home, expect, json, set_age, text};
+use common::{Home, asked, expect, json, set_age, text};
 
 #[test]
 fn run_cleans_only_what_is_free() {
@@ -44,6 +44,49 @@ fn a_named_free_target_is_cleaned_alone() {
 
     assert_eq!(doc["freed_bytes"], 50);
     assert!(!dump.exists() && home.local_appdata.join("Temp/a.tmp").exists());
+}
+
+/// The bin of a test home is the folder `RecycleBin` in it.
+fn binned(home: &Home) -> std::path::PathBuf {
+    let file = home.dir.path().join("RecycleBin/a.txt");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, [b'x'; 10]).unwrap();
+    file
+}
+
+#[test]
+fn the_recycle_bin_always_asks_and_run_never_empties_it() {
+    let home = Home::filled();
+    let file = binned(&home);
+
+    let check = json(&home.run(&["check", "recycle-bin", "--json"]), 0);
+    let item = &check["targets"][0]["items"][0];
+    assert_eq!(item["approval"], "ask");
+    assert_eq!(item["bytes"], 10);
+    let reason = item["reason"].as_str().unwrap();
+    assert!(reason.contains("brought back"), "{reason}");
+
+    json(&home.run(&["run", "--json"]), 0);
+    asked(&home.run(&["clean", "recycle-bin", "--json"]), 3);
+
+    assert!(file.exists());
+}
+
+#[test]
+fn a_moved_state_folder_has_no_recycle_bin() {
+    let home = Home::new();
+    let moved = home.dir.path().join("moved");
+    std::fs::create_dir_all(moved.join("RecycleBin")).unwrap();
+    std::fs::write(moved.join("RecycleBin/a.txt"), b"x").unwrap();
+
+    let output = home
+        .command(&["check", "recycle-bin", "--json"])
+        .env("CCLEAN_HOME", &moved)
+        .output()
+        .unwrap();
+
+    let doc = json(&output, 0);
+    assert!(doc["targets"][0]["items"].as_array().unwrap().is_empty());
 }
 
 #[test]

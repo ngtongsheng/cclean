@@ -9,6 +9,7 @@ use std::thread;
 use std::time::SystemTime;
 
 use crate::models::list_running_models;
+use crate::recycle_bin::{self, RecycleBin};
 use crate::roots::Roots;
 use crate::target::{
     AI_MODELS, Item, ModelUse, Source, Target, approval, old_installers, source, targets,
@@ -59,6 +60,10 @@ enum Search {
         target: &'static Target,
         folder: PathBuf,
         now: SystemTime,
+    },
+    RecycleBin {
+        target: &'static Target,
+        bin: RecycleBin,
     },
     Thing {
         target: &'static Target,
@@ -210,6 +215,9 @@ fn searches(roots: &Roots, ids: &[&str], now: SystemTime) -> Vec<Search> {
                     now,
                 });
             }
+            Some(Source::RecycleBin { bin }) if chosen => {
+                searches.push(Search::RecycleBin { target, bin });
+            }
             Some(Source::Thing { name }) if chosen => {
                 searches.push(Search::Thing { target, name });
             }
@@ -284,6 +292,7 @@ impl Search {
                 folder,
                 now,
             } => installers(target, &folder, now),
+            Self::RecycleBin { target, bin } => recycle_bin_item(target, &bin),
             Self::Thing { target, name } => SearchResult {
                 finished: vec![target],
                 found: vec![Found::without_model(
@@ -311,6 +320,44 @@ fn folder(
     };
     let skipped_dirs = size.unreadable_dirs;
     (Some(Found::without_model(target, path, size)), skipped_dirs)
+}
+
+/// The bytes of a file or of everything in a folder, and how many folders could not be read. A
+/// link counts nothing and is not entered.
+pub(crate) fn measure_entry(path: &Path) -> (u64, u64) {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if is_link(&meta) => (0, 0),
+        Ok(meta) if meta.is_dir() => {
+            let size = walk::measure(path, &[]);
+            (size.bytes, size.unreadable_dirs)
+        }
+        Ok(meta) => (meta.len(), 0),
+        Err(err) if err.kind() == ErrorKind::NotFound => (0, 0),
+        Err(_) => (0, 1),
+    }
+}
+
+/// The whole bin as one item, when something is in it.
+fn recycle_bin_item(target: &'static Target, bin: &RecycleBin) -> SearchResult {
+    let (entries, unlisted) = match recycle_bin::list(bin) {
+        Ok(entries) => (entries, 0),
+        Err(_) => (Vec::new(), 1),
+    };
+    let size = FolderSize {
+        bytes: entries.iter().map(|entry| entry.bytes).sum(),
+        newest: entries.iter().filter_map(|entry| entry.put_in).max(),
+        unreadable_dirs: entries.iter().map(|entry| entry.unreadable_dirs).sum(),
+    };
+    let skipped_dirs = unlisted + size.unreadable_dirs;
+    let found = (!entries.is_empty())
+        .then(|| Found::without_model(target, "Recycle Bin".into(), size))
+        .into_iter()
+        .collect();
+    SearchResult {
+        finished: vec![target],
+        found,
+        skipped_dirs,
+    }
 }
 
 fn installers(target: &'static Target, folder: &Path, now: SystemTime) -> SearchResult {

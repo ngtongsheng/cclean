@@ -15,6 +15,7 @@ use crate::history::{
 };
 use crate::models::{ACTIVE_ERROR, active_model_paths};
 use crate::plan::{Plan, PlanHash, mark_used, plan_hash, read_plan};
+use crate::recycle_bin::{self, RecycleBin};
 use crate::roots::Roots;
 use crate::scan::find_items;
 use crate::state::{RUNS, StateError, StateFolder, unix_ms};
@@ -321,14 +322,18 @@ struct Outcome {
 
 impl Changes<'_> {
     fn apply_item(&self, planned: &Item) -> Outcome {
-        if self.protected.protects(&planned.path) {
+        let target = targets().find(|target| target.id == planned.target);
+        let source = target.and_then(|target| source(target, self.roots));
+        // The item of the Recycle Bin is a name, not a path.
+        if !matches!(source, Some(Source::RecycleBin { .. }))
+            && self.protected.protects(&planned.path)
+        {
             return untouched(planned, ItemResult::Failed, "protected path");
         }
         let current = self
             .current
             .iter()
             .find(|item| item.target == planned.target && item.path == planned.path);
-        let target = targets().find(|target| target.id == planned.target);
         let (Some(current), Some(target)) = (current, target) else {
             return untouched(
                 planned,
@@ -341,8 +346,12 @@ impl Changes<'_> {
         }
         let is_free = current.approval == Approval::Free;
 
+        if let Some(Source::RecycleBin { bin }) = &source {
+            return empty_bin(planned, bin, self.made);
+        }
+
         // Half of a build folder is of no use, so it goes as a whole or not at all.
-        if let Some(Source::Nested { .. }) = source(target, self.roots) {
+        if let Some(Source::Nested { .. }) = source {
             if self
                 .own_state
                 .iter()
@@ -450,6 +459,40 @@ impl Changes<'_> {
             entries: files,
             deleted_something: deletion.deleted_something,
         }
+    }
+}
+
+/// Empties the bin of what was in it when the plan was made.
+fn empty_bin(planned: &Item, bin: &RecycleBin, made: SystemTime) -> Outcome {
+    let emptied = match recycle_bin::empty(bin, made) {
+        Ok(emptied) => emptied,
+        Err(err) => {
+            let reason = format!("The Recycle Bin could not be read: {err}");
+            return untouched(planned, ItemResult::Failed, reason);
+        }
+    };
+    if emptied.taken == 0 {
+        let reason = "Everything in it was put in after the plan was made.";
+        return untouched(planned, ItemResult::Skipped, reason);
+    }
+    let (result, error) = if emptied.left == 0 {
+        (ItemResult::Done, None)
+    } else {
+        let mut error = format!("Entries still in the Recycle Bin: {}.", emptied.left);
+        if let Some(cause) = emptied.error {
+            error = format!("{error} {cause}");
+        }
+        (ItemResult::Failed, Some(error))
+    };
+    Outcome {
+        entries: vec![RunItem {
+            target: planned.target.clone(),
+            path: planned.path.clone(),
+            result,
+            freed_bytes: emptied.freed_bytes,
+            error,
+        }],
+        deleted_something: emptied.left < emptied.taken || emptied.freed_bytes > 0,
     }
 }
 

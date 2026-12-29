@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use cclean::Roots;
+use cclean::{RecycleBin, Roots};
 
 /// Roaming app data lies beside local app data, as `AppData`.
 pub fn roots(local_appdata: PathBuf, user_profile: PathBuf) -> Roots {
@@ -11,6 +11,7 @@ pub fn roots(local_appdata: PathBuf, user_profile: PathBuf) -> Roots {
         local_appdata,
         downloads: user_profile.join("Downloads"),
         user_profile,
+        recycle_bin: RecycleBin::None,
         processes: cclean::running_model_paths,
     }
 }

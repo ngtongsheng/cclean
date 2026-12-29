@@ -8,6 +8,7 @@ pub mod elevate;
 pub mod history;
 pub mod models;
 pub mod plan;
+mod recycle_bin;
 pub mod roots;
 pub mod scan;
 pub mod state;
@@ -29,6 +30,7 @@ pub use models::{
     ModelsReport, ProcessError, ProcessList, delete_models, list_models, running_model_paths,
 };
 pub use plan::{Plan, PlanHash, plan_hash, read_plan, save_plan};
+pub use recycle_bin::RecycleBin;
 pub use roots::{MissingEnvVar, Roots};
 pub use scan::{Findings, Progress, find_items};
 pub use state::{StateError, StateFolder};

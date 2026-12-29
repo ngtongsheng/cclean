@@ -21,4 +21,5 @@ tempfile = "3"
 unsafe_code = "forbid"
 
 [target."cfg(windows)".dependencies]
+trash = { version = "5.4.2", default-features = false, features = ["coinit_apartmentthreaded"] }
 winreg = "0.56.0"

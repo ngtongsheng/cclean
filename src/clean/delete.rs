@@ -156,7 +156,8 @@ pub(crate) fn delete_target(
                 delete_installer(path, &folder, deletion);
             }
         }
-        Some(Source::Thing { .. }) | None => {}
+        // `apply` empties the bin itself: what is in it has no planned path.
+        Some(Source::RecycleBin { .. } | Source::Thing { .. }) | None => {}
     }
 }
 
